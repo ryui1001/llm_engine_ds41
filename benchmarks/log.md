@@ -48,3 +48,21 @@
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | 2026-11-27 | Initial | Phase 0 | リポジトリ・環境初期化 | - | - | - | - | - |
 | 2026-11-27 | Task 4/5 | Phase 0 | NVLink/RAM/SSD 実測値確定 | - | - | - | - | 完了 (NVLink 101.7GB/s) |
+| 2026-11-08 (固定) | Reference | Phase 1 (Prior) | **Strata 0.1.58** + DeepSeek-V4.1 UD-IQ2_XXS (305GB) + Q6_K Engram + DSpark Q8_0 | **416.6** (8K) / 687.6 (32K) | **37.1** (中央値) | 基準 | 基準 | 先行リファレンス保存完了 |
+
+---
+
+## Strata + DeepSeek-V4.1 UD-IQ2_XXS 先行実測詳細ベースライン
+
+- **保存ファイル**: `benchmarks/results/strata_iq2xxs.json`
+- **対象モデル配置**: `/home/inui/デスクトップ/interests/local_llm/reports/model-comparison-20261108/model-q6k/UD-IQ2_XXS` (**305.0 GB**)
+- **実行構成**: RTX A6000 48GB × 2 (NVLink NV4), メモリ上限 112 GiB, VRAM 予約各 4096 MiB, コンテキスト長 200,000, DSpark Q8_0 (ブロック3) 有効, `--mmap-experts on`
+- **推論速度実測値**:
+  - 短文（1K tok 規模）: Prefill 122.7 tok/s / Decode 37.1 tok/s
+  - 中文（8K tok 規模）: **Prefill 416.6 tok/s** / **Decode 37.1 tok/s**
+  - 長文（32K tok 規模）: **Prefill 687.6 tok/s** / **Decode 38.9 tok/s**
+  - 継続 Prefill レイテンシ中央値: **224.0 ms** (再利用率 99.9%)
+- **品質・タスク正答率**:
+  - 客観推論問題（10問×2回）: **20/20 (100% 正解)**
+  - 自律実装課題（3課題）: **3/3 (100% 合格)** / 総所要時間 2,403.9 秒
+- **備考**: 最新 Strata (0.1.67+) では DeepSeek (arch deepseek41) の実行が公式廃止されているため、本先行記録を Phase 1 における厳密な比較リファレンスとして固定。
