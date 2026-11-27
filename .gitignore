@@ -22,6 +22,9 @@ temp/
 *.dat
 bench_test_*.bin
 
+# Third party submodules / dependencies
+third_party/
+
 # Models directory
 models/
 *.gguf
