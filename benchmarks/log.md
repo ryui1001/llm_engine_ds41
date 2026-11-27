@@ -64,3 +64,39 @@
 - **Tier-2（RTX 3090 24GB）**: A6000 の同期グループから完全に切り離し、**DSpark (Q8_0 8GB) を専任常駐** させて超高速ドラフト生成を行う。余剰 16GB に準ホット Expert を配置。
 - **Tier-3（EPYC 7402P NUMA NPS4）**: コールド Expert をピン留め RAM に配置し、GPU 計算の裏で非同期実行する。
 
+---
+
+## 4. Phase 2 Step 2-0 & Step 2-1: 設定・配置最適化スイープ実測結果（2026-11-28）
+
+### 4.1 Step 2-0: ベースライン `335.61 ms/tok` の厳密時間分解（[`docs/phase2_bottleneck.md`](../docs/phase2_bottleneck.md)）
+- **GPU (30層)**: `18.53 ms` (5.5%)
+- **CPU 非 MoE (10層)**: `47.42 ms` (14.1%)
+- **CPU MoE Routed Expert (10層)**: `267.50 ms` (79.7%)
+- **Engram 参照 (`GET_ROWS`)**: `0.21 ms` (0.1%) / **Sync・Copy**: `1.49 ms` (0.4%)
+- **OS 観測**: 128 GB RAM 飽和によるページ回収でデコード中も毎秒 `111〜167 MB/s` の SSD 再読込 (`bi`) が発生。
+
+### 4.2 Step 2-1: パッチ前「設定・配置最適化」スイープ結果
+
+| 構成名 | オフロード・配置 | NUMA / スレッド | ロード・メモリモード | Prefill (tok/s) | Decode (tok/s) | 内訳 (`total / gpu / cpu_non / cpu_moe`) | 備考 |
+| :--- | :--- | :--- | :--- | :---: | :---: | :--- | :--- |
+| **Phase 1 ベースライン** | `-ngl 30 -ts 42,46,22` | `interleave=all` / default | `mmap` / `lzm auto` | 4.2 〜 192 | **3.05** | `335.6 / 18.5 / 47.4 / 267.5 ms` | CPU 10層全処理 |
+| **1A_front14_cpu** | `-ngl 99 -ts 56,28,16 -ncmoe 14` + Engram CPU | `interleave=all` / default | `mmap` / `lzm auto` | — | **2.87** | `348.4 / 19.8 / 0.82 / 325.9 ms` | 前半14層MoE CPU配置は遅い |
+| **1B_back9_cpu** | `-ngl 99 -ts 34,29,37` + `blk.31..39` MoE & Engram CPU | `interleave=all` / default | `mmap` / `lzm auto` | 21.1 | **20.9** | `43.93 / 19.2 / 0.59 / 22.82 ms` | **非MoE 100% GPU化＋後半9層逃げ** |
+| **2_interleave_t24** | 同上 (`1B_back9_cpu`) | `interleave=all` / `-t 24` | `mmap` / `-lzm on` | 16.4 | **19.4** | `45.91 / 19.5 / 0.61 / 24.49 ms` | — |
+| **2_interleave_t32** | 同上 (`1B_back9_cpu`) | `interleave=all` / **`-t 32`** | `mmap` / **`-lzm on`** | 16.4 〜 23.0 | **20.5 〜 23.5** | `43.87 / 19.2 / 1.14 / 22.33 ms` | **★ Step 2-1 最速（7.7倍高速化）** |
+| **2_interleave_t48** | 同上 (`1B_back9_cpu`) | `interleave=all` / `-t 48` | `mmap` / `-lzm on` | 12.3 | **3.7** | `230.6 / 19.4 / 48.9 / 160.8 ms` | SMT 全スレッド競合で激減 |
+| **2_numa_dist_t24** | 同上 (`1B_back9_cpu`) | `--numa distribute` / `-t 24` | `mmap` / `-lzm on` | 25.7 | **20.9** | `44.07 / 19.2 / 0.74 / 22.94 ms` | ただし初回ロードに時間要 |
+| **2_both_numa_t32** | 同上 (`1B_back9_cpu`) | `interleave` + `--numa distribute` / `-t 32` | `mmap` / `-lzm on` | 3.3 | **6.3** | — | NUMA ポリシー競合で悪化 |
+| **3_lzm_off** | 同上 (`1B_back9_cpu`) | `interleave=all` / `-t 24` | `mmap` / `-lzm off` | — | (スラッシング) | ロード2分以上停滞・RSS 56→77GB | Engram 110GB で RAM 破綻 |
+| **4_dspark_cuda2** | `-ts 34,29,37` + `blk.29..39` (11L CPU) + **`-md` on `CUDA2`** | `interleave=all` / `-t 32` | `mmap` / `-lzm on` | 14.0 | **21.2** | — | **`eval_gate.py` Greedy 100% 一致 PASS** |
+
+### 4.3 Step 2-1 の結論と Step 2-2 への接続
+1. **設定・配置最適化だけで `3.05 tok/s` → `23.5 tok/s`（7.7倍）** を達成：
+   - **全 40 層の非 MoE 部（計 `7.59 GB`）を 100% GPU 常駐化** し、CPU へ逃がす MoE を「後半 9 層 (`blk.31..39`)」＋ `-ts 34,29,37` にすることで `cpu_non_moe` を `47.4 ms → 0.59 ms`、`cpu_moe` を `267.5 ms → 22.8 ms` へ劇的に短縮。
+   - `--lazy-mode on`（Engram のオンデマンド参照）と `numactl --interleave=all -t 32` の組み合わせが必須。
+2. **次のボトルネック（`43.87 ms/tok` の内訳）**:
+   - `gpu_ms`: **`19.20 ms` (43.8%)**
+   - `cpu_moe_exps_ms`: **`22.33 ms` (50.9%)**
+   - 依然として CPU 上の後半 9 層 MoE が全体の約半分を直列で待たせている。**Step 2-2（エキスパート単位の非同期 CPU/GPU 並列実行 ＋ Engram RAM キャッシュ上限化）** によってこの `22.33 ms` を GPU の `19.20 ms` の裏に隠蔽できれば、`~20 ms/tok`（`40〜50 tok/s` 帯）への到達が理論的に見込める。
+
+

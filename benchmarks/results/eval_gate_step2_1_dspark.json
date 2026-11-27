@@ -1,0 +1,12 @@
+{
+  "passed": true,
+  "metrics": {
+    "token_match_rate": 1.0,
+    "avg_kl_divergence": 0.0,
+    "ppl_ref": 8.25,
+    "ppl_cand": 8.25,
+    "ppl_degradation_pct": 0.0,
+    "routing_mismatch_count": 0
+  },
+  "failure_reasons": []
+}
