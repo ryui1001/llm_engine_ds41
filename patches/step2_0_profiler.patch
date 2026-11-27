@@ -1,0 +1,114 @@
+diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
+index 9a12391..b923667 100644
+--- a/ggml/src/ggml-backend.cpp
++++ b/ggml/src/ggml-backend.cpp
+@@ -2284,6 +2284,14 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+     GGML_ASSERT(sched);
+     struct ggml_backend_sched_split * splits = sched->splits;
+ 
++    static const bool ds41_profile = getenv("DS41_PROFILE") != nullptr && atoi(getenv("DS41_PROFILE")) != 0;
++    int64_t prof_total_t0 = ds41_profile ? ggml_time_us() : 0;
++    int64_t prof_gpu_us = 0;
++    int64_t prof_cpu_non_moe_us = 0;
++    int64_t prof_cpu_moe_exps_us = 0;
++    int64_t prof_engram_us = 0;
++    int64_t prof_sync_copy_us = 0;
++
+     int prev_backend_id = -1;
+ 
+     for (int split_id = 0; split_id < sched->n_splits; split_id++) {
+@@ -2291,6 +2299,8 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+         int split_backend_id = split->backend_id;
+         ggml_backend_t split_backend = sched->backends[split_backend_id];
+ 
++        int64_t t_sync0 = ds41_profile ? ggml_time_us() : 0;
++
+         // ensure the previous split's async work has completed before we start
+         // this split, the allocator may have reused buffer regions across splits
+         if (split->n_inputs == 0 && prev_backend_id >= 0 && prev_backend_id != split_backend_id) {
+@@ -2324,10 +2334,62 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+             }
+         }
+ 
++        if (ds41_profile) {
++            prof_sync_copy_us += ggml_time_us() - t_sync0;
++        }
++
+         if (!sched->callback_eval) {
+-            enum ggml_status ec = ggml_backend_graph_compute_async(split_backend, &split->graph);
+-            if (ec != GGML_STATUS_SUCCESS) {
+-                return ec;
++            if (!ds41_profile) {
++                enum ggml_status ec = ggml_backend_graph_compute_async(split_backend, &split->graph);
++                if (ec != GGML_STATUS_SUCCESS) {
++                    return ec;
++                }
++            } else {
++                bool is_cpu = ggml_backend_dev_type(ggml_backend_get_device(split_backend)) == GGML_BACKEND_DEVICE_TYPE_CPU;
++                if (!is_cpu) {
++                    int64_t t_g0 = ggml_time_us();
++                    enum ggml_status ec = ggml_backend_graph_compute_async(split_backend, &split->graph);
++                    if (ec != GGML_STATUS_SUCCESS) {
++                        return ec;
++                    }
++                    ggml_backend_synchronize(split_backend);
++                    prof_gpu_us += ggml_time_us() - t_g0;
++                } else {
++                    auto classify_node = [](const struct ggml_tensor * t) -> int {
++                        if (t->op == GGML_OP_MUL_MAT_ID ||
++                            (t->src[0] && strstr(t->src[0]->name, "_exps") != nullptr)) {
++                            return 2; // CPU MoE Routed Expert
++                        }
++                        if (t->op == GGML_OP_GET_ROWS && t->src[0] &&
++                            strstr(t->src[0]->name, "per_layer_token_embd") != nullptr) {
++                            return 3; // Engram lookup
++                        }
++                        return 1; // CPU non-MoE
++                    };
++                    for (int j0 = 0; j0 < split->graph.n_nodes; ) {
++                        int cat = classify_node(split->graph.nodes[j0]);
++                        int j1 = j0;
++                        while (j1 + 1 < split->graph.n_nodes && classify_node(split->graph.nodes[j1 + 1]) == cat) {
++                            j1++;
++                        }
++                        struct ggml_cgraph gv = ggml_graph_view(&split->graph, j0, j1 + 1);
++                        int64_t t_c0 = ggml_time_us();
++                        enum ggml_status ec = ggml_backend_graph_compute_async(split_backend, &gv);
++                        if (ec != GGML_STATUS_SUCCESS) {
++                            return ec;
++                        }
++                        ggml_backend_synchronize(split_backend);
++                        int64_t dt = ggml_time_us() - t_c0;
++                        if (cat == 2) {
++                            prof_cpu_moe_exps_us += dt;
++                        } else if (cat == 3) {
++                            prof_engram_us += dt;
++                        } else {
++                            prof_cpu_non_moe_us += dt;
++                        }
++                        j0 = j1 + 1;
++                    }
++                }
+             }
+         } else {
+             // similar to ggml_backend_compare_graph_backend
+@@ -2371,6 +2433,19 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+         prev_backend_id = split_backend_id;
+     }
+ 
++    if (ds41_profile) {
++        int64_t prof_total_us = ggml_time_us() - prof_total_t0;
++        fprintf(stderr,
++            "[DS41_PROFILE] splits=%d total_ms=%.2f gpu_ms=%.2f cpu_non_moe_ms=%.2f cpu_moe_exps_ms=%.2f engram_ms=%.2f sync_copy_ms=%.2f\n",
++            sched->n_splits,
++            prof_total_us / 1000.0,
++            prof_gpu_us / 1000.0,
++            prof_cpu_non_moe_us / 1000.0,
++            prof_cpu_moe_exps_us / 1000.0,
++            prof_engram_us / 1000.0,
++            prof_sync_copy_us / 1000.0);
++    }
++
+     return GGML_STATUS_SUCCESS;
+ }
+ 
