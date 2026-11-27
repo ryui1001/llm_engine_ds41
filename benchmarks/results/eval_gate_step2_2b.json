@@ -1,0 +1,15 @@
+{
+  "passed": true,
+  "metrics": {
+    "teacher_forced_top1_match": 0.75,
+    "token_match_rate": 0.24691358024691357,
+    "avg_kl_divergence": 0.01894070192753562,
+    "ppl_ref": 1.6254883978330075,
+    "ppl_cand": 1.6031637563523244,
+    "ppl_degradation_pct": -1.3734113088992053,
+    "routing_mismatch_count": 0,
+    "decode_tok_s": 27.915664798368667,
+    "prompt_tok_s": 62.927228319008854
+  },
+  "failure_reasons": []
+}
