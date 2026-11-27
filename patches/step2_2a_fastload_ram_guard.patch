@@ -1,0 +1,141 @@
+diff --git a/src/llama-mmap.cpp b/src/llama-mmap.cpp
+index 02e4ede..6e3f27a 100644
+--- a/src/llama-mmap.cpp
++++ b/src/llama-mmap.cpp
+@@ -711,12 +711,24 @@ struct llama_mmap::impl {
+         int flags = MAP_SHARED;
+         if (numa) { prefetch = 0; }
+ #ifdef __linux__
+-        if (posix_fadvise(fd, 0, 0, POSIX_FADV_SEQUENTIAL)) {
+-            LLAMA_LOG_WARN("warning: posix_fadvise(.., POSIX_FADV_SEQUENTIAL) failed: %s\n",
+-                    strerror(errno));
++        const char * env_fast_mmap = std::getenv("DS41_FAST_MMAP");
++        const bool fast_mmap = !env_fast_mmap || std::atoi(env_fast_mmap) != 0;
++        if (fast_mmap) {
++            if (posix_fadvise(fd, 0, 0, POSIX_FADV_RANDOM)) {
++                LLAMA_LOG_WARN("warning: posix_fadvise(.., POSIX_FADV_RANDOM) failed: %s\n",
++                        strerror(errno));
++            }
++            // DS41: avoid MAP_POPULATE and bulk WILLNEED so we do not fault in 250GB+ at startup
++            prefetch = 0;
++            LLAMA_LOG_INFO("[DS41-RAM-GUARD] fast mmap enabled for fd=%d (MAP_POPULATE & bulk WILLNEED disabled)\n", fd);
++        } else {
++            if (posix_fadvise(fd, 0, 0, POSIX_FADV_SEQUENTIAL)) {
++                LLAMA_LOG_WARN("warning: posix_fadvise(.., POSIX_FADV_SEQUENTIAL) failed: %s\n",
++                        strerror(errno));
++            }
++            // MAP_POPULATE would fault in the lazy ranges too
++            if (prefetch && lazy_ranges.empty()) { flags |= MAP_POPULATE; }
+         }
+-        // MAP_POPULATE would fault in the lazy ranges too
+-        if (prefetch && lazy_ranges.empty()) { flags |= MAP_POPULATE; }
+ #endif
+         addr = mmap(NULL, file->size(), PROT_READ, flags, fd, 0);
+         if (addr == MAP_FAILED) {
+diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
+index 808fb44..166de5d 100644
+--- a/src/llama-model-loader.cpp
++++ b/src/llama-model-loader.cpp
+@@ -15,6 +15,12 @@
+ #include <regex>
+ #include <unordered_set>
+ 
++#ifdef __linux__
++#include <sys/mman.h>
++#include <sys/resource.h>
++#include <unistd.h>
++#endif
++
+ static const size_t kiB = 1024;
+ static const size_t MiB = 1024*kiB;
+ static const size_t GiB = 1024*MiB;
+@@ -1778,6 +1784,29 @@ bool llama_model_loader::load_all_data(
+     // staging buffer for non-host buffers without async uploads, reused because a fresh allocation per tensor page faults on every load
+     // allocated from the CPU buffer type, which uses vm_allocate on Apple platforms, so freeing it returns its pages to the OS right away
+     ggml_backend_buffer_ptr read_buf;
++#ifdef __linux__
++    const char * env_ram_guard = std::getenv("DS41_RAM_GUARD");
++    const bool ram_guard = !env_ram_guard || std::atoi(env_ram_guard) != 0;
++    const size_t page_size = (size_t) sysconf(_SC_PAGESIZE);
++    bool can_mlock_30g = false;
++    size_t dontneed_bytes = 0;
++    size_t cpu_guard_bytes = 0;
++    if (ram_guard && use_mmap) {
++        struct rlimit rlim {};
++        if (getrlimit(RLIMIT_MEMLOCK, &rlim) == 0) {
++            const rlim_t need_bytes = (rlim_t) 30ULL * 1024 * 1024 * 1024;
++            if (rlim.rlim_cur == RLIM_INFINITY || rlim.rlim_cur >= need_bytes) {
++                can_mlock_30g = true;
++                LLAMA_LOG_INFO("[DS41-RAM-GUARD] RLIMIT_MEMLOCK is sufficient; using mlock() for non-lazy CPU tensors + DONTNEED after GPU upload.\n");
++            } else {
++                LLAMA_LOG_WARN("[DS41-RAM-GUARD] ulimit -l is %llu KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.\n",
++                        (unsigned long long) (rlim.rlim_cur / 1024));
++            }
++        } else {
++            LLAMA_LOG_WARN("[DS41-RAM-GUARD] getrlimit(RLIMIT_MEMLOCK) failed: %s; falling back to madvise.\n", strerror(errno));
++        }
++    }
++#endif
+     for (struct ggml_tensor * cur : tensors) {
+         const auto * weight = get_weight(ggml_get_name(cur));
+         if (weight == nullptr) {
+@@ -1825,11 +1854,43 @@ bool llama_model_loader::load_all_data(
+                     lmlock->grow_to(weight->offs + n_size);
+                 }
+ 
++#ifdef __linux__
++                if (ram_guard && !lazy.has(cur) && n_size > 0) {
++                    uintptr_t beg = ((uintptr_t) data) & ~(page_size - 1);
++                    uintptr_t end = (((uintptr_t) data + n_size) + page_size - 1) & ~(page_size - 1);
++                    if (end > beg) {
++                        size_t len = (size_t) (end - beg);
++                        if (can_mlock_30g) {
++                            if (mlock((const void *) beg, len) != 0) {
++                                LLAMA_LOG_WARN("[DS41-RAM-GUARD] mlock(%zu bytes for %s) failed: %s; falling back to madvise(WILLNEED).\n",
++                                        len, ggml_get_name(cur), strerror(errno));
++                                can_mlock_30g = false;
++                                posix_madvise((void *) beg, len, POSIX_MADV_WILLNEED);
++                            }
++                        } else {
++                            posix_madvise((void *) beg, len, POSIX_MADV_WILLNEED);
++                        }
++                        cpu_guard_bytes += len;
++                    }
++                }
++#endif
++
+                 auto & mmap_used = mmaps_used[weight->idx];
+                 mmap_used.first  = std::min(mmap_used.first,  weight->offs);
+                 mmap_used.second = std::max(mmap_used.second, weight->offs + n_size);
+             } else {
+                 ggml_backend_tensor_set(cur, data, 0, n_size);
++#ifdef __linux__
++                if (ram_guard && cur->buffer && !ggml_backend_buffer_is_host(cur->buffer) && n_size >= page_size) {
++                    uintptr_t beg = (((uintptr_t) data) + page_size - 1) & ~(page_size - 1);
++                    uintptr_t end = ((uintptr_t) data + n_size) & ~(page_size - 1);
++                    if (end > beg) {
++                        size_t len = (size_t) (end - beg);
++                        posix_madvise((void *) beg, len, POSIX_MADV_DONTNEED);
++                        dontneed_bytes += len;
++                    }
++                }
++#endif
+             }
+         } else {
+             const auto & file = files.at(weight->idx);
+@@ -1953,6 +2014,15 @@ bool llama_model_loader::load_all_data(
+         throw std::runtime_error("found tensors with invalid data");
+     }
+ 
++#ifdef __linux__
++    if (ram_guard && use_mmap) {
++        LLAMA_LOG_INFO("[DS41-RAM-GUARD] load_all_data summary: GPU-uploaded DONTNEED=%.2f GiB, CPU-guarded (%s)=%.2f GiB\n",
++                (double) dontneed_bytes / (1024.0 * 1024.0 * 1024.0),
++                can_mlock_30g ? "mlock" : "madvise_WILLNEED",
++                (double) cpu_guard_bytes / (1024.0 * 1024.0 * 1024.0));
++    }
++#endif
++
+     // check if this is the last call and do final cleanup
+     if (size_done >= size_data) {
+         // unmap offloaded tensors and metadata

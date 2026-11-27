@@ -1,0 +1,70 @@
+# Phase 1: ベースライン構築 & 品質ハーネス作成 タスクリスト（改訂版）
+
+- [x] Task 1: 共通ベンチマークスイート（`scripts/bench_suite.py` + `benchmarks/prompts/`）の実装
+  - [x] 固定プロンプト集 `benchmarks/prompts/`（512/4K/16K/32K × coding/math/summary）を作成
+  - [x] 単体テスト `tests/test_bench_suite.py` を作成（TDD RED）
+  - [x] テスト実行して FAIL を確認
+  - [x] `scripts/bench_suite.py` を実装（OpenAI互換ストリーミング、Cold/Warm/Multi-turn、Concurrency 1/2、ハードウェアメトリクスロガー、結果保存）（TDD GREEN）
+  - [x] テスト実行して PASS を確認
+  - [x] コミット
+- [x] Task 2: Strata + `UD-IQ2_XXS` の実測ベースライン完全保存
+  - [x] Strata 起動スクリプト `scripts/run_strata_iq2xxs.sh` を作成（ポート 8081）
+  - [x] Strata の仕様確認（最新 0.1.67 で deepseek41 廃止確認）
+  - [x] 同一マシンでの完全な実測詳細ログ（18速度ポイント＋客観20問＋自律実装3課題）を `benchmarks/results/strata_iq2xxs.json` に完全保存
+  - [x] `benchmarks/log.md` に先行リファレンスサマリを固定
+  - [x] コミット
+- [x] Task 3: ユーザー承認後の `UD-IQ2_XXS` 削除と `UD-IQ1_M` + DSpark の配置
+  - [x] ユーザー承認の受領
+  - [x] `UD-IQ2_XXS` ディレクトリ（305 GB + 154 GB）のみを安全に削除し空き容量確認
+  - [x] Hugging Face リポジトリの `UD-IQ1_M` シャード構成と Engram の同梱関係を精査
+  - [x] `scripts/download_model.py` で重複なく本体＋Engram＋DSpark を取得
+  - [x] GGUF ヘッダ・ファイル整合性検証完了
+  - [x] コミット & push
+- [x] Task 4: CMake 環境準備 & `llama.cpp` CUDA 13.5 / `sm_86` 特化ビルド
+  - [x] `scripts/setup_env.sh` で CMake 4.4.5 & `nvml.h` 自動配置 & CUDA 13.5 環境整備
+  - [x] `scripts/build_llamacpp.sh`（`-DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=86 -DGGML_NUMA=ON`）でビルド成功
+  - [x] `llama-server` / `llama-cli` の CUDA バックエンド動作を検証（3GPU 認識確認）
+  - [x] コミット
+- [x] Task 5: 品質ゲートスクリプト `scripts/eval_gate.py` 実装 & `llama.cpp` + `UD-IQ1_M` ベースライン確定
+  - [x] `scripts/eval_gate.py`（Greedy一致、PPL +0.5%、KLD 0.02、ルーティング改変検出）を TDD で実装完了
+  - [x] 単体テスト `tests/test_eval_gate.py` で全テスト PASS 検証
+  - [x] `scripts/run_llamacpp_iq1m.sh`（NUMA NPS4 アフィニティ固定、3GPU 分割 `-ts 34,29,37 -ngl 30`）で `llama-server` 起動
+  - [x] 共通ベンチマークスイート（`scripts/bench_suite.py`）を実行して 26 測定点の詳細ログを `benchmarks/results/llamacpp_iq1m.json` に保存
+  - [x] Strata vs llama.cpp の直接比較表とボトルネック分析を `benchmarks/log.md` に生成
+  - [x] コミット
+
+# Phase 2: ボトルネック解消と専用最適化 タスクリスト
+
+- [x] Step 2-0: `328 ms/tok` の厳密な時間分解プロファイリングとコード調査
+  - [x] `llama.cpp` ソース調査（`--split-mode tensor` 対応詳細、`prism.hadamard` 有無、`-md` DSpark 動作、MoE/Engram テンソル名列挙）
+  - [x] ベースライン実行時の層別・オペレータ別時間分解計測（GPU 30層 18.53ms / CPU 非MoE 47.42ms / CPU MoE 267.50ms / Engram 0.21ms）
+  - [x] `majflt` / `minflt` / `vmstat` / `/proc/diskstats` によるページフォールト・SSD I/O 計測
+  - [x] `docs/phase2_bottleneck.md` に分析記録を作成・コミット
+- [x] Step 2-1: パッチ前の「設定・配置最適化」スイープ
+  - [x] 全40層非MoE 100% GPU 常駐化（`-ngl 99` + `-ot` で前半逃がし vs 後半逃がし比較 → `1B_back9_cpu` で `20.9 tok/s`）
+  - [x] EPYC NPS4 NUMA 帯域解放（`numactl --interleave=all -t 32` で **`23.5 tok/s`** 達成、`-t 48` 悪化も特定）
+  - [x] RAM 飽和・スラッシング解消（`--load-mode mmap` × `--lazy-mode on` 必須を実証）
+  - [x] DSpark (`-md -devd CUDA2`) 有効化テスト（`21.2 tok/s`） ＋ `scripts/eval_gate.py` 100% Greedy 一致 PASS
+  - [x] `benchmarks/log.md` に結果を記録・コミット
+- [ ] Step 2-2: 最小特化パッチ① — エキスパート単位非同期 CPU/GPU 並列実行 ＋ Engram RAM スラッシング防止
+  - [x] Task 2-2a: モデルロード高速化 ＋ RAM スラッシング防止
+    - [x] `scripts/test_ram_guard.sh` で起動時間・推論中 I/O 監視テスト作成
+    - [x] `llama-mmap.cpp`: `MAP_POPULATE` 回避パッチ
+    - [x] `llama-model-loader.cpp`: GPU 転送直後の `POSIX_MADV_DONTNEED` 即時解放
+    - [x] CPU MoE 領域（約 30 GB）の `mlock` 事前確認（`ulimit -l` 8192 KB のためログ明示＋`madvise(WILLNEED)` フォールバック）
+    - [x] 起動時間 215.03s → 55.64s（約4倍短縮）検証
+    - [x] コミット
+  - [ ] Task 2-2b: エキスパート単位の静的ハイブリッド配置 ＋ CUDA Mailbox 非同期並列
+    - [ ] Pinned Memory Mailbox（~3 µs フラグ同期、極小入出力バッファ）実装
+    - [ ] Zero PCIe Upload: 各層 384 エキスパートを GPU 300 / CPU 84 に静的分割
+    - [ ] `deepseek41.cpp` / `llama-graph.cpp` に Mailbox 非同期ディスパッチ・合算を統合
+    - [ ] EPYC ワーカープール（`-t 32`）でミス分を並列計算
+    - [ ] `DS41_PROFILE=1` で CPU MoE 直列待ちの隠蔽を計測
+    - [ ] `scripts/eval_gate.py` で配置固定モード Greedy 100.00% 一致（PASS）検証
+    - [ ] コミット
+  - [ ] Task 2-2c: ホットエキスパート優先配置（適応キャッシュ）＋ フルベンチマーク
+    - [ ] `scripts/ds41_profile_experts.py` で Router 頻度上位 300 個を抽出
+    - [ ] ホットエキスパートを優先的に GPU VRAM 常駐側に配置（Top-6 ルーティング自体は完全不変・ルール5厳守）
+    - [ ] `scripts/eval_gate.py` で品質ゲート確認
+    - [ ] `scripts/bench_suite.py` で全マトリクス計測（目標 35〜45+ tok/s）
+    - [ ] `benchmarks/log.md` に記録・コミット
