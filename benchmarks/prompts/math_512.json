@@ -1,0 +1,9 @@
+{
+  "name": "math_512",
+  "category": "math",
+  "approx_tokens": 512,
+  "system_prompt": "You are an exceptionally capable AI assistant. Answer accurately and rigorously.",
+  "user_prompt": "A standard deck of 52 playing cards is thoroughly shuffled. Cards are dealt one by one without replacement. Let X be the number of cards dealt up to and including the first Ace, and let Y be the number of cards dealt up to and including the second Ace. Compute the exact expected values E[X] and E[Y], the variance Var(X), and the covariance Cov(X, Y). Show your step-by-step mathematical reasoning clearly.",
+  "followup_prompt": "Now suppose an extra joker card is added. How does the expected value E[X] change?",
+  "reasoning_effort": 75
+}

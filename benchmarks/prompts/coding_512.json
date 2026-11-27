@@ -1,0 +1,9 @@
+{
+  "name": "coding_512",
+  "category": "coding",
+  "approx_tokens": 512,
+  "system_prompt": "You are an exceptionally capable AI assistant. Answer accurately and rigorously.",
+  "user_prompt": "You are an expert systems programmer. Implement a thread-safe, lock-free ring buffer (circular queue) in modern C++20 using std::atomic. The ring buffer should support single-producer single-consumer (SPSC) operations with push() and pop() methods. Include memory ordering semantics (acquire-release) and proper cache-line padding to prevent false sharing. Provide a clean, robust implementation with brief comments.",
+  "followup_prompt": "Explain how you would extend this ring buffer to support multiple producers and multiple consumers (MPMC).",
+  "reasoning_effort": null
+}
