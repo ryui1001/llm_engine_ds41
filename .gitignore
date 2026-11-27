@@ -22,6 +22,11 @@ temp/
 *.dat
 bench_test_*.bin
 
+# Models directory
+models/
+*.gguf
+*.gguf_file
+
 # Python and virtual environments
 __pycache__/
 *.py[cod]
