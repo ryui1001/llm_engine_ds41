@@ -91,11 +91,14 @@ GPU2    SYS     SYS      X      6-11,30-35      1               N/A
 > - Engram テーブル (`IQ4_NL`): **110.6 GB**
 > - **合計サイズ**: **250.4 GB**
 >
-> 現在の SSD 空き容量は **260 GB** ですが、既存の旧モデルファイルとして以下が確認されています：
-> - `/home/inui/デスクトップ/interests/local_llm/reports/model-comparison-20261108/model-q6k/UD-IQ2_XXS` (**約 305 GB**)
+> 現在の SSD 空き容量は **260 GB** ですが、既存の不要モデルファイルとして以下が確認されています：
+> 1. `/home/inui/デスクトップ/interests/local_llm/reports/model-comparison-20261108/model-q6k/UD-IQ2_XXS` (**約 305 GB**)
+> 2. `/home/inui/デスクトップ/interests/local_llm/downloads/unsloth-qwen38-27b-q8-mtp` (**約 29 GB**, Qwen3.8 27B Q8_0 + MTP)
+> 3. `/home/inui/デスクトップ/interests/local_llm/downloads/unsloth-iq4-xs-v31` (**約 88 GB**, Qwen3.8 Flash Next)
+> - **削除可能候補の合計**: **約 422 GB**
 >
-> ユーザー方針に基づき、**現時点では削除せず、Phase 1 のモデルダウンロードを開始する直前のタイミングでこの 305 GB を削除** します。
-> 削除後は空き容量が **約 565 GB** に拡大するため、ターゲットモデル（250.4 GB）を安全にダウンロード・配置してもなお **300 GB 以上の余裕** が確保され、ストレージ枯渇問題は完全にクリアされます。
+> ユーザー方針に基づき、**現時点では一切削除を行わず、Phase 1 のモデルダウンロードを開始する直前のタイミングで必要に応じてユーザー確認の上で削除** します。
+> （例: UD-IQ2_XXS の 305 GB を削除するだけで空き容量は約 565 GB となり、ターゲット 250.4 GB を配置しても 300 GB 以上の余裕が確保され、ストレージ課題は完全にクリアされます）。
 
 ### 4.2 SSD ダイレクト I/O 性能 (`O_DIRECT` 実測)
 OS ページキャッシュをバイパスした `O_DIRECT` による実測値：
