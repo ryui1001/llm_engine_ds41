@@ -166,7 +166,7 @@ def run_single_benchmark(
                     choices = chunk.get("choices", [])
                     if choices:
                         delta = choices[0].get("delta", {})
-                        content = delta.get("content") or delta.get("text") or ""
+                        content = delta.get("content") or delta.get("reasoning_content") or delta.get("text") or ""
                         if content:
                             if t_first_token is None:
                                 t_first_token = time.perf_counter()
@@ -251,7 +251,11 @@ def run_full_suite(
     engine_name: str,
     prompts_dir: str,
     output_path: str,
-    include_64k: bool = False
+    include_64k: bool = False,
+    prompt_filter: Optional[List[str]] = None,
+    max_tokens_det: int = 512,
+    max_tokens_rec: int = 1024,
+    sampling_modes_filter: Optional[List[str]] = None
 ) -> Dict[str, Any]:
     
     print(f"============================================================")
@@ -259,19 +263,48 @@ def run_full_suite(
     print(f"Engine: {engine_name} | Model: {model_name}")
     print(f"Endpoint: {api_url}")
     print(f"Output: {output_path}")
+    if prompt_filter:
+        print(f"Prompt Filter: {prompt_filter}")
+    print(f"Max Tokens: det={max_tokens_det}, rec={max_tokens_rec}")
     print(f"============================================================")
 
     # Collect prompts
     prompt_files = sorted([f for f in os.listdir(prompts_dir) if f.endswith(".json")])
     if not include_64k:
         prompt_files = [f for f in prompt_files if "64k" not in f]
+    if prompt_filter:
+        prompt_files = [f for f in prompt_files if any(filt in f for filt in prompt_filter)]
 
+    # Load existing results if output_path exists to support incremental appending
     suite_results = []
+    if os.path.exists(output_path):
+        try:
+            with open(output_path, "r", encoding="utf-8") as f:
+                existing_data = json.load(f)
+                if isinstance(existing_data, dict) and "results" in existing_data:
+                    suite_results = existing_data["results"]
+        except Exception:
+            pass
     
-    sampling_configs = [
-        ("deterministic", 0.0, 1.0, 512, 42),
-        ("recommended", 1.0, 1.0, 1024, None)
+    def save_checkpoint():
+        os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+        report_payload = {
+            "engine_name": engine_name,
+            "model_name": model_name,
+            "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "results": suite_results
+        }
+        with open(output_path, "w", encoding="utf-8") as f:
+            json.dump(report_payload, f, ensure_ascii=False, indent=2)
+
+    all_sampling_configs = [
+        ("deterministic", 0.0, 1.0, max_tokens_det, 42),
+        ("recommended", 1.0, 1.0, max_tokens_rec, None)
     ]
+    if sampling_modes_filter:
+        sampling_configs = [c for c in all_sampling_configs if c[0] in sampling_modes_filter]
+    else:
+        sampling_configs = all_sampling_configs
 
     for pfile in prompt_files:
         ppath = os.path.join(prompts_dir, pfile)
@@ -294,6 +327,7 @@ def run_full_suite(
             )
             res_cold["concurrency"] = 1
             suite_results.append(res_cold)
+            save_checkpoint()
             print(f"  -> TTFT: {res_cold['ttft_ms']} ms | Decode: {res_cold['decode_tok_per_sec']} tok/s | Out: {res_cold['output_tokens']} tok")
 
             # 2. Warm Run (Concurrency = 1, prefix cache bypassed)
@@ -311,6 +345,7 @@ def run_full_suite(
             )
             res_warm["concurrency"] = 1
             suite_results.append(res_warm)
+            save_checkpoint()
             print(f"  -> TTFT: {res_warm['ttft_ms']} ms | Decode: {res_warm['decode_tok_per_sec']} tok/s")
 
             # 3. Multi-turn Run (Prefix Cache Hit TTFT test)
@@ -328,6 +363,7 @@ def run_full_suite(
             )
             res_multi["concurrency"] = 1
             suite_results.append(res_multi)
+            save_checkpoint()
             print(f"  -> TTFT (Cache Hit): {res_multi['ttft_ms']} ms | Decode: {res_multi['decode_tok_per_sec']} tok/s")
 
             # 4. Concurrency = 2 Run (for 512 and 4k lengths)
@@ -349,6 +385,7 @@ def run_full_suite(
                     r["concurrency"] = 2
                     r["concurrent_client_id"] = idx
                     suite_results.append(r)
+                save_checkpoint()
                 avg_ttft = sum(r['ttft_ms'] for r in c_results) / 2.0
                 total_tok_s = sum(r['decode_tok_per_sec'] for r in c_results)
                 print(f"  -> Avg TTFT: {avg_ttft:.1f} ms | Combined Decode: {total_tok_s:.1f} tok/s")
@@ -360,10 +397,7 @@ def run_full_suite(
         "results": suite_results
     }
 
-    os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
-    with open(output_path, "w", encoding="utf-8") as f:
-        json.dump(report_payload, f, ensure_ascii=False, indent=2)
-
+    save_checkpoint()
     print(f"\nSaved full benchmark suite results to: {output_path}")
     return report_payload
 
@@ -375,14 +409,24 @@ if __name__ == "__main__":
     parser.add_argument("--prompts-dir", type=str, default="benchmarks/prompts", help="Prompts directory")
     parser.add_argument("--output", type=str, default="benchmarks/results/benchmark_result.json", help="Output JSON")
     parser.add_argument("--include-64k", action="store_true", help="Include 64k prompts")
+    parser.add_argument("--prompts", type=str, default=None, help="Comma-separated list of prompt name substrings to run")
+    parser.add_argument("--sampling-modes", type=str, default=None, help="Comma-separated list of sampling modes (deterministic,recommended)")
+    parser.add_argument("--max-tokens-det", type=int, default=512, help="Max tokens for deterministic run")
+    parser.add_argument("--max-tokens-rec", type=int, default=1024, help="Max tokens for recommended run")
 
     args = parser.parse_args()
     api_url = f"{args.base_url.rstrip('/')}/chat/completions"
+    prompt_filter = [p.strip() for p in args.prompts.split(",")] if args.prompts else None
+    sampling_modes_filter = [s.strip() for s in args.sampling_modes.split(",")] if args.sampling_modes else None
     run_full_suite(
         api_url=api_url,
         model_name=args.model_name,
         engine_name=args.engine_name,
         prompts_dir=args.prompts_dir,
         output_path=args.output,
-        include_64k=args.include_64k
+        include_64k=args.include_64k,
+        prompt_filter=prompt_filter,
+        max_tokens_det=args.max_tokens_det,
+        max_tokens_rec=args.max_tokens_rec,
+        sampling_modes_filter=sampling_modes_filter
     )

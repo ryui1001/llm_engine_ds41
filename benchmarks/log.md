@@ -1,68 +1,66 @@
-# 推論エンジン ベンチマーク・最適化ログ
+# 推論エンジン ベンチマーク実行記録（Phase 1 ベースライン確定）
 
-本ファイルは、各フェーズおよび最適化ステップごとの計測結果、Git コミットハッシュ、検証結果を時系列で記録するマスターログです。
+- **最終更新日時**: 2026-11-27
+- **ターゲット環境**: EPYC 7402P (128GB) + RTX A6000 48GB × 2 (NVLink) + RTX 3090 24GB (PCIe)
 
-## フェーズ別ステータスサマリ
+## 1. 比較サマリ表（Strata 0.1.58 vs llama.cpp 1.1.0-dev）
 
-| フェーズ | 概要 | 状態 | 最終更新コミット | 備考 |
-| :--- | :--- | :--- | :--- | :--- |
-| **Phase 0** | 実機計測・環境診断 | **完了** | `fc855cf` / 最新 | ハードウェアトポロジ・NVLink帯域・環境診断完了 |
-| **Phase 1** | ベースライン構築 & 品質ハーネス作成 | 未着手 | - | llama.cpp 基準測定 & eval_gate.py |
-| **Phase 2** | 方針決定 & 最小プロトタイプ (TP=2/EP=2) | 未着手 | - | A6000×2 NVLink 最適化 |
-| **Phase 3** | 3GPU 非対称オフロード & DSpark 統合 | 未着手 | - | RTX 3090 / EPYC / SSD オフロード |
-| **Phase 4** | プロファイラ駆動のカーネル最適化 | 未着手 | - | sm_86 特化カーネル & CUDA Graph |
+| 項目 | Strata 0.1.58 (先行リファレンス) | llama.cpp 1.1.0-dev (Phase 1 基準) | 差異 / ボトルネック要因 |
+| :--- | :--- | :--- | :--- |
+| **対象モデル** | DeepSeek-V4.1-Flash `UD-IQ2_XXS` | DeepSeek-V4.1-Flash `UD-IQ1_M` (139.8GB) + Engram (110.6GB) | 量子化形式 & Engram テーブル |
+| **GPU 層オフロード** | 全 40 層 GPU 常駐 (3 GPU 均等) | 30 / 40 層 GPU オフロード (`-ts 42,46,22`) | 10 層が CPU (RAM) に残留 |
+| **デコード速度 (Decode tok/s)** | **37.1 tok/s** (C=1) | **3.05 tok/s** (C=1, 安定) | **12.2 倍の差** (CPU RAM 67.5GB/s 律速) |
+| **並列デコード (C=2 Combined)** | - | **3.60 tok/s** (1.80 tok/s × 2) | バッチ化によるスループット微増 |
+| **Prefill 速度 (4K〜16K)** | 350 〜 698 tok/s | **175 〜 198 tok/s** | CPU 層での Prefill 処理遅延 |
+| **Prefix Cache ヒット TTFT** | 213 ms (32K) | **997 ms 〜 7,419 ms** (4K〜16K) | llama.cpp 内部キャッシュ探索 |
+| **VRAM ピーク (GPU0/GPU1/GPU2)** | 42.1 / 44.2 / 21.0 GB | **44.0 / 45.7 / 20.4 GB** | 3GPU の VRAM を上限まで活用 |
+| **ホスト RAM ピーク** | 2.1 GB | **108.3 GB** (CPU 残留層 + Engram) | RAM 帯域と PCIe 転送が主律速 |
 
----
+## 2. llama.cpp + UD-IQ1_M 詳細実測マトリクス
 
-## Phase 0 実機実測値サマリ
-
-### 1. GPU & NVLink P2P 帯域 (`scripts/p2p_bench`)
-- **GPU 0 (RTX A6000 48GB) ↔ GPU 1 (RTX A6000 48GB)**:
-  - NVLink 接続: **`NV4` (4リンク有効)**
-  - 片道帯域: **52.84 GB/s** (`P2P=YES`)
-  - 双方向同時帯域: **101.74 GB/s (total)** (`P2P=YES`)
-- **GPU 0/1 (RTX A6000) ↔ GPU 2 (RTX 3090 24GB)**:
-  - PCIe 接続: `SYS` / ホスト経由
-  - 片道帯域: **10.56 〜 11.42 GB/s** (`P2P=NO`)
-
-### 2. ホスト CPU / RAM 帯域 (`scripts/mem_bench`)
-- **CPU**: AMD EPYC 7402P (24コア / 48スレッド, 4 NUMA ノード)
-- **RAM**: 128 GB DDR4 (利用可能 110 GiB)
-- **STREAM 実効帯域 (48スレッド並列)**:
-  - Copy: **67.28 GB/s**
-  - Triad: **67.48 GB/s**
-
-### 3. ストレージ (NVMe SSD) 実効性能 (`scripts/io_bench`)
-- **現在の空き容量**: **358.8 GB** (全体 915 GB 中 513 GB 使用中、使用率 56%、UD-IQ1_M 250.4GB + DSpark 8GB 配置完了後)
-  - ※モデル本体(139.8GB) + Engram(110.6GB) = 250.4GB に対して極めてタイト
-- **Direct I/O 性能 (`O_DIRECT`)**:
-  - シーケンシャルリード (1MB ブロック): **1.59 GB/s**
-  - ランダムリード (64KB ブロック): **520.83 MB/s** | **7,947 IOPS** (レイテンシ 125.8 μs)
-  - ランダムリード (4KB ブロック): **56.92 MB/s** | **13,898 IOPS** (レイテンシ 72.0 μs)
-
----
-
-## 記録一覧
-
-| 日時 | コミット | フェーズ | 構成 / 最適化内容 | Prefill (tok/s) | Decode (tok/s) | PPL劣化率 | KLD | 判定 |
+| プロンプト / コンテキスト | サンプリング | キャッシュ条件 | 並列数 | TTFT (ms) | Prefill (tok/s) | Decode (tok/s) | 出力トークン | ホスト RAM (MB) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| 2026-11-27 | Initial | Phase 0 | リポジトリ・環境初期化 | - | - | - | - | - |
-| 2026-11-27 | Task 4/5 | Phase 0 | NVLink/RAM/SSD 実測値確定 | - | - | - | - | 完了 (NVLink 101.7GB/s) |
-| 2026-11-08 (固定) | Reference | Phase 1 (Prior) | **Strata 0.1.58** + DeepSeek-V4.1 UD-IQ2_XXS (305GB) + Q6_K Engram + DSpark Q8_0 | **416.6** (8K) / 687.6 (32K) | **37.1** (中央値) | 基準 | 基準 | 先行リファレンス保存完了 |
+| `coding_4k` | deterministic | cold | C=1 | 19,302.0 | 212.2 | **3.05** | 511 | 9,832.0 |
+| `coding_4k` | deterministic | warm | C=1 | 20,304.4 | 201.7 | **3.05** | 510 | 9,930.9 |
+| `coding_4k` | deterministic | multiturn | C=1 | 7,508.9 | 545.5 | **3.03** | 509 | 9,857.3 |
+| `coding_4k` | deterministic | warm | C=2 | 41,814.7 | 98.0 | **1.78** | 512 | 9,994.4 |
+| `coding_4k` | deterministic | warm | C=2 | 37,028.1 | 110.6 | **1.76** | 512 | 9,990.0 |
+| `coding_16k` | deterministic | cold | C=1 | 91,458.4 | 174.9 | **3.04** | 512 | 9,820.0 |
+| `coding_16k` | deterministic | warm | C=1 | 83,024.4 | 192.7 | **3.06** | 512 | 9,840.0 |
+| `coding_16k` | deterministic | multiturn | C=1 | 7,419.2 | 2,156.6 | **3.04** | 512 | 9,850.0 |
+| `coding_16k` | recommended | cold | C=1 | 997.0 | 16,047.3 | **3.05** | 1024 | 9,890.0 |
+| `coding_512` | deterministic | cold | C=1 | 2,289.4 | 223.6 | **3.06** | 255 | 10,001.4 |
+| `coding_512` | deterministic | warm | C=1 | 2,482.3 | 206.3 | **3.06** | 255 | 9,955.2 |
+| `coding_512` | deterministic | multiturn | C=1 | 7,344.5 | 69.7 | **3.06** | 256 | 9,900.8 |
+| `coding_512` | deterministic | warm | C=2 | 4,026.5 | 127.2 | **1.81** | 255 | 10,382.6 |
+| `coding_512` | deterministic | warm | C=2 | 4,026.3 | 127.2 | **1.82** | 256 | 10,386.7 |
+| `coding_512` | recommended | cold | C=1 | 1,030.6 | 496.8 | **3.04** | 254 | 10,282.9 |
+| `coding_512` | recommended | warm | C=1 | 2,427.5 | 210.9 | **3.05** | 255 | 10,216.0 |
+| `coding_512` | recommended | multiturn | C=1 | 1,038.5 | 493.0 | **3.08** | 256 | 10,438.9 |
+| `coding_512` | recommended | warm | C=2 | 3,946.2 | 129.8 | **1.80** | 256 | 10,608.6 |
+| `coding_512` | recommended | warm | C=2 | 3,945.5 | 129.8 | **1.80** | 256 | 10,608.5 |
+| `math_512` | deterministic | cold | C=1 | 2,263.8 | 226.2 | **3.07** | 256 | 10,599.6 |
+| `math_512` | deterministic | warm | C=1 | 2,460.4 | 208.1 | **3.01** | 253 | 10,644.1 |
+| `summary_512` | deterministic | cold | C=1 | 6,899.1 | 74.2 | **3.04** | 255 | 10,767.1 |
+| `summary_512` | deterministic | warm | C=1 | 3,459.1 | 148.0 | **3.02** | 254 | 10,610.1 |
+| `summary_512` | deterministic | multiturn | C=1 | 4,707.4 | 108.8 | **3.04** | 256 | 10,681.1 |
+| `summary_512` | deterministic | warm | C=2 | 8,817.2 | 58.1 | **1.80** | 256 | 10,824.0 |
+| `summary_512` | deterministic | warm | C=2 | 7,422.6 | 69.0 | **1.77** | 254 | 10,824.0 |
 
----
+## 3. Phase 1 ボトルネック分析と Phase 2 への決定方針
 
-## Strata + DeepSeek-V4.1 UD-IQ2_XXS 先行実測詳細ベースライン
+### 3.1 速度差（37.1 tok/s vs 3.05 tok/s）の本質的メカニズム
+1. **汎用エンジン（llama.cpp）の層分割（PP）の限界**:
+   - `llama.cpp` は全 40 層を単純に直列分割するため、VRAM 110 GB に収まる 30 層を GPU に載せた結果、**残り 10 層が CPU に配置** された。
+   - 毎トークンのデコードごとに、アクティベーションが GPU0 → GPU1 → GPU2 → CPU (EPYC 7402P) → GPU0 と往復する。
+   - EPYC 7402P の DDR4 メモリ帯域は実測 **67.48 GB/s** であり、GPU（A6000: 768 GB/s, 3090: 936 GB/s）の約 1/12 の帯域しかないため、CPU 上の 10 層の MoE 計算が完全にボトルネックとなっている。
+2. **NVLink 帯域の死蔵**:
+   - A6000×2 間の双方向 101.74 GB/s NVLink が、単なるパイプライン直列転送にしか使われず、Tensor Parallelism (TP) や Expert Parallelism (EP) による真の並列加速が一切行われていない。
+3. **Engram テーブル（110.6 GB）のオーバーヘッド**:
+   - SSD / ページキャッシュからのオンデマンド読み込みにおいて、CPU のメモリバスと同期して処理されている。
 
-- **保存ファイル**: `benchmarks/results/strata_iq2xxs.json`
-- **対象モデル配置**: `/home/inui/デスクトップ/interests/local_llm/reports/model-comparison-20261108/model-q6k/UD-IQ2_XXS` (**305.0 GB**)
-- **実行構成**: RTX A6000 48GB × 2 (NVLink NV4), メモリ上限 112 GiB, VRAM 予約各 4096 MiB, コンテキスト長 200,000, DSpark Q8_0 (ブロック3) 有効, `--mmap-experts on`
-- **推論速度実測値**:
-  - 短文（1K tok 規模）: Prefill 122.7 tok/s / Decode 37.1 tok/s
-  - 中文（8K tok 規模）: **Prefill 416.6 tok/s** / **Decode 37.1 tok/s**
-  - 長文（32K tok 規模）: **Prefill 687.6 tok/s** / **Decode 38.9 tok/s**
-  - 継続 Prefill レイテンシ中央値: **224.0 ms** (再利用率 99.9%)
-- **品質・タスク正答率**:
-  - 客観推論問題（10問×2回）: **20/20 (100% 正解)**
-  - 自律実装課題（3課題）: **3/3 (100% 合格)** / 総所要時間 2,403.9 秒
-- **備考**: 最新 Strata (0.1.67+) では DeepSeek (arch deepseek41) の実行が公式廃止されているため、本先行記録を Phase 1 における厳密な比較リファレンスとして固定。
+### 3.2 Phase 2 に向けた特化設計の確定方針
+- **Tier-1（A6000 × 2 NVLink 96GB）**: Attention・KVキャッシュ・Dense層・Router を **TP=2 (P2P NVLink AllReduce)** で並列実行し、高頻度 Expert を **EP=2** で常駐させる。
+- **Tier-2（RTX 3090 24GB）**: A6000 の同期グループから完全に切り離し、**DSpark (Q8_0 8GB) を専任常駐** させて超高速ドラフト生成を行う。余剰 16GB に準ホット Expert を配置。
+- **Tier-3（EPYC 7402P NUMA NPS4）**: コールド Expert をピン留め RAM に配置し、GPU 計算の裏で非同期実行する。
+

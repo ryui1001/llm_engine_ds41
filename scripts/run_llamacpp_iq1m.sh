@@ -25,18 +25,20 @@ if [ ! -f "$MODEL_PATH" ]; then
     exit 1
 fi
 
-PORT=8080
-HOST="127.0.0.1"
-CTX_SIZE=32768
-N_GPU_LAYERS=999
+PORT=${PORT:-8080}
+HOST="${HOST:-127.0.0.1}"
+CTX_SIZE=${CTX_SIZE:-32768}
+N_GPU_LAYERS=${N_GPU_LAYERS:-30}
 
-# GPU allocation: GPU0 (48GB), GPU1 (48GB), GPU2 (24GB) -> Tensor Split: 48,48,24
-TENSOR_SPLIT="48,48,24"
+# GPU allocation: GPU0 (effective ~42GB), GPU1 (effective ~46GB), GPU2 (effective ~22GB)
+# This perfectly fits ~30 layers of DeepSeek-V4.1-Flash across 3 GPUs without OOM
+TENSOR_SPLIT="42,46,22"
 
 echo "============================================================"
 echo "=== Starting llama-server for DeepSeek-V4.1-Flash UD-IQ1_M ==="
 echo "Port: $PORT"
 echo "Model: $MODEL_PATH"
+echo "GPU Layers: $N_GPU_LAYERS"
 echo "Tensor Split: $TENSOR_SPLIT"
 echo "Context Size: $CTX_SIZE"
 echo "Logging to: $LOG_FILE"
@@ -52,10 +54,9 @@ CMD=(numactl --interleave=all "$SERVER_BIN" \
     -c "$CTX_SIZE" \
     --metrics \
     --jinja \
-    --flash-attn on \
-    --cont-batching \
-    -np 2 \
-    --log-file "$LOG_FILE")
+    -fa on \
+    -cb \
+    -np 2)
 
 # Optional draft model if enabled
 if [ "${USE_DRAFT:-0}" = "1" ] && [ -f "$DRAFT_PATH" ]; then
@@ -64,4 +65,4 @@ if [ "${USE_DRAFT:-0}" = "1" ] && [ -f "$DRAFT_PATH" ]; then
 fi
 
 echo "Executing: ${CMD[*]}"
-"${CMD[@]}"
+"${CMD[@]}" 2>&1 | tee "$LOG_FILE"
