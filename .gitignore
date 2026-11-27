@@ -1,0 +1,34 @@
+# Build outputs and binaries
+*.o
+*.obj
+*.so
+*.a
+*.dylib
+*.exe
+p2p_bench
+scripts/p2p_bench
+
+# Temporary and test files
+tmp/
+temp/
+*.tmp
+*.log
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Benchmark temporary test data
+*.dat
+bench_test_*.bin
+
+# Python and virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+
+# Superpowers scratch
+.superpowers/
