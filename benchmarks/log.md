@@ -100,3 +100,43 @@
    - 依然として CPU 上の後半 9 層 MoE が全体の約半分を直列で待たせている。**Step 2-2（エキスパート単位の非同期 CPU/GPU 並列実行 ＋ Engram RAM キャッシュ上限化）** によってこの `22.33 ms` を GPU の `19.20 ms` の裏に隠蔽できれば、`~20 ms/tok`（`40〜50 tok/s` 帯）への到達が理論的に見込める。
 
 
+---
+
+## 5. Phase 2 Step 2-2: エキスパート単位ハイブリッド CPU/GPU 非同期並列（2026-11-28）
+
+### 5.1 Step 2-2 実装サマリ（`patches/step2_2*.patch`）
+1. **Task 2-2a（高速ロード & RAM スラッシング防止）**:
+   - `DS41_FAST_MMAP`（`POSIX_FADV_RANDOM`, `MAP_POPULATE` 無効化）＋ `DS41_RAM_GUARD`（`RLIMIT_MEMLOCK` チェック：`ulimit -l = 8192 KB` を検出し `POSIX_MADV_WILLNEED`＋GPU転送後 `POSIX_MADV_DONTNEED` で `98.46 GiB` 解放へ自動フォールバック）。
+   - ロード時間: `215.03 s → 55.64 s`（約 3.9 倍高速化）。
+2. **Task 2-2b（静的ハイブリッド配置 + Pinned CUDA Mailbox 非同期並列）**:
+   - 全 40 層の各層 `384` エキスパートを `GPU=312 / CPU=72` に分割（`-ts 40,40,20`、Zero PCIe Upload）。
+   - CPU 側重みをロード時に `Q4_0` / `Q8_0` へ並列リパックし、Pinned Memory 上の低遅延 CUDA Mailbox（実測ラウンドトリップ `38.18 µs`）経由で EPYC 32 スレッドスピンバリアワーカーと並列実行。
+   - `DS41_PROFILE=1` 実測で `cpu_moe_exps_ms = 0.00 ms`（`ggml_backend_sched` 直列 CPU 待ち完全消滅）を確認。
+3. **Task 2-2c（混合プロンプト統計に基づくホットエキスパート配置）**:
+   - ルーティング結果（Top-6）を一切改変せず、`coding / math / summary` 混合プロンプト（`4k` 群 2,721,360 選択）の頻度統計から各層上位 312 エキスパートを GPU スロットへ再配置（`DS41_EXPERT_PLACEMENT`）。
+   - **キャッシュヒット率**:
+     - In-Sample（`coding_4k + math_4k + summary_4k`）: `79.71%` → **`99.78%`**
+     - Out-of-Sample（`coding_512 + math_512 + summary_512`, 172,320 選択）: `79.91%` → **`98.67%`**
+   - CPU 側量子化は `DS41_CPU_QTYPE=q8_0` を採用（ミス率 ~1.33% のため速度ペナルティなしで高精度を維持）。
+
+### 5.2 Step 2-2 品質ゲート & 速度実測比較
+
+| 構成 | CPU量子化 | TF Top-1 一致 | PPL (`Ref=1.6255`) | Avg Top-10 KLD (`<=0.02`) | Long-gen Greedy | ゲート判定 | Decode (`512` / `4K` / `16K`) | Concurrency=2 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Step 2-1 最速** | — | — | `1.6255` (基準) | `0.0000` (基準) | 100% (基準) | 基準 | `20.5 〜 23.5 tok/s` | — |
+| **Step 2-2b (静的 0..311)** | `Q4_0` | `75.00% (6/8)` | `1.6032 (-1.373%)` | **`0.018941`** | `24.69% (20/81)` | **PASS** | `27.92 tok/s` | — |
+| **Step 2-2c (Hot-312)** | `Q4_0` | `87.50% (7/8)` | `1.6758 (+3.096%)` | `0.007476` | `57.32% (47/82)` | FAIL (PPL) | `33.50 tok/s` | — |
+| **Step 2-2c (Hot-312)** | **`Q8_0`** | `75.00% (6/8)` | **`1.5348 (-5.580%)`** | **`0.017194`** | `19.75% (16/81)` | **PASS** | **`35.3` / `34.9` / `33.7 tok/s`** | **`51.2 tok/s`** |
+
+#### `bench_suite.py` 詳細（Step 2-2c `Q8_0`, `benchmarks/results/step2_2c_hot_placement.json`）
+- **`coding_512`**: Cold TTFT `460.1 ms`, Decode **`35.08 tok/s`** / Warm Decode **`35.30 tok/s`**
+- **`math_512`**: Cold TTFT `474.2 ms`, Decode **`35.28 tok/s`** / Warm Decode **`35.12 tok/s`**
+- **`summary_512`**: Cold TTFT `1026.8 ms`, Decode **`34.23 tok/s`** / C=2 Combined **`51.2 tok/s`**
+- **`coding_4k`**: Warm Decode **`34.49 tok/s`** / C=2 Combined **`44.3 tok/s`**
+- **`math_4k`**: Warm Decode **`34.90 tok/s`** / C=2 Combined **`48.5 tok/s`**
+- **`summary_4k`**: Warm Decode **`33.69 tok/s`**
+- **`coding_16k`**: Cold TTFT `30677.8 ms` (~540 tok/s Prefill), Cold Decode **`33.69 tok/s`** / Warm Decode **`33.59 tok/s`**
+
+### 5.3 Step 2-2 完了時点の総括と Step 2-3 への接続
+- ベースライン `3.05 tok/s` → Step 2-1 `23.5 tok/s` → Step 2-2c **`35.3 tok/s`（ベースライン比 11.6 倍、C=2 で最大 `51.2 tok/s`）** に到達し、品質ゲート（KLD `<= 0.02`, PPL 悪化 `<= +0.5%`）を通過した。
+- 次の **Step 2-3** では、A6000×2 の NVLink 並列（`--split-mode tensor` / TP=2）および RTX 3090 での DSpark（`-md`）専任常駐による投機的デコード統合により、`50〜70+ tok/s` 帯を狙う。
