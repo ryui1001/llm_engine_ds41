@@ -214,10 +214,10 @@ index 594da26..94ef59f 100644
              const __m256i q8b_2 = _mm256_loadu_si256((const __m256i*)q8); q8 += 32;
 diff --git a/ggml/src/ggml-cuda/ds41-cuda-mailbox.cu b/ggml/src/ggml-cuda/ds41-cuda-mailbox.cu
 new file mode 100644
-index 0000000..1908e1b
+index 0000000..106d558
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/ds41-cuda-mailbox.cu
-@@ -0,0 +1,576 @@
+@@ -0,0 +1,367 @@
 +#include "ggml-cuda.h"
 +#include "common.cuh"
 +#include "dequantize.cuh"
@@ -230,24 +230,23 @@ index 0000000..1908e1b
 +
 +// ds41-hybrid-moe.h の ds41_mailbox と同一メモリレイアウト
 +struct alignas(64) ds41_mailbox_dev {
-+    volatile uint32_t flag;
-+    volatile uint32_t tier2_flag;
++    volatile uint32_t dispatch_seq;
++    volatile uint32_t cpu_req_seq;
++    volatile uint32_t cpu_done_seq;
++    int32_t tp_size;
 +    int32_t il;
 +    int32_t n_tokens;
 +    int32_t n_embd;
 +    int32_t n_ff;
 +    float   swiglu_limit;
 +    uint64_t wait_ns_accum;
++    volatile uint32_t dev_seq[8];
 +    volatile uint32_t combine_done[8];
 +    int32_t cpu_n_per_tok[DS41_MAILBOX_MAX_BATCH];
 +    int32_t cpu_expert_slots[DS41_MAILBOX_MAX_BATCH * 16];
 +    float   cpu_weights[DS41_MAILBOX_MAX_BATCH * 16];
-+    int32_t tier2_n_per_tok[DS41_MAILBOX_MAX_BATCH];
-+    int32_t tier2_slots[DS41_MAILBOX_MAX_BATCH * 16];
-+    float   tier2_weights[DS41_MAILBOX_MAX_BATCH * 16];
 +    alignas(64) float hidden_in[DS41_MAILBOX_MAX_BATCH * 8192];
 +    alignas(64) float hidden_out[DS41_MAILBOX_MAX_BATCH * 8192];
-+    alignas(64) float tier2_out[DS41_MAILBOX_MAX_BATCH * 8192];
 +};
 +
 +__global__ void ds41_dispatch_decode_kernel(
@@ -267,30 +266,32 @@ index 0000000..1908e1b
 +
 +    __shared__ int32_t s_need_in[DS41_MAILBOX_MAX_BATCH];
 +    __shared__ int32_t s_any_cpu;
-+    __shared__ int32_t s_any_tier2;
 +
 +    if (threadIdx.x == 0) {
++        if (mb != nullptr) {
++            const uint32_t cur_seq = mb->dispatch_seq;
++            const int n_tp = (mb->tp_size > 1) ? (mb->tp_size < 8 ? mb->tp_size : 8) : 1;
++            for (int d = 0; d < n_tp; ++d) {
++                while (*((volatile uint32_t *)&mb->combine_done[d]) < cur_seq) {
++#if __CUDA_ARCH__ >= 700
++                    __nanosleep(50);
++#endif
++                }
++            }
++            __threadfence_system();
++        }
++
 +        int32_t any_cpu = 0;
-+        int32_t any_tier2 = 0;
 +        for (int t = 0; t < n_tokens; ++t) {
 +            int32_t cpu_n = 0;
-+            int32_t t2_n = 0;
 +            const int base_idx = t * n_used;
 +            for (int k = 0; k < n_used; ++k) {
 +                const int idx = base_idx + k;
 +                const int32_t e = sel_experts[idx];
 +                const int32_t slot = (e >= 0 && e < 384) ? d_expert_to_slot[e] : -1;
-+                if (slot >= 0 && slot < 1000) {
++                if (slot >= 0) {
 +                    gpu_ids[idx] = slot;
 +                    if (gpu_weights) gpu_weights[idx] = weights[idx];
-+                } else if (slot >= 1000) {
-+                    gpu_ids[idx] = 0;
-+                    if (gpu_weights) gpu_weights[idx] = 0.0f;
-+                    if (mb != nullptr && t2_n < 16) {
-+                        mb->tier2_slots[t * 16 + t2_n]   = slot - 1000;
-+                        mb->tier2_weights[t * 16 + t2_n] = weights[idx];
-+                        t2_n++;
-+                    }
 +                } else {
 +                    gpu_ids[idx] = 0;
 +                    if (gpu_weights) gpu_weights[idx] = 0.0f;
@@ -301,16 +302,13 @@ index 0000000..1908e1b
 +                    }
 +                }
 +            }
-+            s_need_in[t] = (cpu_n > 0 || t2_n > 0) ? 1 : 0;
++            s_need_in[t] = (cpu_n > 0) ? 1 : 0;
 +            if (mb != nullptr) {
-+                mb->cpu_n_per_tok[t]   = cpu_n;
-+                mb->tier2_n_per_tok[t] = t2_n;
++                mb->cpu_n_per_tok[t] = cpu_n;
 +            }
 +            if (cpu_n > 0) any_cpu = 1;
-+            if (t2_n > 0)  any_tier2 = 1;
 +        }
 +        s_any_cpu = any_cpu;
-+        s_any_tier2 = any_tier2;
 +        if (mb != nullptr) {
 +            mb->il           = il;
 +            mb->n_tokens     = n_tokens;
@@ -323,7 +321,7 @@ index 0000000..1908e1b
 +    __syncthreads();
 +
 +    if (mb != nullptr) {
-+        if (s_any_cpu || s_any_tier2) {
++        if (s_any_cpu) {
 +            for (int t = 0; t < n_tokens; ++t) {
 +                if (s_need_in[t]) {
 +                    const float * src = cur_f32 + t * n_embd;
@@ -337,8 +335,13 @@ index 0000000..1908e1b
 +        __syncthreads();
 +        if (threadIdx.x == 0) {
 +            __threadfence_system();
-+            mb->flag       = s_any_cpu   ? 1u : 2u;
-+            mb->tier2_flag = s_any_tier2 ? 1u : 2u;
++            const uint32_t next_seq = mb->dispatch_seq + 1u;
++            mb->dispatch_seq = next_seq;
++            if (s_any_cpu) {
++                mb->cpu_req_seq = next_seq;
++            } else {
++                mb->cpu_done_seq = next_seq;
++            }
 +            __threadfence_system();
 +        }
 +    }
@@ -358,7 +361,7 @@ index 0000000..1908e1b
 +    if (idx < total) {
 +        const int32_t e = sel_experts[idx];
 +        const int32_t slot = (e >= 0 && e < 384) ? d_expert_to_slot[e] : -1;
-+        if (slot >= 0 && slot < 1000) {
++        if (slot >= 0) {
 +            gpu_ids[idx] = slot;
 +            if (gpu_weights) gpu_weights[idx] = weights[idx];
 +        } else {
@@ -381,7 +384,7 @@ index 0000000..1908e1b
 +    if (idx < total) {
 +        const int32_t e = sel_experts[idx];
 +        const int32_t slot = (e >= 0 && e < 384) ? d_expert_to_slot[e] : -1;
-+        gpu_weights[idx] = (slot >= 0 && slot < 1000) ? weights[idx] : 0.0f;
++        gpu_weights[idx] = (slot >= 0) ? weights[idx] : 0.0f;
 +    }
 +}
 +
@@ -409,10 +412,11 @@ index 0000000..1908e1b
 +    }
 +
 +    if (threadIdx.x == 0) {
++        const uint32_t my_seq = mb->dev_seq[cuda_dev] + 1u;
++        mb->dev_seq[cuda_dev] = my_seq;
 +        unsigned long long t0 = 0, t1 = 0;
 +        if (is_main_dev) asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t0));
-+        while (*((volatile uint32_t *)&mb->flag) != 2u ||
-+               *((volatile uint32_t *)&mb->tier2_flag) != 2u) {
++        while (*((volatile uint32_t *)&mb->cpu_done_seq) < my_seq) {
 +#if __CUDA_ARCH__ >= 700
 +            __nanosleep(50);
 +#endif
@@ -427,22 +431,12 @@ index 0000000..1908e1b
 +
 +    for (int t = 0; t < n_tokens; ++t) {
 +        const int32_t cpu_n = mb->cpu_n_per_tok[t];
-+        const int32_t t2_n  = mb->tier2_n_per_tok[t];
 +        const int base = t * n_embd;
 +        const float * cpu_ptr = mb->hidden_out + t * 8192;
-+        const float * t2_ptr  = mb->tier2_out + t * 8192;
 +
-+        if (cpu_n > 0 && t2_n > 0) {
-+            for (int i = threadIdx.x; i < n_embd; i += blockDim.x) {
-+                moe_out[base + i] = (inplace ? moe_out[base + i] : gpu_out[base + i]) + cpu_ptr[i] + t2_ptr[i];
-+            }
-+        } else if (cpu_n > 0) {
++        if (cpu_n > 0) {
 +            for (int i = threadIdx.x; i < n_embd; i += blockDim.x) {
 +                moe_out[base + i] = (inplace ? moe_out[base + i] : gpu_out[base + i]) + cpu_ptr[i];
-+            }
-+        } else if (t2_n > 0) {
-+            for (int i = threadIdx.x; i < n_embd; i += blockDim.x) {
-+                moe_out[base + i] = (inplace ? moe_out[base + i] : gpu_out[base + i]) + t2_ptr[i];
 +            }
 +        } else if (!inplace) {
 +            for (int i = threadIdx.x; i < n_embd; i += blockDim.x) {
@@ -452,8 +446,12 @@ index 0000000..1908e1b
 +    }
 +
 +    __syncthreads();
++    if (threadIdx.x == 0) {
++        __threadfence_system();
++        mb->combine_done[cuda_dev] = mb->dev_seq[cuda_dev];
++        __threadfence_system();
++    }
 +    (void) tp_size;
-+    (void) cuda_dev;
 +}
 +
 +__global__ void ds41_combine_prefill_kernel(
@@ -586,213 +584,6 @@ index 0000000..1908e1b
 +        n_tokens, n_embd, d_cpu_out, moe_out);
 +}
 +
-+struct ds41_tier2_args {
-+    int32_t slots[16];
-+    float   weights[16];
-+};
-+
-+__global__ void ds41_tier2_gate_up_iq1_m_kernel(
-+    int32_t n_embd,
-+    int32_t n_ff,
-+    float   swiglu_limit,
-+    ds41_tier2_args args,
-+    const uint8_t * __restrict__ d_gate_base, size_t gate_nb2,
-+    const uint8_t * __restrict__ d_up_base,   size_t up_nb2,
-+    const float   * __restrict__ hidden_in,
-+    float         * __restrict__ d_mid_ws) {
-+
-+    const int r = blockIdx.x;
-+    const int m = blockIdx.y;
-+    if (r >= n_ff) return;
-+
-+    const int32_t slot = args.slots[m];
-+    const size_t row_bytes = gate_nb2 / (size_t) n_ff;
-+    const uint8_t * gate_row = d_gate_base + (size_t) slot * gate_nb2 + (size_t) r * row_bytes;
-+    const uint8_t * up_row   = d_up_base   + (size_t) slot * up_nb2   + (size_t) r * row_bytes;
-+
-+    __shared__ float s_yy_g[4][256];
-+    __shared__ float s_yy_u[4][256];
-+    __shared__ float s_red_g[4];
-+    __shared__ float s_red_u[4];
-+
-+    const int wid = threadIdx.x >> 5;
-+    const int tid = threadIdx.x & 31;
-+    const int il  = tid >> 3;
-+    const int ib8 = tid & 7;
-+    const int n_blocks = n_embd / 256;
-+
-+    float sum_g = 0.0f;
-+    float sum_u = 0.0f;
-+    for (int ib = wid; ib < n_blocks; ib += 4) {
-+        dequantize_iq1_m<float>(gate_row, ib, s_yy_g[wid], tid);
-+        dequantize_iq1_m<float>(up_row,   ib, s_yy_u[wid], tid);
-+        const int base = ib * 256 + 32 * ib8 + 8 * il;
-+        const int off  = 32 * ib8 + 8 * il;
-+        #pragma unroll
-+        for (int j = 0; j < 8; ++j) {
-+            const float x = hidden_in[base + j];
-+            sum_g += s_yy_g[wid][off + j] * x;
-+            sum_u += s_yy_u[wid][off + j] * x;
-+        }
-+    }
-+
-+    #pragma unroll
-+    for (int offset = 16; offset > 0; offset >>= 1) {
-+        sum_g += __shfl_down_sync(0xffffffffu, sum_g, offset);
-+        sum_u += __shfl_down_sync(0xffffffffu, sum_u, offset);
-+    }
-+    if (tid == 0) {
-+        s_red_g[wid] = sum_g;
-+        s_red_u[wid] = sum_u;
-+    }
-+    __syncthreads();
-+
-+    if (threadIdx.x == 0) {
-+        const float g_val = s_red_g[0] + s_red_g[1] + s_red_g[2] + s_red_g[3];
-+        const float u_val = s_red_u[0] + s_red_u[1] + s_red_u[2] + s_red_u[3];
-+        float res = 0.0f;
-+        if (swiglu_limit > 1e-6f) {
-+            const float gc = fminf(g_val, swiglu_limit);
-+            const float uc = fmaxf(-swiglu_limit, fminf(u_val, swiglu_limit));
-+            res = (gc / (1.0f + expf(-gc))) * uc;
-+        } else {
-+            res = (g_val / (1.0f + expf(-g_val))) * u_val;
-+        }
-+        d_mid_ws[m * n_ff + r] = res;
-+    }
-+}
-+
-+__global__ void ds41_tier2_down_iq1_m_kernel(
-+    int32_t n_tier2,
-+    int32_t n_embd,
-+    int32_t n_ff,
-+    ds41_tier2_args args,
-+    const uint8_t * __restrict__ d_down_base, size_t down_nb2,
-+    const float   * __restrict__ d_mid_ws,
-+    float         * __restrict__ tier2_out) {
-+
-+    const int r = blockIdx.x;
-+    if (r >= n_embd) return;
-+
-+    __shared__ float s_yy[4][256];
-+    __shared__ float s_red[4];
-+
-+    const int wid = threadIdx.x >> 5;
-+    const int tid = threadIdx.x & 31;
-+    const int il  = tid >> 3;
-+    const int ib8 = tid & 7;
-+    const int n_blocks = n_ff / 256;
-+    const size_t row_bytes = down_nb2 / (size_t) n_embd;
-+
-+    float acc = 0.0f;
-+    for (int m = 0; m < n_tier2; ++m) {
-+        const int32_t slot = args.slots[m];
-+        const float   w    = args.weights[m];
-+        const uint8_t * down_row = d_down_base + (size_t) slot * down_nb2 + (size_t) r * row_bytes;
-+        const float * mid_ptr    = d_mid_ws + m * n_ff;
-+
-+        float sum = 0.0f;
-+        for (int ib = wid; ib < n_blocks; ib += 4) {
-+            dequantize_iq1_m<float>(down_row, ib, s_yy[wid], tid);
-+            const int base = ib * 256 + 32 * ib8 + 8 * il;
-+            const int off  = 32 * ib8 + 8 * il;
-+            #pragma unroll
-+            for (int j = 0; j < 8; ++j) {
-+                sum += s_yy[wid][off + j] * mid_ptr[base + j];
-+            }
-+        }
-+        #pragma unroll
-+        for (int offset = 16; offset > 0; offset >>= 1) {
-+            sum += __shfl_down_sync(0xffffffffu, sum, offset);
-+        }
-+        if (tid == 0) s_red[wid] = sum;
-+        __syncthreads();
-+        if (threadIdx.x == 0) {
-+            acc += w * (s_red[0] + s_red[1] + s_red[2] + s_red[3]);
-+        }
-+        __syncthreads();
-+    }
-+
-+    if (threadIdx.x == 0) {
-+        tier2_out[r] = acc;
-+    }
-+}
-+
-+void * ds41_cuda_alloc_and_copy(int device, const void * host_src, size_t bytes) {
-+    int prev_dev = 0;
-+    cudaGetDevice(&prev_dev);
-+    cudaSetDevice(device);
-+    void * d_ptr = nullptr;
-+    if (cudaMalloc(&d_ptr, bytes) != cudaSuccess) {
-+        cudaSetDevice(prev_dev);
-+        return nullptr;
-+    }
-+    if (host_src && cudaMemcpy(d_ptr, host_src, bytes, cudaMemcpyHostToDevice) != cudaSuccess) {
-+        cudaFree(d_ptr);
-+        cudaSetDevice(prev_dev);
-+        return nullptr;
-+    }
-+    cudaSetDevice(prev_dev);
-+    return d_ptr;
-+}
-+
-+void * ds41_cuda_create_stream(int device) {
-+    int prev_dev = 0;
-+    cudaGetDevice(&prev_dev);
-+    cudaSetDevice(device);
-+    cudaStream_t st = nullptr;
-+    cudaStreamCreateWithFlags(&st, cudaStreamNonBlocking);
-+    cudaSetDevice(prev_dev);
-+    return (void *) st;
-+}
-+
-+void ds41_cuda_destroy_stream(int device, void * stream) {
-+    if (!stream) return;
-+    int prev_dev = 0;
-+    cudaGetDevice(&prev_dev);
-+    cudaSetDevice(device);
-+    cudaStreamDestroy((cudaStream_t) stream);
-+    cudaSetDevice(prev_dev);
-+}
-+
-+void ds41_cuda_launch_tier2_ffn_iq1_m(
-+    void * stream, int device,
-+    int32_t n_tier2, int32_t n_embd, int32_t n_ff, float swiglu_limit,
-+    const int32_t * tier2_slots, const float * tier2_weights,
-+    const void * d_gate_base, size_t gate_nb2,
-+    const void * d_up_base,   size_t up_nb2,
-+    const void * d_down_base, size_t down_nb2,
-+    const float * hidden_in, float * d_mid_ws, float * tier2_out) {
-+
-+    if (n_tier2 <= 0) return;
-+    int prev_dev = 0;
-+    cudaGetDevice(&prev_dev);
-+    cudaSetDevice(device);
-+
-+    ds41_tier2_args args{};
-+    const int cnt = (n_tier2 < 16) ? n_tier2 : 16;
-+    for (int i = 0; i < cnt; ++i) {
-+        args.slots[i]   = tier2_slots[i];
-+        args.weights[i] = tier2_weights[i];
-+    }
-+
-+    cudaStream_t st = (cudaStream_t) stream;
-+    dim3 g1((unsigned int) n_ff, (unsigned int) cnt, 1);
-+    ds41_tier2_gate_up_iq1_m_kernel<<<g1, 128, 0, st>>>(
-+        n_embd, n_ff, swiglu_limit, args,
-+        (const uint8_t *) d_gate_base, gate_nb2,
-+        (const uint8_t *) d_up_base,   up_nb2,
-+        hidden_in, d_mid_ws);
-+
-+    ds41_tier2_down_iq1_m_kernel<<<(unsigned int) n_embd, 128, 0, st>>>(
-+        cnt, n_embd, n_ff, args,
-+        (const uint8_t *) d_down_base, down_nb2,
-+        d_mid_ws, tier2_out);
-+
-+    cudaStreamSynchronize(st);
-+    cudaSetDevice(prev_dev);
-+}
-+
 +} // extern "C"
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
 index f2b3740..dea4bee 100644
@@ -853,10 +644,10 @@ index 426c487..bb38025 100644
      llama-memory-hybrid-idx.cpp
 diff --git a/src/ds41-hybrid-moe.cpp b/src/ds41-hybrid-moe.cpp
 new file mode 100644
-index 0000000..f4fb879
+index 0000000..92e4b66
 --- /dev/null
 +++ b/src/ds41-hybrid-moe.cpp
-@@ -0,0 +1,1043 @@
+@@ -0,0 +1,914 @@
 +#include "ds41-hybrid-moe.h"
 +#include "ggml-cpu.h"
 +#include "ggml-cuda.h"
@@ -874,20 +665,6 @@ index 0000000..f4fb879
 +#include <sys/mman.h>
 +#include <thread>
 +#include <vector>
-+
-+extern "C" {
-+void * ds41_cuda_alloc_and_copy(int device, const void * host_src, size_t bytes);
-+void * ds41_cuda_create_stream(int device);
-+void   ds41_cuda_destroy_stream(int device, void * stream);
-+void   ds41_cuda_launch_tier2_ffn_iq1_m(
-+    void * stream, int device,
-+    int32_t n_tier2, int32_t n_embd, int32_t n_ff, float swiglu_limit,
-+    const int32_t * tier2_slots, const float * tier2_weights,
-+    const void * d_gate_base, size_t gate_nb2,
-+    const void * d_up_base,   size_t up_nb2,
-+    const void * d_down_base, size_t down_nb2,
-+    const float * hidden_in, float * d_mid_ws, float * tier2_out);
-+}
 +
 +static ds41_hybrid_moe_context * g_ds41_hybrid_ctx = nullptr;
 +
@@ -979,13 +756,6 @@ index 0000000..f4fb879
 +    int    main_cuda_dev = 0;
 +    int    tp_size = 1;
 +    bool   ram_budget_checked = false;
-+
-+    // Tier-2 (RTX 3090 / CUDA2) 非同期並列ワーカー
-+    int    tier2_dev = 2;
-+    void * tier2_stream = nullptr;
-+    float * d_tier2_mid_ws = nullptr;
-+    std::thread tier2_worker_thread;
-+    std::mutex tier2_mtx;
 +
 +    // Prefill 用バッチバッファ (n_tokens > DS41_MAILBOX_MAX_BATCH)
 +    std::mutex prefill_mtx;
@@ -1137,65 +907,21 @@ index 0000000..f4fb879
 +        spin_barrier(nth);
 +    }
 +
-+    void tier2_worker_entry(ds41_mailbox * mb) {
-+        int idle_spins = 0;
-+        while (!stop_flag.load(std::memory_order_relaxed)) {
-+            bool did_work = false;
-+            for (int s = 0; s < n_layer; ++s) {
-+                ds41_mailbox * smb = mb + s;
-+                if (__atomic_load_n(&smb->tier2_flag, __ATOMIC_ACQUIRE) == 1u) {
-+                    did_work = true;
-+                    idle_spins = 0;
-+                    const int32_t n_tok = std::max(1, std::min(smb->n_tokens, DS41_MAILBOX_MAX_BATCH));
-+                    const ds41_cpu_layer_data & l = layers[smb->il];
-+                    if (skip_cpu_mode || l.n_tier2_experts <= 0) {
-+                        for (int t = 0; t < n_tok; ++t) {
-+                            if (smb->tier2_n_per_tok[t] > 0) {
-+                                std::memset(smb->tier2_out + t * 8192, 0, (size_t) smb->n_embd * sizeof(float));
-+                            }
-+                        }
-+                    } else {
-+                        std::lock_guard<std::mutex> lk(tier2_mtx);
-+                        for (int t = 0; t < n_tok; ++t) {
-+                            const int32_t t2_n = smb->tier2_n_per_tok[t];
-+                            if (t2_n <= 0) continue;
-+                            ds41_cuda_launch_tier2_ffn_iq1_m(
-+                                tier2_stream, tier2_dev,
-+                                t2_n, smb->n_embd, smb->n_ff, smb->swiglu_limit,
-+                                smb->tier2_slots + t * 16, smb->tier2_weights + t * 16,
-+                                l.d_tier2_gate, l.gate_nb2,
-+                                l.d_tier2_up,   l.up_nb2,
-+                                l.d_tier2_down, l.down_nb2,
-+                                smb->hidden_in + t * 8192,
-+                                d_tier2_mid_ws,
-+                                smb->tier2_out + t * 8192);
-+                        }
-+                    }
-+                    __atomic_store_n(&smb->tier2_flag, 2u, __ATOMIC_RELEASE);
-+                }
-+            }
-+            if (!did_work) {
-+                if (++idle_spins > 1000000) {
-+                    std::this_thread::sleep_for(std::chrono::microseconds(200));
-+                } else {
-+                    __builtin_ia32_pause();
-+                }
-+            }
-+        }
-+    }
-+
 +    void worker_entry(int ith, ds41_mailbox * mb) {
 +        uint64_t local_gen = 0;
 +
 +        if (ith == 0) {
 +            // Thread 0: 層別 Mailbox スロット監視 & Prefill タスク監視 (ハイブリッド待機)
 +            int idle_spins = 0;
++            uint32_t last_prof_seq = 0;
 +            while (!stop_flag.load(std::memory_order_relaxed)) {
 +                // 1. Decode / 小バッチ Mailbox チェック (全層スロットをスキャン)
 +                bool handled_mb = false;
 +                for (int s = 0; s < n_layer; ++s) {
 +                    ds41_mailbox * smb = mb + s;
-+                    if (__atomic_load_n(&smb->flag, __ATOMIC_ACQUIRE) == 1u) {
++                    const uint32_t req  = __atomic_load_n(&smb->cpu_req_seq,  __ATOMIC_ACQUIRE);
++                    const uint32_t done = __atomic_load_n(&smb->cpu_done_seq, __ATOMIC_ACQUIRE);
++                    if (req > done) {
 +                        handled_mb = true;
 +                        idle_spins = 0;
 +                        const int32_t n_tok = std::max(1, std::min(smb->n_tokens, DS41_MAILBOX_MAX_BATCH));
@@ -1205,7 +931,7 @@ index 0000000..f4fb879
 +                                    std::memset(smb->hidden_out + t * 8192, 0, (size_t) smb->n_embd * sizeof(float));
 +                                }
 +                            }
-+                            __atomic_store_n(&smb->flag, 2u, __ATOMIC_RELEASE);
++                            __atomic_store_n(&smb->cpu_done_seq, req, __ATOMIC_RELEASE);
 +                            continue;
 +                        }
 +                        auto t0 = std::chrono::steady_clock::now();
@@ -1231,31 +957,38 @@ index 0000000..f4fb879
 +                                active_in_ptr, active_out_ptr);
 +                        }
 +
-+                        __atomic_store_n(&smb->flag, 2u, __ATOMIC_RELEASE);
++                        __atomic_store_n(&smb->cpu_done_seq, req, __ATOMIC_RELEASE);
 +                        auto t1 = std::chrono::steady_clock::now();
 +                        token_cpu_us += std::chrono::duration<double, std::micro>(t1 - t0).count();
 +                        token_cpu_experts += tot_cpu_exps;
-+                        if (smb->il == n_layer - 1) {
-+                            if (profile_enabled) {
-+                                double gpu_wait_ms = 0.0;
-+                                for (int k = 0; k < n_layer; ++k) {
-+                                    gpu_wait_ms += (double) (mb + k)->wait_ns_accum / 1.0e6;
-+                                    (mb + k)->wait_ns_accum = 0;
-+                                }
-+                                static int tok_cnt = 0;
-+                                if (++tok_cnt >= 50) {
-+                                    fprintf(stderr, "[DS41-HYBRID-CPU] tok=%d cpu_ms=%.2f gpu_wait_ms=%.2f cpu_experts=%d\n",
-+                                            tok_cnt, token_cpu_us / 1000.0, gpu_wait_ms, token_cpu_experts);
-+                                    tok_cnt = 0;
-+                                }
-+                            } else {
-+                                for (int k = 0; k < n_layer; ++k) {
-+                                    (mb + k)->wait_ns_accum = 0;
-+                                }
++                    }
++                }
++                // 最終層 (n_layer - 1) の世代更新を検出してプロファイル集計・リセット
++                // (100% GPU ヒット時も GPU 側が cpu_done_seq を進めるため確実にリセットされる)
++                {
++                    ds41_mailbox * last_mb = mb + (n_layer - 1);
++                    const uint32_t last_done = __atomic_load_n(&last_mb->cpu_done_seq, __ATOMIC_ACQUIRE);
++                    if (last_done > last_prof_seq) {
++                        last_prof_seq = last_done;
++                        if (profile_enabled) {
++                            double gpu_wait_ms = 0.0;
++                            for (int k = 0; k < n_layer; ++k) {
++                                gpu_wait_ms += (double) (mb + k)->wait_ns_accum / 1.0e6;
++                                (mb + k)->wait_ns_accum = 0;
 +                            }
-+                            token_cpu_us = 0.0;
-+                            token_cpu_experts = 0;
++                            static int tok_cnt = 0;
++                            if (++tok_cnt >= 50) {
++                                fprintf(stderr, "[DS41-HYBRID-CPU] tok=%d cpu_ms=%.2f gpu_wait_ms=%.2f cpu_experts=%d\n",
++                                        tok_cnt, token_cpu_us / 1000.0, gpu_wait_ms, token_cpu_experts);
++                                tok_cnt = 0;
++                            }
++                        } else {
++                            for (int k = 0; k < n_layer; ++k) {
++                                (mb + k)->wait_ns_accum = 0;
++                            }
 +                        }
++                        token_cpu_us = 0.0;
++                        token_cpu_experts = 0;
 +                    }
 +                }
 +                if (handled_mb) {
@@ -1280,9 +1013,6 @@ index 0000000..f4fb879
 +                        int32_t cpu_slots[16];
 +                        float   cpu_w[16];
 +                        int32_t cpu_n = 0;
-+                        int32_t t2_slots[16];
-+                        float   t2_w[16];
-+                        int32_t t2_n = 0;
 +                        for (int k = 0; k < prefill_n_used; ++k) {
 +                            const int idx = t * prefill_n_used + k;
 +                            const int32_t e = prefill_sel[idx];
@@ -1291,10 +1021,6 @@ index 0000000..f4fb879
 +                                cpu_slots[cpu_n] = -(slot + 1);
 +                                cpu_w[cpu_n]     = prefill_w[idx];
 +                                cpu_n++;
-+                            } else if (slot >= 1000 && t2_n < 16) {
-+                                t2_slots[t2_n] = slot - 1000;
-+                                t2_w[t2_n]     = prefill_w[idx];
-+                                t2_n++;
 +                            }
 +                        }
 +                        float * out_t = prefill_out.data() + (size_t) t * n_embd;
@@ -1318,25 +1044,6 @@ index 0000000..f4fb879
 +                                active_il, active_n_cpu,
 +                                active_slots_ptr, active_weights_ptr,
 +                                active_in_ptr, active_out_ptr);
-+                        }
-+                        if (t2_n > 0 && l.n_tier2_experts > 0) {
-+                            std::memcpy(mb->hidden_in + 8192, prefill_cur.data() + (size_t) t * n_embd, (size_t) n_embd * sizeof(float));
-+                            {
-+                                std::lock_guard<std::mutex> lk(tier2_mtx);
-+                                ds41_cuda_launch_tier2_ffn_iq1_m(
-+                                    tier2_stream, tier2_dev,
-+                                    t2_n, n_embd, n_ff, l.swiglu_limit,
-+                                    t2_slots, t2_w,
-+                                    l.d_tier2_gate, l.gate_nb2,
-+                                    l.d_tier2_up,   l.up_nb2,
-+                                    l.d_tier2_down, l.down_nb2,
-+                                    mb->hidden_in + 8192,
-+                                    d_tier2_mid_ws,
-+                                    mb->tier2_out + 8192);
-+                            }
-+                            for (int r = 0; r < n_embd; ++r) {
-+                                out_t[r] += mb->tier2_out[8192 + r];
-+                            }
 +                        }
 +                    }
 +                    {
@@ -1384,6 +1091,7 @@ index 0000000..f4fb879
 +
 +bool ds41_hybrid_moe_context::init(int n_layer, int n_expert, int n_gpu_experts, int n_embd, int n_ff, int n_threads) {
 +    if (initialized_) return true;
++    ggml_cpu_init();
 +
 +    void * h_ptr = nullptr;
 +    void * d_ptr = nullptr;
@@ -1394,6 +1102,9 @@ index 0000000..f4fb879
 +    h_mailbox_ = (ds41_mailbox *) h_ptr;
 +    d_mailbox_ = (ds41_mailbox *) d_ptr;
 +    std::memset(h_mailbox_, 0, mb_bytes);
++    for (int s = 0; s < std::max(1, n_layer); ++s) {
++        h_mailbox_[s].tp_size = 1;
++    }
 +
 +    n_gpu_experts_ = n_gpu_experts;
 +    pimpl_->n_layer = n_layer;
@@ -1433,19 +1144,6 @@ index 0000000..f4fb879
 +        pimpl_->workers.emplace_back(&impl::worker_entry, pimpl_.get(), i, h_mailbox_);
 +    }
 +
-+    if (const char * env_t2 = std::getenv("DS41_TIER2_EXPERTS")) {
-+        if (std::atoi(env_t2) > 0) {
-+            if (const char * env_t2d = std::getenv("DS41_TIER2_DEV")) {
-+                pimpl_->tier2_dev = std::atoi(env_t2d);
-+            }
-+            pimpl_->tier2_stream = ds41_cuda_create_stream(pimpl_->tier2_dev);
-+            pimpl_->d_tier2_mid_ws = (float *) ds41_cuda_alloc_and_copy(
-+                pimpl_->tier2_dev, nullptr, (size_t) 16 * std::max(n_ff, 8192) * sizeof(float));
-+            pimpl_->tier2_worker_thread = std::thread(&impl::tier2_worker_entry, pimpl_.get(), h_mailbox_);
-+            fprintf(stderr, "[DS41-HYBRID-MOE] Tier-2 worker started on CUDA%d\n", pimpl_->tier2_dev);
-+        }
-+    }
-+
 +    initialized_ = true;
 +    fprintf(stderr, "[DS41-HYBRID-MOE] Initialized: layers=%d, gpu_experts=%d/%d, threads=%d, mailbox=%p\n",
 +            n_layer, n_gpu_experts, n_expert, pimpl_->n_threads, (void *)h_mailbox_);
@@ -1479,26 +1177,12 @@ index 0000000..f4fb879
 +        if (th.joinable()) th.join();
 +    }
 +    pimpl_->workers.clear();
-+    if (pimpl_->tier2_worker_thread.joinable()) {
-+        pimpl_->tier2_worker_thread.join();
-+    }
-+    if (pimpl_->d_tier2_mid_ws) {
-+        ds41_cuda_free_device(pimpl_->tier2_dev, pimpl_->d_tier2_mid_ws);
-+        pimpl_->d_tier2_mid_ws = nullptr;
-+    }
-+    if (pimpl_->tier2_stream) {
-+        ds41_cuda_destroy_stream(pimpl_->tier2_dev, pimpl_->tier2_stream);
-+        pimpl_->tier2_stream = nullptr;
-+    }
 +
 +    for (size_t il = 0; il < pimpl_->layers.size(); ++il) {
 +        auto & l = pimpl_->layers[il];
 +        if (l.gate_data) munmap(l.gate_data, (size_t) l.n_cpu_experts * l.gate_nb2);
 +        if (l.up_data)   munmap(l.up_data,   (size_t) l.n_cpu_experts * l.up_nb2);
 +        if (l.down_data) munmap(l.down_data, (size_t) l.n_cpu_experts * l.down_nb2);
-+        if (l.d_tier2_gate) { ds41_cuda_free_device(pimpl_->tier2_dev, l.d_tier2_gate); l.d_tier2_gate = nullptr; }
-+        if (l.d_tier2_up)   { ds41_cuda_free_device(pimpl_->tier2_dev, l.d_tier2_up);   l.d_tier2_up   = nullptr; }
-+        if (l.d_tier2_down) { ds41_cuda_free_device(pimpl_->tier2_dev, l.d_tier2_down); l.d_tier2_down = nullptr; }
 +        for (int dev = 0; dev < 8; ++dev) {
 +            if (l.d_expert_to_slot[dev]) {
 +                ds41_cuda_free_device(dev, l.d_expert_to_slot[dev]);
@@ -1529,6 +1213,11 @@ index 0000000..f4fb879
 +
 +void ds41_hybrid_moe_context::set_tp_size(int tp) {
 +    pimpl_->tp_size = std::max(1, tp);
++    if (h_mailbox_) {
++        for (int s = 0; s < pimpl_->n_layer; ++s) {
++            h_mailbox_[s].tp_size = pimpl_->tp_size;
++        }
++    }
 +}
 +
 +void ds41_hybrid_moe_context::set_dummy_test_mode(bool enabled) {
@@ -1551,35 +1240,8 @@ index 0000000..f4fb879
 +    if (il < 0 || il >= (int) pimpl_->layers.size()) return false;
 +    auto & l = pimpl_->layers[il];
 +    int n_cpu = 0;
-+    int n_tier2 = 0;
 +    for (int e = 0; e < n_expert; ++e) {
 +        if (expert_to_slot_host[e] < 0) n_cpu++;
-+        else if (expert_to_slot_host[e] >= 1000) n_tier2++;
-+    }
-+    l.n_tier2_experts = n_tier2;
-+
-+    if (n_tier2 > 0) {
-+        std::vector<uint8_t> t2_g((size_t) n_tier2 * gate_nb2);
-+        std::vector<uint8_t> t2_u((size_t) n_tier2 * up_nb2);
-+        std::vector<uint8_t> t2_d((size_t) n_tier2 * down_nb2);
-+        for (int e = 0; e < n_expert; ++e) {
-+            const int32_t s = expert_to_slot_host[e];
-+            if (s >= 1000) {
-+                const int t2s = s - 1000;
-+                if (t2s < n_tier2) {
-+                    std::memcpy(t2_g.data() + (size_t) t2s * gate_nb2, (const uint8_t *) gate_src + (size_t) e * gate_nb2, gate_nb2);
-+                    std::memcpy(t2_u.data() + (size_t) t2s * up_nb2,   (const uint8_t *) up_src   + (size_t) e * up_nb2,   up_nb2);
-+                    std::memcpy(t2_d.data() + (size_t) t2s * down_nb2, (const uint8_t *) down_src + (size_t) e * down_nb2, down_nb2);
-+                }
-+            }
-+        }
-+        l.d_tier2_gate = ds41_cuda_alloc_and_copy(pimpl_->tier2_dev, t2_g.data(), t2_g.size());
-+        l.d_tier2_up   = ds41_cuda_alloc_and_copy(pimpl_->tier2_dev, t2_u.data(), t2_u.size());
-+        l.d_tier2_down = ds41_cuda_alloc_and_copy(pimpl_->tier2_dev, t2_d.data(), t2_d.size());
-+        if (!l.d_tier2_gate || !l.d_tier2_up || !l.d_tier2_down) {
-+            fprintf(stderr, "[DS41-HYBRID-MOE] Failed to allocate Tier-2 weights on CUDA%d at layer %d\n", pimpl_->tier2_dev, il);
-+            return false;
-+        }
 +    }
 +
 +    // CPU 側量子化形式の決定 (デフォルト: Q4_0 で IQ1_M 比 18x 高速化)
@@ -1902,10 +1564,10 @@ index 0000000..f4fb879
 +}
 diff --git a/src/ds41-hybrid-moe.h b/src/ds41-hybrid-moe.h
 new file mode 100644
-index 0000000..90186c0
+index 0000000..0608f20
 --- /dev/null
 +++ b/src/ds41-hybrid-moe.h
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,146 @@
 +#pragma once
 +
 +#include "ggml.h"
@@ -1934,27 +1596,26 @@ index 0000000..90186c0
 +
 +#define DS41_MAILBOX_MAX_BATCH 8
 +
-+// Pinned Memory 上の低遅延 CUDA Mailbox (Decode & 小バッチ n_tokens <= 8 用)
++// Pinned Memory 上の低遅延 CUDA Mailbox (Decode & 小バッチ n_tokens <= DS41_MAILBOX_MAX_BATCH 用)
 +struct alignas(64) ds41_mailbox {
-+    // 0 = idle, 1 = gpu_ready (CPU計算開始), 2 = cpu_done (GPU合算可能), 3 = shutdown
-+    volatile uint32_t flag;
-+    volatile uint32_t tier2_flag; // 0 = idle, 1 = ready (CUDA2計算開始), 2 = done
++    // 単調増加世代番号によるロックフリー同期 (TP=2 CUDA Graph 完全対応)
++    volatile uint32_t dispatch_seq;
++    volatile uint32_t cpu_req_seq;
++    volatile uint32_t cpu_done_seq;
++    int32_t tp_size;
 +    int32_t il;
 +    int32_t n_tokens;
 +    int32_t n_embd;
 +    int32_t n_ff;
 +    float   swiglu_limit;
 +    uint64_t wait_ns_accum; // GPU側での Mailbox 待機累積時間 (ns)
-+    volatile uint32_t combine_done[8]; // TP=2 等で各 GPU が hidden_out を読み終えたフラグ
++    volatile uint32_t dev_seq[8];      // 各 TP デバイスの combine 世代番号
++    volatile uint32_t combine_done[8]; // TP=2 等で各 GPU が hidden_out を読み終えた世代番号
 +    int32_t cpu_n_per_tok[DS41_MAILBOX_MAX_BATCH];          // 各トークンの CPU 担当数
 +    int32_t cpu_expert_slots[DS41_MAILBOX_MAX_BATCH * 16]; // CPU 担当のローカルスロット番号
 +    float   cpu_weights[DS41_MAILBOX_MAX_BATCH * 16];      // 対応するルーティング重み
-+    int32_t tier2_n_per_tok[DS41_MAILBOX_MAX_BATCH];       // 各トークンの Tier-2 (RTX 3090) 担当数
-+    int32_t tier2_slots[DS41_MAILBOX_MAX_BATCH * 16];      // Tier-2 ローカルスロット番号
-+    float   tier2_weights[DS41_MAILBOX_MAX_BATCH * 16];    // Tier-2 ルーティング重み
 +    alignas(64) float hidden_in[DS41_MAILBOX_MAX_BATCH * 8192];
 +    alignas(64) float hidden_out[DS41_MAILBOX_MAX_BATCH * 8192];
-+    alignas(64) float tier2_out[DS41_MAILBOX_MAX_BATCH * 8192];
 +};
 +
 +#ifdef __cplusplus
@@ -1968,11 +1629,7 @@ index 0000000..90186c0
 +    int32_t il = -1;
 +    int32_t n_expert = 0;
 +    int32_t n_gpu_experts = 0;
-+    int32_t n_tier2_experts = 0;
 +    int32_t n_cpu_experts = 0;
-+    void *  d_tier2_gate = nullptr;
-+    void *  d_tier2_up   = nullptr;
-+    void *  d_tier2_down = nullptr;
 +    int32_t n_embd = 0;
 +    int32_t n_ff = 0;
 +    int32_t main_cuda_dev = 0;
@@ -2289,7 +1946,7 @@ index 808fb44..aba77f4 100644
      if (size_done >= size_data) {
          // unmap offloaded tensors and metadata
 diff --git a/src/llama-model.cpp b/src/llama-model.cpp
-index b836366..f185f32 100644
+index b836366..3ff62b5 100644
 --- a/src/llama-model.cpp
 +++ b/src/llama-model.cpp
 @@ -1,5 +1,6 @@
@@ -2318,7 +1975,7 @@ index b836366..f185f32 100644
  #include <cstdint>
  #include <cstdlib>
  #include <cstring>
-@@ -2324,6 +2330,211 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+@@ -2324,6 +2330,201 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
          }
      }
  
@@ -2348,10 +2005,6 @@ index b836366..f185f32 100644
 +            ds41_set_global_hybrid_ctx(g_ds41_owner.get());
 +            g_ds41_owner->set_tp_size(split_mode == LLAMA_SPLIT_MODE_TENSOR ? (int) n_devices() : 1);
 +
-+            const char * env_t2 = std::getenv("DS41_TIER2_EXPERTS");
-+            const int n_tier2_exp = env_t2 ? std::max(0, std::atoi(env_t2)) : 0;
-+            const int n_vram_want = n_gpu_exp + n_tier2_exp;
-+
 +            std::vector<std::vector<int32_t>> layer_e2s(layers.size(), std::vector<int32_t>(n_exp, -1));
 +            std::vector<std::vector<int32_t>> layer_gpu_list(layers.size());
 +            bool has_custom_placement = false;
@@ -2380,9 +2033,8 @@ index b836366..f185f32 100644
 +
 +                        std::vector<bool> used(n_exp, false);
 +                        int32_t slot = 0;
-+                        int32_t t2_slot = 0;
 +                        size_t p = lb + 1;
-+                        while (p < rb && (slot < n_gpu_exp || t2_slot < n_tier2_exp)) {
++                        while (p < rb && slot < n_gpu_exp) {
 +                            while (p < rb && !(jstr[p] >= '0' && jstr[p] <= '9')) ++p;
 +                            if (p >= rb) break;
 +                            int32_t eid = 0;
@@ -2392,15 +2044,11 @@ index b836366..f185f32 100644
 +                            }
 +                            if (eid >= 0 && eid < n_exp && !used[eid]) {
 +                                used[eid] = true;
-+                                if (slot < n_gpu_exp) {
-+                                    layer_e2s[il][eid] = slot++;
-+                                    layer_gpu_list[il].push_back(eid);
-+                                } else {
-+                                    layer_e2s[il][eid] = 1000 + t2_slot++;
-+                                }
++                                layer_e2s[il][eid] = slot++;
++                                layer_gpu_list[il].push_back(eid);
 +                            }
 +                        }
-+                        if ((int) layer_gpu_list[il].size() != n_gpu_exp || t2_slot != n_tier2_exp) {
++                        if ((int) layer_gpu_list[il].size() != n_gpu_exp) {
 +                            ok = false;
 +                            break;
 +                        }
@@ -2414,8 +2062,8 @@ index b836366..f185f32 100644
 +                    }
 +                    if (ok) {
 +                        has_custom_placement = true;
-+                        LLAMA_LOG_INFO("[DS41-HYBRID-MOE] Loaded custom hot-expert placement from %s (%zu layers, Tier1=%d, Tier2=%d, CPU=%d)\n",
-+                                env_placement, layers.size(), n_gpu_exp, n_tier2_exp, n_exp - n_vram_want);
++                        LLAMA_LOG_INFO("[DS41-HYBRID-MOE] Loaded custom hot-expert placement from %s (%zu layers, GPU=%d, CPU=%d)\n",
++                                env_placement, layers.size(), n_gpu_exp, n_exp - n_gpu_exp);
 +                    } else {
 +                        LLAMA_LOG_WARN("[DS41-HYBRID-MOE] Failed to parse %s cleanly; falling back to default 0..%d placement\n",
 +                                env_placement, n_gpu_exp - 1);
@@ -2429,8 +2077,7 @@ index b836366..f185f32 100644
 +                for (size_t il = 0; il < layers.size(); ++il) {
 +                    for (int e = 0; e < n_exp; ++e) {
 +                        if (e < n_gpu_exp) layer_e2s[il][e] = e;
-+                        else if (e < n_vram_want) layer_e2s[il][e] = 1000 + (e - n_gpu_exp);
-+                        else layer_e2s[il][e] = -(e - n_vram_want + 1);
++                        else layer_e2s[il][e] = -(e - n_gpu_exp + 1);
 +                    }
 +                }
 +            }

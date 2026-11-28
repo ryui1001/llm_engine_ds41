@@ -164,20 +164,28 @@
 #### A6000×2 TP=2 (`N_gpu=256`, `-ts 40,48`, `CPU=IQ1_M` Zen2 AVX2 `32.96 GiB`, DSpark なし)
 | プロンプト | Cold TTFT / Decode | Warm Decode | Multi-turn (Cache Hit) | Concurrency=2 Combined |
 | :--- | :---: | :---: | :---: | :---: |
-| **`coding_512`** | `749.3 ms` / **`38.01 tok/s`** | `37.36 tok/s` | `31.43 tok/s` | **`56.4 tok/s`** |
-| **`math_512`** | `815.9 ms` / **`38.91 tok/s`** | **`39.12 tok/s`** | `35.57 tok/s` | `21.2 tok/s` |
-| **`summary_512`** | `2363.6 ms` / `32.53 tok/s` | **`34.17 tok/s`** | `33.14 tok/s` | `20.2 tok/s` |
-| **`coding_4k`** | `10480.6 ms` / `31.60 tok/s` | `32.18 tok/s` | `33.41 tok/s` | `18.5 tok/s` |
-| **`math_4k`** | `9108.3 ms` / `36.36 tok/s` | **`36.72 tok/s`** | `34.42 tok/s` | **`49.0 tok/s`** |
+| **`coding_512`** | `762.5 ms` / **`37.69 tok/s`** | `37.78 tok/s` | `31.18 tok/s` | **`52.0 tok/s`** |
+| **`math_512`** | `822.5 ms` / **`38.29 tok/s`** | **`38.82 tok/s`** | `36.73 tok/s` | `20.1 tok/s` |
+| **`summary_512`** | `2460.4 ms` / `33.36 tok/s` | `33.68 tok/s` | `33.07 tok/s` | `18.6 tok/s` |
+| **`coding_4k`** | `11391.8 ms` / `30.46 tok/s` | `31.40 tok/s` | `31.13 tok/s` | `18.6 tok/s` |
+| **`math_4k`** | `9464.1 ms` / `35.65 tok/s` | **`36.16 tok/s`** | `33.17 tok/s` | **`48.6 tok/s`** |
 
-- **単一ストリーム最高速度**: **`39.12 tok/s`**（`math_512` Warm、Step 2-2c `35.30 tok/s` から **+10.8% 更新**、ベースライン `3.05 tok/s` 比 **12.8 倍**）。
-- **Concurrency=2 最高速度**: **`56.4 tok/s`**（`coding_512`、Step 2-2c `51.2 tok/s` を更新）。
-- **DSpark (`-md -devd CUDA2`) 有効時**: `draft acceptance = 0.40000 (34/85)`, `mean len = 2.17`, `Generation = 8.8 tok/s`（小バッチ検証時の CPU ミス負荷増＋DFlash GPU 間同期コピーが律速するため、現時点では DSpark なしが最速）。
+- **単一ストリーム最高速度**: **`38.82 tok/s`**（`math_512` Warm、Step 2-2c `35.30 tok/s` から **+10.0% 更新**、ベースライン `3.05 tok/s` 比 **12.7 倍**）。
+- **Concurrency=2 最高速度**: **`52.0 tok/s`**（`coding_512`、Step 2-2c `51.2 tok/s` を更新）。
+- **TP=2 Mailbox 世代番号同期化 & クリーンアップ（`step2_3c_tp2_iq1m_zen2.patch` 更新）**:
+  - `ds41_mailbox` の `flag=0/1/2` 再利用を廃止し、単調増加世代番号（`dispatch_seq`, `cpu_req_seq`, `cpu_done_seq`, `dev_seq[8]`, `combine_done[8]`）によるロックフリー同期へ置換。
+  - 中止された Tier-2 (`tier2_*`) 実装の完全削除、`ds41_hybrid_moe_context::init()` への `ggml_cpu_init()` 追加（スタンドアロン実行時の `GGML_CPU_FP16_TO_FP32` ゼロ化防止）、最終層プロファイルカウンタリセット修正、`test-ds41-mailbox` への `IQ1_M`/`IQ1_S` 数値一致チェック追加を実施（`PASSED`）。
+- **DSpark (`-md -devd CUDA2`, `DS41_PROFILE=0`) 再ベンチ結果**:
+  - DSpark 検証バッチは `n_max=3`（`n_tokens <= 4`）であり `DS41_MAILBOX_MAX_BATCH=8` に収まることを確認。
+  - `N_gpu=256` (`-ts 40,48`) では CUDA0 空き VRAM 不足により `cudaGraphInstantiate` で OOM となったため `N_gpu=248` で計測。`llama-cli` 単体（DSpark なし）`24.75 tok/s` に対し、DSpark ありは `draft acceptance = 0.22321 (25/112)`, `mean len = 1.66`, `Generation = 6.6 tok/s` となり、検証バッチ時の CPU ミス負荷増により現時点では DSpark なしが最速。
 
 #### 拡張品質ゲート（`scripts/eval_step2_3.py`, 64 トークン正規 Cross-Entropy PPL, `eval_gate_step2_3c_256.json`）
-- **基準**: 純正 `llama.cpp`（Step 2-1, `DS41_GPU_EXPERTS=0`, `CE-PPL = 2.7641`）
+- **基準**: 純正 `llama.cpp` TP=1（Step 2-1, `DS41_GPU_EXPERTS=0`, `CE-PPL = 2.7641`）
 - **Teacher-Forced Top-1 一致率**: **`95.31% (61/64)`**
 - **CE-PPL**: `2.7641 → 2.8486`（`+3.055%`）
-- **Avg Top-10 KLD**: `0.044923`（`<= 0.02` 超過）
+- **Avg Top-10 KLD**: `0.044923`（`<= 0.02` 超過 → **FAIL**）
 - **Long-gen Word Greedy 一致率**: `58.02% (47/81)`
-- **原因分析**: 2GPU 構成（`N_gpu=256`）では未見テキストの CPU ミス率が `10.91%`（Step 2-2c `N=312` の `4.07%` の約 2.7 倍）となり、GPU 側 `Q8_1`（32要素単位）と CPU 側 `Q8_K`（256要素単位）の活性化量子化粒度の差が蓄積するため。Phase 4（カーネル最適化）にて CPU 活性化量子化粒度の整合または通信・計算オーバーラップを進めることで解消を図る。
+- **原因切り分け実測（重要）**:
+  - Mailbox 無効（`DS41_LOG_ROUTING` 指定による全トークン Prefill 経路）でも完全に同一の `KLD = 0.044923`, `CE-PPL = +3.055%` となることを確認（Mailbox/CUDA Graph は無関係）。
+  - さらに、ハイブリッド MoE を無効にした**純正 `llama.cpp` `-sm tensor` (TP=2)** 単体で TP=1 基準と比較したところ、**`CE-PPL = 2.9304 (+6.013%)`, `Avg Top-10 KLD = 0.041674`, `Top-1 = 92.19%`, `Long-gen = 3.45%`, `7.78 tok/s`** となり、純正 `llama.cpp` の `-sm tensor` 自体が TP=1 基準に対して `KLD ~0.04` の乖離を生じていることが判明（DS41 Step 2-3c の方が純正 TP=2 よりもベースラインに近い精度）。
+  - 品質ゲート基準（`KLD <= 0.02`, `CE-PPL <= +0.5%`）は未達（FAIL）のため、Phase 4 または TP=2 の `AllReduce` / 演算精度改善として継続調査対象とする。
