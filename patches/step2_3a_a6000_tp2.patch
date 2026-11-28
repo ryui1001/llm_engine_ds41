@@ -1,0 +1,2094 @@
+diff --git a/ggml/include/ggml-cuda.h b/ggml/include/ggml-cuda.h
+index 1cd81ee..78909e7 100644
+--- a/ggml/include/ggml-cuda.h
++++ b/ggml/include/ggml-cuda.h
+@@ -42,6 +42,52 @@ GGML_BACKEND_API void ggml_backend_cuda_unregister_host_buffer(void * buffer);
+ 
+ GGML_BACKEND_API ggml_backend_reg_t ggml_backend_cuda_reg(void);
+ 
++// DS41 Hybrid MoE CUDA Mailbox & Custom OP API
++#define DS41_CUSTOM_OP_MAGIC 0x44533431u
++typedef void (*ds41_cuda_custom_cb_t)(void * stream, int device, struct ggml_tensor * dst);
++
++struct ds41_cuda_op_header {
++    uint32_t magic;
++    uint32_t kind;
++    int32_t  il;
++    int32_t  allow_cuda_graph;
++    void *   ctx_ptr;
++    ds41_cuda_custom_cb_t cuda_cb;
++};
++
++GGML_BACKEND_API bool   ds41_cuda_alloc_mapped(size_t size, void ** host_ptr, void ** dev_ptr);
++GGML_BACKEND_API void   ds41_cuda_free_mapped(void * host_ptr);
++GGML_BACKEND_API void * ds41_cuda_alloc_device_i32(int device, const int32_t * host_data, size_t count);
++GGML_BACKEND_API void   ds41_cuda_free_device(int device, void * dev_ptr);
++GGML_BACKEND_API void   ds41_cuda_memcpy_d2h_async(void * host_dst, const void * dev_src, size_t bytes, void * stream);
++GGML_BACKEND_API void   ds41_cuda_memcpy_h2d_async(void * dev_dst, const void * host_src, size_t bytes, void * stream);
++GGML_BACKEND_API void   ds41_cuda_memcpy_d2d_async(void * dev_dst, const void * dev_src, size_t bytes, void * stream);
++GGML_BACKEND_API void   ds41_cuda_stream_sync(void * stream);
++
++GGML_BACKEND_API void ds41_cuda_launch_dispatch_decode(
++    void * stream, void * d_mailbox, int32_t il, int32_t n_tokens, int32_t n_embd, int32_t n_ff, float swiglu_limit,
++    int32_t n_used, const int32_t * d_expert_to_slot, const float * cur_f32,
++    const int32_t * sel_experts, const float * weights,
++    int32_t * gpu_ids, float * gpu_weights);
++
++GGML_BACKEND_API void ds41_cuda_launch_dispatch_prefill(
++    void * stream, int32_t n_tokens, int32_t n_used,
++    const int32_t * d_expert_to_slot,
++    const int32_t * sel_experts, const float * weights,
++    int32_t * gpu_ids, float * gpu_weights);
++
++GGML_BACKEND_API void ds41_cuda_launch_mask_weights(
++    void * stream, int32_t n_tokens, int32_t n_used,
++    const int32_t * d_expert_to_slot,
++    const int32_t * sel_experts, const float * weights,
++    float * gpu_weights);
++
++GGML_BACKEND_API void ds41_cuda_launch_combine_decode(
++    void * stream, void * d_mailbox, int32_t n_tokens, int32_t n_embd, int32_t tp_size, int32_t is_main_dev, const float * gpu_out, float * moe_out);
++
++GGML_BACKEND_API void ds41_cuda_launch_combine_prefill(
++    void * stream, int32_t n_tokens, int32_t n_embd, const float * d_cpu_out, float * moe_out);
++
+ #ifdef  __cplusplus
+ }
+ #endif
+diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
+index 9a12391..b923667 100644
+--- a/ggml/src/ggml-backend.cpp
++++ b/ggml/src/ggml-backend.cpp
+@@ -2284,6 +2284,14 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+     GGML_ASSERT(sched);
+     struct ggml_backend_sched_split * splits = sched->splits;
+ 
++    static const bool ds41_profile = getenv("DS41_PROFILE") != nullptr && atoi(getenv("DS41_PROFILE")) != 0;
++    int64_t prof_total_t0 = ds41_profile ? ggml_time_us() : 0;
++    int64_t prof_gpu_us = 0;
++    int64_t prof_cpu_non_moe_us = 0;
++    int64_t prof_cpu_moe_exps_us = 0;
++    int64_t prof_engram_us = 0;
++    int64_t prof_sync_copy_us = 0;
++
+     int prev_backend_id = -1;
+ 
+     for (int split_id = 0; split_id < sched->n_splits; split_id++) {
+@@ -2291,6 +2299,8 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+         int split_backend_id = split->backend_id;
+         ggml_backend_t split_backend = sched->backends[split_backend_id];
+ 
++        int64_t t_sync0 = ds41_profile ? ggml_time_us() : 0;
++
+         // ensure the previous split's async work has completed before we start
+         // this split, the allocator may have reused buffer regions across splits
+         if (split->n_inputs == 0 && prev_backend_id >= 0 && prev_backend_id != split_backend_id) {
+@@ -2324,10 +2334,62 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+             }
+         }
+ 
++        if (ds41_profile) {
++            prof_sync_copy_us += ggml_time_us() - t_sync0;
++        }
++
+         if (!sched->callback_eval) {
+-            enum ggml_status ec = ggml_backend_graph_compute_async(split_backend, &split->graph);
+-            if (ec != GGML_STATUS_SUCCESS) {
+-                return ec;
++            if (!ds41_profile) {
++                enum ggml_status ec = ggml_backend_graph_compute_async(split_backend, &split->graph);
++                if (ec != GGML_STATUS_SUCCESS) {
++                    return ec;
++                }
++            } else {
++                bool is_cpu = ggml_backend_dev_type(ggml_backend_get_device(split_backend)) == GGML_BACKEND_DEVICE_TYPE_CPU;
++                if (!is_cpu) {
++                    int64_t t_g0 = ggml_time_us();
++                    enum ggml_status ec = ggml_backend_graph_compute_async(split_backend, &split->graph);
++                    if (ec != GGML_STATUS_SUCCESS) {
++                        return ec;
++                    }
++                    ggml_backend_synchronize(split_backend);
++                    prof_gpu_us += ggml_time_us() - t_g0;
++                } else {
++                    auto classify_node = [](const struct ggml_tensor * t) -> int {
++                        if (t->op == GGML_OP_MUL_MAT_ID ||
++                            (t->src[0] && strstr(t->src[0]->name, "_exps") != nullptr)) {
++                            return 2; // CPU MoE Routed Expert
++                        }
++                        if (t->op == GGML_OP_GET_ROWS && t->src[0] &&
++                            strstr(t->src[0]->name, "per_layer_token_embd") != nullptr) {
++                            return 3; // Engram lookup
++                        }
++                        return 1; // CPU non-MoE
++                    };
++                    for (int j0 = 0; j0 < split->graph.n_nodes; ) {
++                        int cat = classify_node(split->graph.nodes[j0]);
++                        int j1 = j0;
++                        while (j1 + 1 < split->graph.n_nodes && classify_node(split->graph.nodes[j1 + 1]) == cat) {
++                            j1++;
++                        }
++                        struct ggml_cgraph gv = ggml_graph_view(&split->graph, j0, j1 + 1);
++                        int64_t t_c0 = ggml_time_us();
++                        enum ggml_status ec = ggml_backend_graph_compute_async(split_backend, &gv);
++                        if (ec != GGML_STATUS_SUCCESS) {
++                            return ec;
++                        }
++                        ggml_backend_synchronize(split_backend);
++                        int64_t dt = ggml_time_us() - t_c0;
++                        if (cat == 2) {
++                            prof_cpu_moe_exps_us += dt;
++                        } else if (cat == 3) {
++                            prof_engram_us += dt;
++                        } else {
++                            prof_cpu_non_moe_us += dt;
++                        }
++                        j0 = j1 + 1;
++                    }
++                }
+             }
+         } else {
+             // similar to ggml_backend_compare_graph_backend
+@@ -2371,6 +2433,19 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
+         prev_backend_id = split_backend_id;
+     }
+ 
++    if (ds41_profile) {
++        int64_t prof_total_us = ggml_time_us() - prof_total_t0;
++        fprintf(stderr,
++            "[DS41_PROFILE] splits=%d total_ms=%.2f gpu_ms=%.2f cpu_non_moe_ms=%.2f cpu_moe_exps_ms=%.2f engram_ms=%.2f sync_copy_ms=%.2f\n",
++            sched->n_splits,
++            prof_total_us / 1000.0,
++            prof_gpu_us / 1000.0,
++            prof_cpu_non_moe_us / 1000.0,
++            prof_cpu_moe_exps_us / 1000.0,
++            prof_engram_us / 1000.0,
++            prof_sync_copy_us / 1000.0);
++    }
++
+     return GGML_STATUS_SUCCESS;
+ }
+ 
+diff --git a/ggml/src/ggml-cuda/ds41-cuda-mailbox.cu b/ggml/src/ggml-cuda/ds41-cuda-mailbox.cu
+new file mode 100644
+index 0000000..4c131ca
+--- /dev/null
++++ b/ggml/src/ggml-cuda/ds41-cuda-mailbox.cu
+@@ -0,0 +1,343 @@
++#include "ggml-cuda.h"
++#include "common.cuh"
++#include <cuda_runtime.h>
++#include <cstdio>
++
++namespace {
++
++#define DS41_MAILBOX_MAX_BATCH 8
++
++// ds41-hybrid-moe.h の ds41_mailbox と同一メモリレイアウト
++struct alignas(64) ds41_mailbox_dev {
++    volatile uint32_t flag;
++    int32_t il;
++    int32_t n_tokens;
++    int32_t n_embd;
++    int32_t n_ff;
++    float   swiglu_limit;
++    uint64_t wait_ns_accum;
++    volatile uint32_t combine_done[8];
++    int32_t cpu_n_per_tok[DS41_MAILBOX_MAX_BATCH];
++    int32_t cpu_expert_slots[DS41_MAILBOX_MAX_BATCH * 16];
++    float   cpu_weights[DS41_MAILBOX_MAX_BATCH * 16];
++    alignas(64) float hidden_in[DS41_MAILBOX_MAX_BATCH * 8192];
++    alignas(64) float hidden_out[DS41_MAILBOX_MAX_BATCH * 8192];
++};
++
++__global__ void ds41_dispatch_decode_kernel(
++    ds41_mailbox_dev * mb,
++    int32_t il,
++    int32_t n_tokens,
++    int32_t n_embd,
++    int32_t n_ff,
++    float   swiglu_limit,
++    int32_t n_used,
++    const int32_t * __restrict__ d_expert_to_slot,
++    const float   * __restrict__ cur_f32,
++    const int32_t * __restrict__ sel_experts,
++    const float   * __restrict__ weights,
++    int32_t       * __restrict__ gpu_ids,
++    float         * __restrict__ gpu_weights) {
++
++    __shared__ int32_t s_cpu_n[DS41_MAILBOX_MAX_BATCH];
++    __shared__ int32_t s_any_cpu;
++
++    if (threadIdx.x == 0) {
++        int32_t any_cpu = 0;
++        for (int t = 0; t < n_tokens; ++t) {
++            int32_t cpu_n = 0;
++            const int base_idx = t * n_used;
++            for (int k = 0; k < n_used; ++k) {
++                const int idx = base_idx + k;
++                const int32_t e = sel_experts[idx];
++                const int32_t slot = (e >= 0 && e < 384) ? d_expert_to_slot[e] : -1;
++                if (slot >= 0) {
++                    gpu_ids[idx] = slot;
++                    if (gpu_weights) gpu_weights[idx] = weights[idx];
++                } else {
++                    gpu_ids[idx] = 0;
++                    if (gpu_weights) gpu_weights[idx] = 0.0f;
++                    if (mb != nullptr && cpu_n < 16) {
++                        mb->cpu_expert_slots[t * 16 + cpu_n] = -(slot + 1);
++                        mb->cpu_weights[t * 16 + cpu_n]      = weights[idx];
++                        cpu_n++;
++                    }
++                }
++            }
++            s_cpu_n[t] = cpu_n;
++            if (mb != nullptr) {
++                mb->cpu_n_per_tok[t] = cpu_n;
++            }
++            if (cpu_n > 0) any_cpu = 1;
++        }
++        s_any_cpu = any_cpu;
++        if (mb != nullptr) {
++            mb->il           = il;
++            mb->n_tokens     = n_tokens;
++            mb->n_embd       = n_embd;
++            mb->n_ff         = n_ff;
++            mb->swiglu_limit = swiglu_limit;
++        }
++    }
++
++    __syncthreads();
++
++    if (mb != nullptr) {
++        // ミスしたトークン (s_cpu_n[t] > 0) のみ hidden_in (20 KB) を PCIe へ書き込む
++        if (s_any_cpu) {
++            for (int t = 0; t < n_tokens; ++t) {
++                if (s_cpu_n[t] > 0) {
++                    const float * src = cur_f32 + t * n_embd;
++                    float * dst = mb->hidden_in + t * 8192;
++                    for (int i = threadIdx.x; i < n_embd; i += blockDim.x) {
++                        dst[i] = src[i];
++                    }
++                }
++            }
++        }
++        __syncthreads();
++        if (threadIdx.x == 0) {
++            __threadfence_system();
++            mb->flag = s_any_cpu ? 1u : 2u;
++            __threadfence_system();
++        }
++    }
++}
++
++__global__ void ds41_dispatch_prefill_kernel(
++    int32_t n_tokens,
++    int32_t n_used,
++    const int32_t * __restrict__ d_expert_to_slot,
++    const int32_t * __restrict__ sel_experts,
++    const float   * __restrict__ weights,
++    int32_t       * __restrict__ gpu_ids,
++    float         * __restrict__ gpu_weights) {
++
++    const int idx = blockIdx.x * blockDim.x + threadIdx.x;
++    const int total = n_tokens * n_used;
++    if (idx < total) {
++        const int32_t e = sel_experts[idx];
++        const int32_t slot = (e >= 0 && e < 384) ? d_expert_to_slot[e] : -1;
++        if (slot >= 0) {
++            gpu_ids[idx] = slot;
++            if (gpu_weights) gpu_weights[idx] = weights[idx];
++        } else {
++            gpu_ids[idx] = 0;
++            if (gpu_weights) gpu_weights[idx] = 0.0f;
++        }
++    }
++}
++
++__global__ void ds41_mask_weights_kernel(
++    int32_t n_tokens,
++    int32_t n_used,
++    const int32_t * __restrict__ d_expert_to_slot,
++    const int32_t * __restrict__ sel_experts,
++    const float   * __restrict__ weights,
++    float         * __restrict__ gpu_weights) {
++
++    const int idx = blockIdx.x * blockDim.x + threadIdx.x;
++    const int total = n_tokens * n_used;
++    if (idx < total) {
++        const int32_t e = sel_experts[idx];
++        const int32_t slot = (e >= 0 && e < 384) ? d_expert_to_slot[e] : -1;
++        gpu_weights[idx] = (slot >= 0) ? weights[idx] : 0.0f;
++    }
++}
++
++__global__ void ds41_combine_decode_kernel(
++    ds41_mailbox_dev * mb,
++    int32_t n_tokens,
++    int32_t n_embd,
++    int32_t tp_size,
++    int32_t dev_and_main,
++    const float * __restrict__ gpu_out,
++    float       * __restrict__ moe_out) {
++
++    const bool inplace = (gpu_out == moe_out);
++    const int32_t is_main_dev = (dev_and_main & 1);
++    const int32_t cuda_dev    = (dev_and_main >> 1) & 7;
++
++    if (mb == nullptr) {
++        if (!inplace) {
++            const int total = n_tokens * n_embd;
++            for (int i = threadIdx.x; i < total; i += blockDim.x) {
++                moe_out[i] = gpu_out[i];
++            }
++        }
++        return;
++    }
++
++    if (threadIdx.x == 0) {
++        unsigned long long t0 = 0, t1 = 0;
++        if (is_main_dev) asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t0));
++        while (*((volatile uint32_t *)&mb->flag) != 2u) {
++#if __CUDA_ARCH__ >= 700
++            __nanosleep(50);
++#endif
++        }
++        if (is_main_dev) {
++            asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t1));
++            mb->wait_ns_accum += (uint64_t)(t1 - t0);
++        }
++        __threadfence_system();
++    }
++    __syncthreads();
++
++    for (int t = 0; t < n_tokens; ++t) {
++        const int32_t cpu_n = mb->cpu_n_per_tok[t];
++        const int base = t * n_embd;
++        if (cpu_n > 0) {
++            const float * cpu_ptr = mb->hidden_out + t * 8192;
++            if (inplace) {
++                for (int i = threadIdx.x; i < n_embd; i += blockDim.x) {
++                    moe_out[base + i] += cpu_ptr[i];
++                }
++            } else {
++                for (int i = threadIdx.x; i < n_embd; i += blockDim.x) {
++                    moe_out[base + i] = gpu_out[base + i] + cpu_ptr[i];
++                }
++            }
++        } else if (!inplace) {
++            for (int i = threadIdx.x; i < n_embd; i += blockDim.x) {
++                moe_out[base + i] = gpu_out[base + i];
++            }
++        }
++    }
++
++    __syncthreads();
++    (void) tp_size;
++    (void) cuda_dev;
++}
++
++__global__ void ds41_combine_prefill_kernel(
++    int32_t n_tokens,
++    int32_t n_embd,
++    const float * __restrict__ d_cpu_out,
++    float       * __restrict__ moe_out) {
++
++    const int t = blockIdx.x;
++    if (t >= n_tokens) return;
++    const int base = t * n_embd;
++    for (int i = threadIdx.x; i < n_embd; i += blockDim.x) {
++        moe_out[base + i] += d_cpu_out[base + i];
++    }
++}
++
++} // namespace
++
++extern "C" {
++
++bool ds41_cuda_alloc_mapped(size_t size, void ** host_ptr, void ** dev_ptr) {
++    cudaError_t err = cudaHostAlloc(host_ptr, size, cudaHostAllocMapped | cudaHostAllocPortable);
++    if (err != cudaSuccess) {
++        fprintf(stderr, "[DS41-CUDA] cudaHostAlloc(%zu) failed: %s\n", size, cudaGetErrorString(err));
++        return false;
++    }
++    err = cudaHostGetDevicePointer(dev_ptr, *host_ptr, 0);
++    if (err != cudaSuccess) {
++        fprintf(stderr, "[DS41-CUDA] cudaHostGetDevicePointer failed: %s\n", cudaGetErrorString(err));
++        cudaFreeHost(*host_ptr);
++        *host_ptr = nullptr;
++        return false;
++    }
++    return true;
++}
++
++void ds41_cuda_free_mapped(void * host_ptr) {
++    if (host_ptr) {
++        cudaFreeHost(host_ptr);
++    }
++}
++
++void * ds41_cuda_alloc_device_i32(int device, const int32_t * host_data, size_t count) {
++    int prev_dev = 0;
++    cudaGetDevice(&prev_dev);
++    cudaSetDevice(device);
++    int32_t * d_ptr = nullptr;
++    size_t bytes = count * sizeof(int32_t);
++    if (cudaMalloc(&d_ptr, bytes) != cudaSuccess) {
++        cudaSetDevice(prev_dev);
++        return nullptr;
++    }
++    if (host_data && cudaMemcpy(d_ptr, host_data, bytes, cudaMemcpyHostToDevice) != cudaSuccess) {
++        cudaFree(d_ptr);
++        cudaSetDevice(prev_dev);
++        return nullptr;
++    }
++    cudaSetDevice(prev_dev);
++    return d_ptr;
++}
++
++void ds41_cuda_free_device(int device, void * dev_ptr) {
++    if (!dev_ptr) return;
++    int prev_dev = 0;
++    cudaGetDevice(&prev_dev);
++    cudaSetDevice(device);
++    cudaFree(dev_ptr);
++    cudaSetDevice(prev_dev);
++}
++
++void ds41_cuda_memcpy_d2h_async(void * host_dst, const void * dev_src, size_t bytes, void * stream) {
++    cudaMemcpyAsync(host_dst, dev_src, bytes, cudaMemcpyDeviceToHost, (cudaStream_t)stream);
++}
++
++void ds41_cuda_memcpy_h2d_async(void * dev_dst, const void * host_src, size_t bytes, void * stream) {
++    cudaMemcpyAsync(dev_dst, host_src, bytes, cudaMemcpyHostToDevice, (cudaStream_t)stream);
++}
++
++void ds41_cuda_memcpy_d2d_async(void * dev_dst, const void * dev_src, size_t bytes, void * stream) {
++    cudaMemcpyAsync(dev_dst, dev_src, bytes, cudaMemcpyDeviceToDevice, (cudaStream_t)stream);
++}
++
++void ds41_cuda_stream_sync(void * stream) {
++    cudaStreamSynchronize((cudaStream_t)stream);
++}
++
++void ds41_cuda_launch_dispatch_decode(
++    void * stream, void * d_mailbox, int32_t il, int32_t n_tokens, int32_t n_embd, int32_t n_ff, float swiglu_limit,
++    int32_t n_used, const int32_t * d_expert_to_slot, const float * cur_f32,
++    const int32_t * sel_experts, const float * weights,
++    int32_t * gpu_ids, float * gpu_weights) {
++    ds41_dispatch_decode_kernel<<<1, 256, 0, (cudaStream_t)stream>>>(
++        (ds41_mailbox_dev *)d_mailbox, il, n_tokens, n_embd, n_ff, swiglu_limit,
++        n_used, d_expert_to_slot, cur_f32, sel_experts, weights, gpu_ids, gpu_weights);
++}
++
++void ds41_cuda_launch_dispatch_prefill(
++    void * stream, int32_t n_tokens, int32_t n_used,
++    const int32_t * d_expert_to_slot,
++    const int32_t * sel_experts, const float * weights,
++    int32_t * gpu_ids, float * gpu_weights) {
++    const int total = n_tokens * n_used;
++    const int threads = 128;
++    const int blocks = (total + threads - 1) / threads;
++    ds41_dispatch_prefill_kernel<<<blocks, threads, 0, (cudaStream_t)stream>>>(
++        n_tokens, n_used, d_expert_to_slot, sel_experts, weights, gpu_ids, gpu_weights);
++}
++
++void ds41_cuda_launch_mask_weights(
++    void * stream, int32_t n_tokens, int32_t n_used,
++    const int32_t * d_expert_to_slot,
++    const int32_t * sel_experts, const float * weights,
++    float * gpu_weights) {
++    const int total = n_tokens * n_used;
++    const int threads = 128;
++    const int blocks = (total + threads - 1) / threads;
++    ds41_mask_weights_kernel<<<blocks, threads, 0, (cudaStream_t)stream>>>(
++        n_tokens, n_used, d_expert_to_slot, sel_experts, weights, gpu_weights);
++}
++
++void ds41_cuda_launch_combine_decode(
++    void * stream, void * d_mailbox, int32_t n_tokens, int32_t n_embd, int32_t tp_size, int32_t is_main_dev, const float * gpu_out, float * moe_out) {
++    ds41_combine_decode_kernel<<<1, 256, 0, (cudaStream_t)stream>>>(
++        (ds41_mailbox_dev *)d_mailbox, n_tokens, n_embd, tp_size, is_main_dev, gpu_out, moe_out);
++}
++
++void ds41_cuda_launch_combine_prefill(
++    void * stream, int32_t n_tokens, int32_t n_embd, const float * d_cpu_out, float * moe_out) {
++    ds41_combine_prefill_kernel<<<n_tokens, 256, 0, (cudaStream_t)stream>>>(
++        n_tokens, n_embd, d_cpu_out, moe_out);
++}
++
++} // extern "C"
+diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
+index f2b3740..dea4bee 100644
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -2818,6 +2818,15 @@ static bool ggml_cuda_compute_forward(ggml_backend_cuda_context & ctx, struct gg
+         case GGML_OP_SLEEP:
+             ggml_cuda_op_sleep(ctx, dst);
+             break;
++        case GGML_OP_CUSTOM:
++            {
++                const ds41_cuda_op_header * hdr = (const ds41_cuda_op_header *) dst->op_params;
++                if (hdr->magic == DS41_CUSTOM_OP_MAGIC && hdr->cuda_cb != nullptr) {
++                    hdr->cuda_cb((void *) ctx.stream(), ctx.device, dst);
++                } else {
++                    return false;
++                }
++            } break;
+         case GGML_OP_LIGHTNING_INDEXER:
+             ggml_cuda_lightning_indexer(ctx, dst);
+             break;
+@@ -2988,6 +2997,12 @@ static bool ggml_cuda_graph_check_compability(ggml_cgraph * cgraph) {
+         }
+ 
+         // [TAG_MUL_MAT_ID_CUDA_GRAPHS]
++        if (node->op == GGML_OP_CUSTOM) {
++            const ds41_cuda_op_header * hdr = (const ds41_cuda_op_header *) node->op_params;
++            if (hdr->magic == DS41_CUSTOM_OP_MAGIC && hdr->allow_cuda_graph == 0) {
++                use_cuda_graph = false;
++            }
++        }
+         if (node->op == GGML_OP_MUL_MAT_ID) {
+             const int cc = ggml_cuda_info().devices[ggml_cuda_get_device()].cc;
+             if (ggml_cuda_mul_mat_id_needs_sync(node, cc)) {
+@@ -4543,6 +4558,11 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
+ #else
+             return true;
+ #endif // defined(GGML_USE_HIP) || defined(GGML_USE_MUSA)
++        case GGML_OP_CUSTOM:
++            {
++                const ds41_cuda_op_header * hdr = (const ds41_cuda_op_header *) op->op_params;
++                return hdr->magic == DS41_CUSTOM_OP_MAGIC && hdr->cuda_cb != nullptr;
++            }
+ 
+         default:
+             return false;
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 426c487..bb38025 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -29,6 +29,7 @@ set(LLAMA_CORE_SOURCES
+     llama-kv-cache-dsv4.cpp
+     llama-memory.cpp
+     llama-moe-cache.cpp
++    ds41-hybrid-moe.cpp
+     llama-memory-hybrid.cpp
+     llama-memory-hybrid-iswa.cpp
+     llama-memory-hybrid-idx.cpp
+diff --git a/src/ds41-hybrid-moe.cpp b/src/ds41-hybrid-moe.cpp
+new file mode 100644
+index 0000000..7bb53c0
+--- /dev/null
++++ b/src/ds41-hybrid-moe.cpp
+@@ -0,0 +1,891 @@
++#include "ds41-hybrid-moe.h"
++#include "ggml-cpu.h"
++#include "ggml-cuda.h"
++
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <cmath>
++#include <condition_variable>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <mutex>
++#include <string>
++#include <sys/mman.h>
++#include <thread>
++#include <vector>
++
++static ds41_hybrid_moe_context * g_ds41_hybrid_ctx = nullptr;
++
++ds41_hybrid_moe_context * ds41_get_global_hybrid_ctx() {
++    return g_ds41_hybrid_ctx;
++}
++
++void ds41_set_global_hybrid_ctx(ds41_hybrid_moe_context * ctx) {
++    g_ds41_hybrid_ctx = ctx;
++}
++
++namespace {
++
++static void ds41_dispatch_cb(void * stream, int device, struct ggml_tensor * dst) {
++    const ds41_cuda_op_header * hdr = (const ds41_cuda_op_header *) dst->op_params;
++    auto * ctx = static_cast<ds41_hybrid_moe_context *>(hdr->ctx_ptr);
++    if (ctx) {
++        ctx->cuda_dispatch(stream, device, dst);
++    }
++}
++
++static void ds41_combine_cb(void * stream, int device, struct ggml_tensor * dst) {
++    const ds41_cuda_op_header * hdr = (const ds41_cuda_op_header *) dst->op_params;
++    auto * ctx = static_cast<ds41_hybrid_moe_context *>(hdr->ctx_ptr);
++    if (ctx) {
++        ctx->cuda_combine(stream, device, dst);
++    }
++}
++
++static void ds41_mask_weights_cb(void * stream, int device, struct ggml_tensor * dst) {
++    const ds41_cuda_op_header * hdr = (const ds41_cuda_op_header *) dst->op_params;
++    auto * ctx = static_cast<ds41_hybrid_moe_context *>(hdr->ctx_ptr);
++    if (ctx) {
++        ctx->cuda_mask_weights(stream, device, dst);
++    }
++}
++
++} // namespace
++
++ds41_cuda_cb_fn ds41_get_dispatch_cuda_cb() {
++    return ds41_dispatch_cb;
++}
++
++ds41_cuda_cb_fn ds41_get_mask_weights_cuda_cb() {
++    return ds41_mask_weights_cb;
++}
++
++ds41_cuda_cb_fn ds41_get_combine_cuda_cb() {
++    return ds41_combine_cb;
++}
++
++struct ds41_hybrid_moe_context::impl {
++    int n_layer = 0;
++    int n_expert = 0;
++    int n_gpu_experts = 0;
++    int n_embd = 0;
++    int n_ff = 0;
++    int n_threads = 32;
++
++    std::vector<ds41_cpu_layer_data> layers;
++    std::vector<int> layer_cuda_dev;
++
++    // ワーカープール同期
++    std::vector<std::thread> workers;
++    std::atomic<bool> stop_flag{false};
++    std::atomic<bool> dummy_mode{false};
++    bool skip_cpu_mode = false;
++    bool profile_enabled = false;
++    bool debug_il0 = false;
++
++    // スピンバリア (32 スレッド間での低遅延同期)
++    std::atomic<uint64_t> task_gen{0};
++    std::atomic<int>      barrier_count{0};
++    std::atomic<uint64_t> barrier_gen{0};
++
++    // 計算用共有ワークスペース (最大 16 エキスパート並列対応)
++    std::vector<uint8_t> q_in_buf;
++    std::vector<uint8_t> q_mid_buf;
++    std::vector<float>   mid_f32;
++    std::vector<float>   out_f32;
++    int32_t active_il = 0;
++    int32_t active_n_cpu = 0;
++    const int32_t * active_slots_ptr = nullptr;
++    const float   * active_weights_ptr = nullptr;
++    const float   * active_in_ptr = nullptr;
++    float         * active_out_ptr = nullptr;
++    double token_cpu_us = 0.0;
++    int    token_cpu_experts = 0;
++    int    main_cuda_dev = 0;
++    int    tp_size = 1;
++    bool   ram_budget_checked = false;
++
++    // Prefill 用バッチバッファ (n_tokens > DS41_MAILBOX_MAX_BATCH)
++    std::mutex prefill_mtx;
++    std::condition_variable prefill_cv;
++    bool prefill_active = false;
++    bool prefill_done   = false;
++    int32_t prefill_il       = -1;
++    int32_t prefill_n_tokens = 0;
++    int32_t prefill_n_used   = 0;
++    std::vector<float>   prefill_cur;
++    std::vector<int32_t> prefill_sel;
++    std::vector<float>   prefill_w;
++    std::vector<float>   prefill_out;
++    float * prefill_cur_out = nullptr;
++    void * d_prefill_out[8] = { nullptr };
++    size_t d_prefill_out_bytes[8] = { 0 };
++
++    // ルーティング統計ログ (DS41_LOG_ROUTING)
++    std::string log_routing_path;
++    std::vector<std::vector<uint64_t>> routing_counts;
++    std::mutex routing_mtx;
++
++    void spin_barrier(int n_th) {
++        const uint64_t gen = barrier_gen.load(std::memory_order_relaxed);
++        if (barrier_count.fetch_add(1, std::memory_order_acq_rel) == n_th - 1) {
++            barrier_count.store(0, std::memory_order_relaxed);
++            barrier_gen.store(gen + 1, std::memory_order_release);
++        } else {
++            while (barrier_gen.load(std::memory_order_acquire) == gen) {
++                __builtin_ia32_pause();
++            }
++        }
++    }
++
++    // 1 トークン分の CPU 担当エキスパート計算 (全 n_threads で並列実行)
++    void compute_token_experts(
++        int ith, int nth,
++        int il, int n_cpu_exp,
++        const int32_t * cpu_slots,
++        const float   * cpu_weights,
++        const float   * hidden_in,
++        float         * hidden_out) {
++
++        if (dummy_mode.load(std::memory_order_relaxed)) {
++            for (int i = ith; i < n_embd; i += nth) {
++                hidden_out[i] = hidden_in[i] * 2.0f;
++            }
++            spin_barrier(nth);
++            return;
++        }
++
++        const ds41_cpu_layer_data & l = layers[il];
++        const int ne0 = l.n_embd;
++        const int ne1 = l.n_ff;
++
++        const struct ggml_type_traits_cpu * gate_traits = ggml_get_type_traits_cpu(l.gate_type);
++        const struct ggml_type_traits_cpu * up_traits   = ggml_get_type_traits_cpu(l.up_type);
++        const struct ggml_type_traits_cpu * down_traits = ggml_get_type_traits_cpu(l.down_type);
++
++        const ggml_type gate_vdt = gate_traits->vec_dot_type;
++        const ggml_type down_vdt = down_traits->vec_dot_type;
++
++        const size_t gate_row_bytes = l.gate_nb2 / (size_t) ne1;
++        const size_t up_row_bytes   = l.up_nb2   / (size_t) ne1;
++        const size_t down_row_bytes = l.down_nb2 / (size_t) ne0;
++        const size_t q_mid_stride   = (size_t) ne1 * 4;
++
++        if (ith == 0) {
++            if (n_cpu_exp <= 0) {
++                std::memset(hidden_out, 0, (size_t) ne0 * sizeof(float));
++            }
++            if (gate_vdt == GGML_TYPE_F32) {
++                std::memcpy(q_in_buf.data(), hidden_in, (size_t) ne0 * sizeof(float));
++            } else {
++                ggml_get_type_traits_cpu(gate_vdt)->from_float(hidden_in, q_in_buf.data(), ne0);
++            }
++        }
++        spin_barrier(nth);
++        if (n_cpu_exp <= 0) {
++            return;
++        }
++
++        const float limit = l.swiglu_limit;
++
++        // バリア 1 回で全 n_cpu_exp 個の gate & up + swiglu_clamp を一括計算
++        const int r_per_th = (ne1 + nth - 1) / nth;
++        const int r0 = ith * r_per_th;
++        const int r1 = std::min(r0 + r_per_th, ne1);
++
++        for (int m = 0; m < n_cpu_exp; ++m) {
++            const int32_t slot = cpu_slots[m];
++            const uint8_t * gate_base = l.gate_data + (size_t) slot * l.gate_nb2;
++            const uint8_t * up_base   = l.up_data   + (size_t) slot * l.up_nb2;
++            float * mid_ptr = mid_f32.data() + (size_t) m * ne1;
++
++            for (int r = r0; r < r1; ++r) {
++                float g_val = 0.0f;
++                float u_val = 0.0f;
++                gate_traits->vec_dot(ne0, &g_val, 0, gate_base + (size_t) r * gate_row_bytes, 0, q_in_buf.data(), 0, 1);
++                up_traits->vec_dot(ne0, &u_val, 0, up_base + (size_t) r * up_row_bytes, 0, q_in_buf.data(), 0, 1);
++
++                if (limit > 1e-6f) {
++                    const float g_clamped = std::min(g_val, limit);
++                    const float u_clamped = std::clamp(u_val, -limit, limit);
++                    mid_ptr[r] = (g_clamped / (1.0f + expf(-g_clamped))) * u_clamped;
++                } else {
++                    mid_ptr[r] = (g_val / (1.0f + expf(-g_val))) * u_val;
++                }
++            }
++        }
++        spin_barrier(nth);
++
++        // エキスパート単位で並列に mid を量子化
++        for (int m = ith; m < n_cpu_exp; m += nth) {
++            const float * mid_ptr = mid_f32.data() + (size_t) m * ne1;
++            uint8_t * qm_ptr = q_mid_buf.data() + (size_t) m * q_mid_stride;
++            if (down_vdt == GGML_TYPE_F32) {
++                std::memcpy(qm_ptr, mid_ptr, (size_t) ne1 * sizeof(float));
++            } else {
++                ggml_get_type_traits_cpu(down_vdt)->from_float(mid_ptr, qm_ptr, ne1);
++            }
++        }
++        spin_barrier(nth);
++
++        // バリア 1 回で全 n_cpu_exp 個の down を計算 (m 外側・r 内側で L2 キャッシュ局所性を確保し、m==0 で上書きして memset を省略)
++        const int d_per_th = (ne0 + nth - 1) / nth;
++        const int d0 = ith * d_per_th;
++        const int d1 = std::min(d0 + d_per_th, ne0);
++
++        for (int m = 0; m < n_cpu_exp; ++m) {
++            const int32_t slot = cpu_slots[m];
++            const float   w    = cpu_weights[m];
++            const uint8_t * down_base = l.down_data + (size_t) slot * l.down_nb2;
++            const uint8_t * qm_ptr    = q_mid_buf.data() + (size_t) m * q_mid_stride;
++            if (m == 0) {
++                for (int r = d0; r < d1; ++r) {
++                    float d_val = 0.0f;
++                    down_traits->vec_dot(ne1, &d_val, 0, down_base + (size_t) r * down_row_bytes, 0, qm_ptr, 0, 1);
++                    hidden_out[r] = w * d_val;
++                }
++            } else {
++                for (int r = d0; r < d1; ++r) {
++                    float d_val = 0.0f;
++                    down_traits->vec_dot(ne1, &d_val, 0, down_base + (size_t) r * down_row_bytes, 0, qm_ptr, 0, 1);
++                    hidden_out[r] += w * d_val;
++                }
++            }
++        }
++        spin_barrier(nth);
++    }
++
++    void worker_entry(int ith, ds41_mailbox * mb) {
++        uint64_t local_gen = 0;
++
++        if (ith == 0) {
++            // Thread 0: 層別 Mailbox スロット監視 & Prefill タスク監視 (ハイブリッド待機)
++            int idle_spins = 0;
++            while (!stop_flag.load(std::memory_order_relaxed)) {
++                // 1. Decode / 小バッチ Mailbox チェック (全層スロットをスキャン)
++                bool handled_mb = false;
++                for (int s = 0; s < n_layer; ++s) {
++                    ds41_mailbox * smb = mb + s;
++                    if (__atomic_load_n(&smb->flag, __ATOMIC_ACQUIRE) == 1u) {
++                        handled_mb = true;
++                        idle_spins = 0;
++                        const int32_t n_tok = std::max(1, std::min(smb->n_tokens, DS41_MAILBOX_MAX_BATCH));
++                        if (skip_cpu_mode) {
++                            for (int t = 0; t < n_tok; ++t) {
++                                if (smb->cpu_n_per_tok[t] > 0) {
++                                    std::memset(smb->hidden_out + t * 8192, 0, (size_t) smb->n_embd * sizeof(float));
++                                }
++                            }
++                            __atomic_store_n(&smb->flag, 2u, __ATOMIC_RELEASE);
++                            continue;
++                        }
++                        auto t0 = std::chrono::steady_clock::now();
++                        int tot_cpu_exps = 0;
++                        for (int t = 0; t < n_tok; ++t) {
++                            const int32_t cpu_n = smb->cpu_n_per_tok[t];
++                            if (cpu_n <= 0) continue;
++                            tot_cpu_exps += cpu_n;
++                            active_il          = smb->il;
++                            active_n_cpu       = cpu_n;
++                            active_slots_ptr   = smb->cpu_expert_slots + t * 16;
++                            active_weights_ptr = smb->cpu_weights + t * 16;
++                            active_in_ptr      = smb->hidden_in + t * 8192;
++                            active_out_ptr     = smb->hidden_out + t * 8192;
++
++                            local_gen++;
++                            task_gen.store(local_gen, std::memory_order_release);
++
++                            compute_token_experts(
++                                0, n_threads,
++                                active_il, active_n_cpu,
++                                active_slots_ptr, active_weights_ptr,
++                                active_in_ptr, active_out_ptr);
++                        }
++
++                        __atomic_store_n(&smb->flag, 2u, __ATOMIC_RELEASE);
++                        auto t1 = std::chrono::steady_clock::now();
++                        token_cpu_us += std::chrono::duration<double, std::micro>(t1 - t0).count();
++                        token_cpu_experts += tot_cpu_exps;
++                        if (smb->il == n_layer - 1) {
++                            if (profile_enabled) {
++                                double gpu_wait_ms = 0.0;
++                                for (int k = 0; k < n_layer; ++k) {
++                                    gpu_wait_ms += (double) (mb + k)->wait_ns_accum / 1.0e6;
++                                    (mb + k)->wait_ns_accum = 0;
++                                }
++                                static int tok_cnt = 0;
++                                if (++tok_cnt >= 50) {
++                                    fprintf(stderr, "[DS41-HYBRID-CPU] tok=%d cpu_ms=%.2f gpu_wait_ms=%.2f cpu_experts=%d\n",
++                                            tok_cnt, token_cpu_us / 1000.0, gpu_wait_ms, token_cpu_experts);
++                                    tok_cnt = 0;
++                                }
++                            } else {
++                                for (int k = 0; k < n_layer; ++k) {
++                                    (mb + k)->wait_ns_accum = 0;
++                                }
++                            }
++                            token_cpu_us = 0.0;
++                            token_cpu_experts = 0;
++                        }
++                    }
++                }
++                if (handled_mb) {
++                    continue;
++                }
++
++                // 2. Prefill バッチチェック
++                if (__atomic_load_n(&prefill_active, __ATOMIC_ACQUIRE)) {
++                    idle_spins = 0;
++                    if (skip_cpu_mode) {
++                        std::fill(prefill_out.begin(), prefill_out.end(), 0.0f);
++                        {
++                            std::lock_guard<std::mutex> lk(prefill_mtx);
++                            prefill_active = false;
++                            prefill_done   = true;
++                        }
++                        prefill_cv.notify_all();
++                        continue;
++                    }
++                    const ds41_cpu_layer_data & l = layers[prefill_il];
++                    for (int t = 0; t < prefill_n_tokens; ++t) {
++                        int32_t cpu_slots[16];
++                        float   cpu_w[16];
++                        int32_t cpu_n = 0;
++                        for (int k = 0; k < prefill_n_used; ++k) {
++                            const int idx = t * prefill_n_used + k;
++                            const int32_t e = prefill_sel[idx];
++                            const int32_t slot = (e >= 0 && e < l.n_expert) ? l.expert_to_slot[e] : 0;
++                            if (slot < 0 && cpu_n < 16) {
++                                cpu_slots[cpu_n] = -(slot + 1);
++                                cpu_w[cpu_n]     = prefill_w[idx];
++                                cpu_n++;
++                            }
++                        }
++                        float * out_t = prefill_out.data() + (size_t) t * n_embd;
++                        if (cpu_n == 0) {
++                            std::memset(out_t, 0, (size_t) n_embd * sizeof(float));
++                        } else {
++                            std::memcpy(mb->cpu_expert_slots, cpu_slots, cpu_n * sizeof(int32_t));
++                            std::memcpy(mb->cpu_weights, cpu_w, cpu_n * sizeof(float));
++                            std::memcpy(mb->hidden_in, prefill_cur.data() + (size_t) t * n_embd, (size_t) n_embd * sizeof(float));
++                            active_il          = prefill_il;
++                            active_n_cpu       = cpu_n;
++                            active_slots_ptr   = mb->cpu_expert_slots;
++                            active_weights_ptr = mb->cpu_weights;
++                            active_in_ptr      = mb->hidden_in;
++                            active_out_ptr     = out_t;
++
++                            local_gen++;
++                            task_gen.store(local_gen, std::memory_order_release);
++                            compute_token_experts(
++                                0, n_threads,
++                                active_il, active_n_cpu,
++                                active_slots_ptr, active_weights_ptr,
++                                active_in_ptr, active_out_ptr);
++                        }
++                    }
++                    {
++                        std::lock_guard<std::mutex> lk(prefill_mtx);
++                        prefill_active = false;
++                        prefill_done   = true;
++                    }
++                    prefill_cv.notify_all();
++                } else {
++                    if (++idle_spins > 1000000) {
++                        std::this_thread::sleep_for(std::chrono::microseconds(200));
++                    } else {
++                        __builtin_ia32_pause();
++                    }
++                }
++            }
++        } else {
++            // Worker threads 1 .. n_threads-1 (ハイブリッド待機)
++            while (!stop_flag.load(std::memory_order_relaxed)) {
++                int w_spins = 0;
++                while (task_gen.load(std::memory_order_acquire) == local_gen) {
++                    if (stop_flag.load(std::memory_order_relaxed)) return;
++                    if (++w_spins > 1000000) {
++                        std::this_thread::sleep_for(std::chrono::microseconds(200));
++                    } else {
++                        __builtin_ia32_pause();
++                    }
++                }
++                local_gen++;
++                compute_token_experts(
++                    ith, n_threads,
++                    active_il, active_n_cpu,
++                    active_slots_ptr, active_weights_ptr,
++                    active_in_ptr, active_out_ptr);
++            }
++        }
++    }
++};
++
++ds41_hybrid_moe_context::ds41_hybrid_moe_context() : pimpl_(std::make_unique<impl>()) {}
++
++ds41_hybrid_moe_context::~ds41_hybrid_moe_context() {
++    shutdown();
++}
++
++bool ds41_hybrid_moe_context::init(int n_layer, int n_expert, int n_gpu_experts, int n_embd, int n_ff, int n_threads) {
++    if (initialized_) return true;
++
++    void * h_ptr = nullptr;
++    void * d_ptr = nullptr;
++    const size_t mb_bytes = (size_t) std::max(1, n_layer) * sizeof(ds41_mailbox);
++    if (!ds41_cuda_alloc_mapped(mb_bytes, &h_ptr, &d_ptr)) {
++        return false;
++    }
++    h_mailbox_ = (ds41_mailbox *) h_ptr;
++    d_mailbox_ = (ds41_mailbox *) d_ptr;
++    std::memset(h_mailbox_, 0, mb_bytes);
++
++    n_gpu_experts_ = n_gpu_experts;
++    pimpl_->n_layer = n_layer;
++    pimpl_->n_expert = n_expert;
++    pimpl_->n_gpu_experts = n_gpu_experts;
++    pimpl_->n_embd = n_embd;
++    pimpl_->n_ff = n_ff;
++    pimpl_->n_threads = std::max(1, std::min(n_threads, 32)); // 32 スレッド上限厳守
++
++    pimpl_->layers.resize(n_layer);
++    pimpl_->layer_cuda_dev.assign(n_layer, 0);
++
++    pimpl_->q_in_buf.resize(std::max(n_embd, 8192) * 4);
++    pimpl_->q_mid_buf.resize(16 * std::max(n_ff, 8192) * 4);
++    pimpl_->mid_f32.resize(16 * std::max(n_ff, 8192), 0.0f);
++    pimpl_->out_f32.resize(std::max(n_embd, 8192), 0.0f);
++
++    const char * env_skip = std::getenv("DS41_SKIP_CPU");
++    pimpl_->skip_cpu_mode = (env_skip && std::atoi(env_skip) != 0);
++
++    const char * env_prof = std::getenv("DS41_PROFILE");
++    const char * env_cput = std::getenv("DS41_CPU_TIME");
++    pimpl_->profile_enabled = (env_prof && std::atoi(env_prof) != 0) || (env_cput && std::atoi(env_cput) != 0);
++
++    const char * env_dbg = std::getenv("DS41_DEBUG_IL0");
++    pimpl_->debug_il0 = (env_dbg && std::atoi(env_dbg) != 0);
++
++    const char * env_log_routing = std::getenv("DS41_LOG_ROUTING");
++    if (env_log_routing && env_log_routing[0] != '\0') {
++        pimpl_->log_routing_path = env_log_routing;
++        pimpl_->routing_counts.assign(n_layer, std::vector<uint64_t>(n_expert, 0));
++        fprintf(stderr, "[DS41-HYBRID-MOE] Routing logging enabled -> %s\n", pimpl_->log_routing_path.c_str());
++    }
++
++    pimpl_->stop_flag.store(false);
++    for (int i = 0; i < pimpl_->n_threads; ++i) {
++        pimpl_->workers.emplace_back(&impl::worker_entry, pimpl_.get(), i, h_mailbox_);
++    }
++
++    initialized_ = true;
++    fprintf(stderr, "[DS41-HYBRID-MOE] Initialized: layers=%d, gpu_experts=%d/%d, threads=%d, mailbox=%p\n",
++            n_layer, n_gpu_experts, n_expert, pimpl_->n_threads, (void *)h_mailbox_);
++    return true;
++}
++
++void ds41_hybrid_moe_context::shutdown() {
++    if (!initialized_) return;
++    if (!pimpl_->log_routing_path.empty()) {
++        FILE * fp = std::fopen(pimpl_->log_routing_path.c_str(), "w");
++        if (fp) {
++            std::fprintf(fp, "{\n");
++            for (int il = 0; il < pimpl_->n_layer; ++il) {
++                std::fprintf(fp, "  \"%d\": [", il);
++                for (int e = 0; e < pimpl_->n_expert; ++e) {
++                    std::fprintf(fp, "%llu%s",
++                        (unsigned long long) pimpl_->routing_counts[il][e],
++                        (e + 1 < pimpl_->n_expert) ? "," : "");
++                }
++                std::fprintf(fp, "]%s\n", (il + 1 < pimpl_->n_layer) ? "," : "");
++            }
++            std::fprintf(fp, "}\n");
++            std::fclose(fp);
++            fprintf(stderr, "[DS41-HYBRID-MOE] Saved routing counts -> %s\n", pimpl_->log_routing_path.c_str());
++        } else {
++            fprintf(stderr, "[DS41-HYBRID-MOE] Failed to write routing counts to %s\n", pimpl_->log_routing_path.c_str());
++        }
++    }
++    pimpl_->stop_flag.store(true, std::memory_order_release);
++    for (auto & th : pimpl_->workers) {
++        if (th.joinable()) th.join();
++    }
++    pimpl_->workers.clear();
++
++    for (size_t il = 0; il < pimpl_->layers.size(); ++il) {
++        auto & l = pimpl_->layers[il];
++        if (l.gate_data) munmap(l.gate_data, (size_t) l.n_cpu_experts * l.gate_nb2);
++        if (l.up_data)   munmap(l.up_data,   (size_t) l.n_cpu_experts * l.up_nb2);
++        if (l.down_data) munmap(l.down_data, (size_t) l.n_cpu_experts * l.down_nb2);
++        for (int dev = 0; dev < 8; ++dev) {
++            if (l.d_expert_to_slot[dev]) {
++                ds41_cuda_free_device(dev, l.d_expert_to_slot[dev]);
++                l.d_expert_to_slot[dev] = nullptr;
++            }
++        }
++    }
++    for (int dev = 0; dev < 8; ++dev) {
++        if (pimpl_->d_prefill_out[dev]) {
++            ds41_cuda_free_device(dev, pimpl_->d_prefill_out[dev]);
++            pimpl_->d_prefill_out[dev] = nullptr;
++            pimpl_->d_prefill_out_bytes[dev] = 0;
++        }
++    }
++    ds41_cuda_free_mapped(h_mailbox_);
++    h_mailbox_ = nullptr;
++    d_mailbox_ = nullptr;
++    initialized_ = false;
++}
++
++bool ds41_hybrid_moe_context::is_logging_routing() const {
++    return !pimpl_->log_routing_path.empty();
++}
++
++void ds41_hybrid_moe_context::set_main_cuda_dev(int dev) {
++    pimpl_->main_cuda_dev = dev;
++}
++
++void ds41_hybrid_moe_context::set_tp_size(int tp) {
++    pimpl_->tp_size = std::max(1, tp);
++}
++
++void ds41_hybrid_moe_context::set_dummy_test_mode(bool enabled) {
++    pimpl_->dummy_mode.store(enabled, std::memory_order_release);
++}
++
++const ds41_cpu_layer_data * ds41_hybrid_moe_context::get_layer(int il) const {
++    if (il < 0 || il >= (int) pimpl_->layers.size()) return nullptr;
++    return &pimpl_->layers[il];
++}
++
++bool ds41_hybrid_moe_context::register_layer(
++    int il, int n_expert, int n_gpu_experts, int n_embd, int n_ff, float swiglu_limit,
++    const int32_t * expert_to_slot_host,
++    const void * gate_src, ggml_type gate_type, size_t gate_nb2,
++    const void * up_src,   ggml_type up_type,   size_t up_nb2,
++    const void * down_src, ggml_type down_type, size_t down_nb2,
++    int cuda_device) {
++
++    if (il < 0 || il >= (int) pimpl_->layers.size()) return false;
++    auto & l = pimpl_->layers[il];
++    const int n_cpu = n_expert - n_gpu_experts;
++
++    // CPU 側量子化形式の決定 (デフォルト: Q4_0 で IQ1_M 比 18x 高速化)
++    ggml_type target_qtype = GGML_TYPE_Q4_0;
++    if (const char * env_qt = std::getenv("DS41_CPU_QTYPE")) {
++        if (std::strcmp(env_qt, "q8_0") == 0)      target_qtype = GGML_TYPE_Q8_0;
++        else if (std::strcmp(env_qt, "none") == 0) target_qtype = GGML_TYPE_COUNT;
++    }
++
++    const bool repack_q = (target_qtype != GGML_TYPE_COUNT) &&
++                          (ggml_get_type_traits(gate_type)->to_float != nullptr) &&
++                          (ggml_get_type_traits(up_type)->to_float != nullptr) &&
++                          (ggml_get_type_traits(down_type)->to_float != nullptr) &&
++                          (ggml_get_type_traits_cpu(target_qtype)->from_float != nullptr);
++
++    const ggml_type out_gate_type = repack_q ? target_qtype : gate_type;
++    const ggml_type out_up_type   = repack_q ? target_qtype : up_type;
++    const ggml_type out_down_type = repack_q ? target_qtype : down_type;
++
++    const size_t out_gate_nb2 = repack_q ? ggml_row_size(out_gate_type, n_embd) * (size_t) n_ff   : gate_nb2;
++    const size_t out_up_nb2   = repack_q ? ggml_row_size(out_up_type,   n_embd) * (size_t) n_ff   : up_nb2;
++    const size_t out_down_nb2 = repack_q ? ggml_row_size(out_down_type, n_ff)   * (size_t) n_embd : down_nb2;
++
++    if (n_cpu > 0) {
++        if (!pimpl_->ram_budget_checked) {
++            pimpl_->ram_budget_checked = true;
++            const double per_layer_gb = (double) n_cpu * (double) (out_gate_nb2 + out_up_nb2 + out_down_nb2) / (1024.0 * 1024.0 * 1024.0);
++            const double total_est_gb = per_layer_gb * (double) pimpl_->n_layer;
++            double max_gb = 95.0;
++            if (const char * env_max = std::getenv("DS41_MAX_CPU_EXPS_GB")) {
++                max_gb = std::atof(env_max);
++            }
++            fprintf(stderr, "[DS41-RAM-GUARD] CPU MoE plan: n_cpu=%d/layer, qtype=%s, estimated=%.2f GiB (limit=%.2f GiB)\n",
++                    n_cpu, ggml_type_name(out_gate_type), total_est_gb, max_gb);
++            if (total_est_gb > max_gb) {
++                fprintf(stderr, "[DS41-RAM-GUARD] ABORT: Estimated CPU MoE RAM (%.2f GiB) exceeds safety limit (%.2f GiB). Use Q4_0, increase DS41_GPU_EXPERTS, or override DS41_MAX_CPU_EXPS_GB.\n",
++                        total_est_gb, max_gb);
++                return false;
++            }
++        }
++#ifdef __linux__
++        if (FILE * fmem = std::fopen("/proc/meminfo", "r")) {
++            char line[256];
++            unsigned long avail_kb = 0;
++            while (std::fgets(line, sizeof(line), fmem)) {
++                if (std::sscanf(line, "MemAvailable: %lu kB", &avail_kb) == 1) break;
++            }
++            std::fclose(fmem);
++            const double layer_gb = (double) n_cpu * (double) (out_gate_nb2 + out_up_nb2 + out_down_nb2) / (1024.0 * 1024.0 * 1024.0);
++            const double avail_gb = (double) avail_kb / (1024.0 * 1024.0);
++            if (avail_kb > 0 && avail_gb - layer_gb < 6.0) {
++                fprintf(stderr, "[DS41-RAM-GUARD] ABORT at layer %d: MemAvailable=%.2f GiB, layer needs %.2f GiB (< 6.0 GiB safety margin left).\n",
++                        il, avail_gb, layer_gb);
++                return false;
++            }
++        }
++#endif
++    }
++
++    l.il = il;
++    l.n_expert = n_expert;
++    l.n_gpu_experts = n_gpu_experts;
++    l.n_cpu_experts = n_cpu;
++    l.n_embd = n_embd;
++    l.n_ff = n_ff;
++    l.main_cuda_dev = cuda_device;
++    l.swiglu_limit = swiglu_limit;
++    l.gate_type = out_gate_type;
++    l.up_type   = out_up_type;
++    l.down_type = out_down_type;
++    l.gate_nb2  = out_gate_nb2;
++    l.up_nb2    = out_up_nb2;
++    l.down_nb2  = out_down_nb2;
++    l.expert_to_slot.assign(expert_to_slot_host, expert_to_slot_host + n_expert);
++
++    if (n_cpu > 0) {
++        auto alloc_pack = [](size_t bytes) -> uint8_t * {
++            void * p = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++            if (p == MAP_FAILED) return nullptr;
++#ifdef MADV_HUGEPAGE
++            madvise(p, bytes, MADV_HUGEPAGE);
++#endif
++            return (uint8_t *) p;
++        };
++        l.gate_data = alloc_pack((size_t) n_cpu * out_gate_nb2);
++        l.up_data   = alloc_pack((size_t) n_cpu * out_up_nb2);
++        l.down_data = alloc_pack((size_t) n_cpu * out_down_nb2);
++        if (!l.gate_data || !l.up_data || !l.down_data) return false;
++
++        if (!repack_q) {
++            for (int e = 0; e < n_expert; ++e) {
++                const int32_t slot = expert_to_slot_host[e];
++                if (slot < 0) {
++                    const int cpu_slot = -(slot + 1);
++                    std::memcpy(l.gate_data + (size_t) cpu_slot * gate_nb2, (const uint8_t *) gate_src + (size_t) e * gate_nb2, gate_nb2);
++                    std::memcpy(l.up_data   + (size_t) cpu_slot * up_nb2,   (const uint8_t *) up_src   + (size_t) e * up_nb2,   up_nb2);
++                    std::memcpy(l.down_data + (size_t) cpu_slot * down_nb2, (const uint8_t *) down_src + (size_t) e * down_nb2, down_nb2);
++                }
++            }
++        } else {
++            // 並列変換: src_type -> F32 -> target_qtype (Q4_0 / Q8_0)
++            std::vector<int> cpu_experts_list;
++            cpu_experts_list.reserve(n_cpu);
++            for (int e = 0; e < n_expert; ++e) {
++                if (expert_to_slot_host[e] < 0) cpu_experts_list.push_back(e);
++            }
++            const int n_conv_th = std::min<int>(24, (int) cpu_experts_list.size());
++            std::vector<std::thread> conv_ths;
++            conv_ths.reserve(n_conv_th);
++
++            const auto gate_to_f = ggml_get_type_traits(gate_type)->to_float;
++            const auto up_to_f   = ggml_get_type_traits(up_type)->to_float;
++            const auto down_to_f = ggml_get_type_traits(down_type)->to_float;
++            const auto to_q      = ggml_get_type_traits_cpu(target_qtype)->from_float;
++
++            const size_t src_gate_row = gate_nb2 / (size_t) n_ff;
++            const size_t src_up_row   = up_nb2   / (size_t) n_ff;
++            const size_t src_down_row = down_nb2 / (size_t) n_embd;
++            const size_t dst_gate_row = out_gate_nb2 / (size_t) n_ff;
++            const size_t dst_up_row   = out_up_nb2   / (size_t) n_ff;
++            const size_t dst_down_row = out_down_nb2 / (size_t) n_embd;
++
++            for (int t = 0; t < n_conv_th; ++t) {
++                conv_ths.emplace_back([&, t]() {
++                    std::vector<float> tmp(std::max(n_embd, n_ff));
++                    for (size_t idx = t; idx < cpu_experts_list.size(); idx += (size_t) n_conv_th) {
++                        const int e = cpu_experts_list[idx];
++                        const int cpu_slot = -(expert_to_slot_host[e] + 1);
++
++                        const uint8_t * sg = (const uint8_t *) gate_src + (size_t) e * gate_nb2;
++                        const uint8_t * su = (const uint8_t *) up_src   + (size_t) e * up_nb2;
++                        const uint8_t * sd = (const uint8_t *) down_src + (size_t) e * down_nb2;
++                        uint8_t * dg = l.gate_data + (size_t) cpu_slot * out_gate_nb2;
++                        uint8_t * du = l.up_data   + (size_t) cpu_slot * out_up_nb2;
++                        uint8_t * dd = l.down_data + (size_t) cpu_slot * out_down_nb2;
++
++                        for (int r = 0; r < n_ff; ++r) {
++                            gate_to_f(sg + (size_t) r * src_gate_row, tmp.data(), n_embd);
++                            to_q(tmp.data(), dg + (size_t) r * dst_gate_row, n_embd);
++                            up_to_f(su + (size_t) r * src_up_row, tmp.data(), n_embd);
++                            to_q(tmp.data(), du + (size_t) r * dst_up_row, n_embd);
++                        }
++                        for (int r = 0; r < n_embd; ++r) {
++                            down_to_f(sd + (size_t) r * src_down_row, tmp.data(), n_ff);
++                            to_q(tmp.data(), dd + (size_t) r * dst_down_row, n_ff);
++                        }
++                    }
++                });
++            }
++            for (auto & th : conv_ths) th.join();
++        }
++    }
++
++    pimpl_->layer_cuda_dev[il] = cuda_device;
++    if (cuda_device >= 0 && cuda_device < 8) {
++        l.d_expert_to_slot[cuda_device] = (int32_t *) ds41_cuda_alloc_device_i32(cuda_device, expert_to_slot_host, n_expert);
++        return l.d_expert_to_slot[cuda_device] != nullptr;
++    }
++    return false;
++}
++
++void ds41_hybrid_moe_context::cuda_dispatch(void * cuda_stream, int cuda_device, struct ggml_tensor * dst) {
++    const ds41_cuda_op_header * hdr = (const ds41_cuda_op_header *) dst->op_params;
++    const int32_t il = hdr->il;
++    auto & l = pimpl_->layers[il];
++
++    if (cuda_device >= 0 && cuda_device < 8 && l.d_expert_to_slot[cuda_device] == nullptr) {
++        l.d_expert_to_slot[cuda_device] = (int32_t *) ds41_cuda_alloc_device_i32(
++            cuda_device, l.expert_to_slot.data(), l.expert_to_slot.size());
++    }
++    const int32_t * d_e2s = l.d_expert_to_slot[cuda_device];
++
++    // src[0]=cur, src[1]=selected_experts, src[2]=weights, dst=gpu_ids (out)
++    const ggml_tensor * cur_t     = dst->src[0];
++    const ggml_tensor * sel_t     = dst->src[1];
++    const ggml_tensor * weights_t = dst->src[2];
++
++    const int32_t n_embd   = (int32_t) cur_t->ne[0];
++    const int32_t n_tokens = (int32_t) cur_t->ne[1];
++    const int32_t n_used   = (int32_t) sel_t->ne[0];
++
++    const bool is_main_dev = (cuda_device == l.main_cuda_dev);
++    const bool use_mailbox_path = (n_tokens <= DS41_MAILBOX_MAX_BATCH) && pimpl_->log_routing_path.empty();
++
++    if (use_mailbox_path) {
++        ds41_cuda_launch_dispatch_decode(
++            cuda_stream,
++            is_main_dev ? (d_mailbox_ + il) : nullptr,
++            il, n_tokens, n_embd, l.n_ff, l.swiglu_limit, n_used,
++            d_e2s,
++            (const float *) cur_t->data,
++            (const int32_t *) sel_t->data,
++            (const float *) weights_t->data,
++            (int32_t *) dst->data,
++            nullptr);
++    } else {
++        // Prefill 経路 (またはルーティング統計有効時): GPU マスク＋バッチ D2H して EPYC ワーカープールで並列計算
++        ds41_cuda_launch_dispatch_prefill(
++            cuda_stream, n_tokens, n_used, d_e2s,
++            (const int32_t *) sel_t->data, (const float *) weights_t->data,
++            (int32_t *) dst->data, nullptr);
++
++        if (is_main_dev) {
++            pimpl_->prefill_cur.resize((size_t) n_tokens * n_embd);
++            pimpl_->prefill_sel.resize((size_t) n_tokens * n_used);
++            pimpl_->prefill_w.resize((size_t) n_tokens * n_used);
++            pimpl_->prefill_out.resize((size_t) n_tokens * n_embd);
++
++            ds41_cuda_memcpy_d2h_async(pimpl_->prefill_cur.data(), cur_t->data,     (size_t) n_tokens * n_embd * sizeof(float),   cuda_stream);
++            ds41_cuda_memcpy_d2h_async(pimpl_->prefill_sel.data(), sel_t->data,     (size_t) n_tokens * n_used * sizeof(int32_t), cuda_stream);
++            ds41_cuda_memcpy_d2h_async(pimpl_->prefill_w.data(),   weights_t->data, (size_t) n_tokens * n_used * sizeof(float),   cuda_stream);
++            ds41_cuda_stream_sync(cuda_stream);
++
++            if (!pimpl_->log_routing_path.empty()) {
++                std::lock_guard<std::mutex> lk(pimpl_->routing_mtx);
++                for (int i = 0; i < n_tokens * n_used; ++i) {
++                    int32_t e = pimpl_->prefill_sel[i];
++                    if (e >= 0 && e < l.n_expert) {
++                        pimpl_->routing_counts[il][e]++;
++                    }
++                }
++            }
++
++            {
++                std::lock_guard<std::mutex> lk(pimpl_->prefill_mtx);
++                pimpl_->prefill_il = il;
++                pimpl_->prefill_n_tokens = n_tokens;
++                pimpl_->prefill_n_used = n_used;
++                pimpl_->prefill_done = false;
++                __atomic_store_n(&pimpl_->prefill_active, true, __ATOMIC_RELEASE);
++            }
++        }
++    }
++        if (pimpl_->debug_il0) {
++            if (il == 0 || il == 1 || il == 20 || il == 39) {
++                static int dseen = 0;
++                int bit = (il == 0 ? 1 : (il == 1 ? 2 : (il == 20 ? 4 : 8)));
++                if (!(dseen & bit) && n_tokens > 2) {
++                    dseen |= bit;
++                    int gc = 0, cc = 0;
++                    for (int i = 0; i < n_tokens * n_used; ++i) {
++                        int32_t e = pimpl_->prefill_sel[i];
++                        if (e >= 0 && e < l.n_expert && l.expert_to_slot[e] >= 0) gc++; else cc++;
++                    }
++                    fprintf(stderr, "[DS41-DBG disp il=%d n_tok=%d] gpu_cnt=%d cpu_cnt=%d sel[0..5]=%d,%d,%d,%d,%d,%d w[0..5]=%.3f,%.3f,%.3f,%.3f,%.3f,%.3f\n",
++                            il, n_tokens, gc, cc,
++                            pimpl_->prefill_sel[0], pimpl_->prefill_sel[1], pimpl_->prefill_sel[2],
++                            pimpl_->prefill_sel[3], pimpl_->prefill_sel[4], pimpl_->prefill_sel[5],
++                            pimpl_->prefill_w[0], pimpl_->prefill_w[1], pimpl_->prefill_w[2],
++                            pimpl_->prefill_w[3], pimpl_->prefill_w[4], pimpl_->prefill_w[5]);
++                }
++            }
++        }
++    GGML_UNUSED(cuda_device);
++}
++
++void ds41_hybrid_moe_context::cuda_mask_weights(void * cuda_stream, int cuda_device, struct ggml_tensor * dst) {
++    const ds41_cuda_op_header * hdr = (const ds41_cuda_op_header *) dst->op_params;
++    const int32_t il = hdr->il;
++    auto & l = pimpl_->layers[il];
++
++    if (cuda_device >= 0 && cuda_device < 8 && l.d_expert_to_slot[cuda_device] == nullptr) {
++        l.d_expert_to_slot[cuda_device] = (int32_t *) ds41_cuda_alloc_device_i32(
++            cuda_device, l.expert_to_slot.data(), l.expert_to_slot.size());
++    }
++    const int32_t * d_e2s = l.d_expert_to_slot[cuda_device];
++
++    // src[0]=selected_experts, src[1]=weights, dst=gpu_weights (out)
++    const ggml_tensor * sel_t     = dst->src[0];
++    const ggml_tensor * weights_t = dst->src[1];
++    const int32_t n_used   = (int32_t) sel_t->ne[0];
++    const int32_t n_tokens = (int32_t) sel_t->ne[1];
++
++    ds41_cuda_launch_mask_weights(
++        cuda_stream, n_tokens, n_used, d_e2s,
++        (const int32_t *) sel_t->data, (const float *) weights_t->data,
++        (float *) dst->data);
++}
++
++void ds41_hybrid_moe_context::cuda_combine(void * cuda_stream, int cuda_device, struct ggml_tensor * dst) {
++    // src[0] = gpu_moe_out, dst = moe_out
++    const ggml_tensor * gpu_out = dst->src[0];
++    const int32_t n_embd   = (int32_t) gpu_out->ne[0];
++    const int32_t n_tokens = (int32_t) gpu_out->ne[1];
++    const ds41_cuda_op_header * hdr = (const ds41_cuda_op_header *) dst->op_params;
++    const auto & l = pimpl_->layers[hdr->il];
++    const bool is_main_dev = (cuda_device == l.main_cuda_dev);
++    const bool use_mailbox_path = (n_tokens <= DS41_MAILBOX_MAX_BATCH) && pimpl_->log_routing_path.empty();
++
++    if (use_mailbox_path) {
++        ds41_cuda_launch_combine_decode(
++            cuda_stream,
++            d_mailbox_ + hdr->il,
++            n_tokens, n_embd,
++            pimpl_->tp_size, ((cuda_device & 7) << 1) | (is_main_dev ? 1 : 0),
++            (const float *) gpu_out->data,
++            (float *) dst->data);
++    } else {
++        if (dst->data != gpu_out->data) {
++            ds41_cuda_memcpy_d2d_async(dst->data, gpu_out->data, (size_t) n_tokens * n_embd * sizeof(float), cuda_stream);
++        }
++        {
++            std::unique_lock<std::mutex> lk(pimpl_->prefill_mtx);
++            pimpl_->prefill_cv.wait(lk, [&]() { return pimpl_->prefill_done; });
++        }
++        const size_t bytes = (size_t) n_tokens * n_embd * sizeof(float);
++        if (cuda_device >= 0 && cuda_device < 8) {
++            if (pimpl_->d_prefill_out_bytes[cuda_device] < bytes) {
++                if (pimpl_->d_prefill_out[cuda_device]) {
++                    ds41_cuda_free_device(cuda_device, pimpl_->d_prefill_out[cuda_device]);
++                }
++                pimpl_->d_prefill_out[cuda_device] = ds41_cuda_alloc_device_i32(cuda_device, nullptr, bytes / sizeof(int32_t));
++                pimpl_->d_prefill_out_bytes[cuda_device] = bytes;
++            }
++            ds41_cuda_memcpy_h2d_async(pimpl_->d_prefill_out[cuda_device], pimpl_->prefill_out.data(), bytes, cuda_stream);
++            ds41_cuda_launch_combine_prefill(cuda_stream, n_tokens, n_embd, (const float *) pimpl_->d_prefill_out[cuda_device], (float *) dst->data);
++        }
++    }
++}
+diff --git a/src/ds41-hybrid-moe.h b/src/ds41-hybrid-moe.h
+new file mode 100644
+index 0000000..08b33af
+--- /dev/null
++++ b/src/ds41-hybrid-moe.h
+@@ -0,0 +1,142 @@
++#pragma once
++
++#include "ggml.h"
++#include <cstddef>
++#include <cstdint>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++// GGML_OP_CUSTOM の op_params 先頭に置くマジックナンバー ("DS41")
++#define DS41_CUSTOM_OP_MAGIC 0x44533431u
++
++enum ds41_custom_op_kind {
++    DS41_OP_DISPATCH     = 1,
++    DS41_OP_COMBINE      = 2,
++    DS41_OP_MASK_WEIGHTS = 3,
++};
++
++struct ds41_custom_op_params {
++    uint32_t magic;
++    uint32_t kind;
++    int32_t  il;
++    void *   ctx_ptr; // ds41_hybrid_moe_context *
++};
++
++#define DS41_MAILBOX_MAX_BATCH 8
++
++// Pinned Memory 上の低遅延 CUDA Mailbox (Decode & 小バッチ n_tokens <= 8 用)
++struct alignas(64) ds41_mailbox {
++    // 0 = idle, 1 = gpu_ready (CPU計算開始), 2 = cpu_done (GPU合算可能), 3 = shutdown
++    volatile uint32_t flag;
++    int32_t il;
++    int32_t n_tokens;
++    int32_t n_embd;
++    int32_t n_ff;
++    float   swiglu_limit;
++    uint64_t wait_ns_accum; // GPU側での Mailbox 待機累積時間 (ns)
++    volatile uint32_t combine_done[8]; // TP=2 等で各 GPU が hidden_out を読み終えたフラグ
++    int32_t cpu_n_per_tok[DS41_MAILBOX_MAX_BATCH];       // 各トークンの CPU 担当数
++    int32_t cpu_expert_slots[DS41_MAILBOX_MAX_BATCH * 16]; // CPU 担当のローカルスロット番号
++    float   cpu_weights[DS41_MAILBOX_MAX_BATCH * 16];      // 対応するルーティング重み
++    alignas(64) float hidden_in[DS41_MAILBOX_MAX_BATCH * 8192];
++    alignas(64) float hidden_out[DS41_MAILBOX_MAX_BATCH * 8192];
++};
++
++#ifdef __cplusplus
++} // extern "C"
++
++#include <atomic>
++#include <memory>
++#include <vector>
++
++struct ds41_cpu_layer_data {
++    int32_t il = -1;
++    int32_t n_expert = 0;
++    int32_t n_gpu_experts = 0;
++    int32_t n_cpu_experts = 0;
++    int32_t n_embd = 0;
++    int32_t n_ff = 0;
++    int32_t main_cuda_dev = 0;
++    float   swiglu_limit = 0.0f;
++
++    // CPU 担当エキスパートの重みパックバッファ (NUMA インターリーブ済み)
++    // 各テンソルは n_cpu_experts 分の連続データ
++    uint8_t * gate_data = nullptr;
++    uint8_t * up_data   = nullptr;
++    uint8_t * down_data = nullptr;
++    ggml_type gate_type = GGML_TYPE_COUNT;
++    ggml_type up_type   = GGML_TYPE_COUNT;
++    ggml_type down_type = GGML_TYPE_COUNT;
++    size_t gate_nb2 = 0;
++    size_t up_nb2   = 0;
++    size_t down_nb2 = 0;
++
++    // expert_to_slot[e]:
++    //   >= 0 : GPU スロット番号 (0 .. n_gpu_experts - 1)
++    //   <  0 : CPU スロット番号 (-(slot + 1))
++    std::vector<int32_t> expert_to_slot;
++    int32_t * d_expert_to_slot[8] = { nullptr }; // GPU デバイスごとのコピー (device ptr)
++};
++
++class ds41_hybrid_moe_context {
++public:
++    ds41_hybrid_moe_context();
++    ~ds41_hybrid_moe_context();
++
++    // 初期化: Pinned Mailbox 確保と EPYC ワーカープール起動
++    bool init(int n_layer, int n_expert, int n_gpu_experts, int n_embd, int n_ff, int n_threads);
++    void shutdown();
++
++    // CPU 担当エキスパートの登録
++    bool register_layer(
++        int il,
++        int n_expert,
++        int n_gpu_experts,
++        int n_embd,
++        int n_ff,
++        float swiglu_limit,
++        const int32_t * expert_to_slot_host,
++        const void * gate_src, ggml_type gate_type, size_t gate_nb2,
++        const void * up_src,   ggml_type up_type,   size_t up_nb2,
++        const void * down_src, ggml_type down_type, size_t down_nb2,
++        int cuda_device);
++
++    // CUDA カスタム OP エントリポイント (ggml-cuda.cu から呼ばれる)
++    void cuda_dispatch(void * cuda_stream, int cuda_device, struct ggml_tensor * dst);
++    void cuda_mask_weights(void * cuda_stream, int cuda_device, struct ggml_tensor * dst);
++    void cuda_combine(void * cuda_stream, int cuda_device, struct ggml_tensor * dst);
++
++    // テスト用: 単純ダミー計算モード (重みなしで hidden_out[i] = hidden_in[i] * 2.0f)
++    void set_dummy_test_mode(bool enabled);
++
++    bool is_initialized() const { return initialized_; }
++    bool is_logging_routing() const;
++    void set_main_cuda_dev(int dev);
++    void set_tp_size(int tp);
++    int  get_n_gpu_experts() const { return n_gpu_experts_; }
++    const ds41_cpu_layer_data * get_layer(int il) const;
++
++    ds41_mailbox * get_host_mailbox() { return h_mailbox_; }
++    ds41_mailbox * get_dev_mailbox()  { return d_mailbox_; }
++
++private:
++    struct impl;
++    std::unique_ptr<impl> pimpl_;
++    bool initialized_ = false;
++    int  n_gpu_experts_ = 0;
++    ds41_mailbox * h_mailbox_ = nullptr;
++    ds41_mailbox * d_mailbox_ = nullptr;
++};
++
++// グローバルアクセス用 (deepseek41 モデルロード時に設定)
++ds41_hybrid_moe_context * ds41_get_global_hybrid_ctx();
++void ds41_set_global_hybrid_ctx(ds41_hybrid_moe_context * ctx);
++
++typedef void (*ds41_cuda_cb_fn)(void * stream, int device, struct ggml_tensor * dst);
++ds41_cuda_cb_fn ds41_get_dispatch_cuda_cb();
++ds41_cuda_cb_fn ds41_get_mask_weights_cuda_cb();
++ds41_cuda_cb_fn ds41_get_combine_cuda_cb();
++
++#endif // __cplusplus
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index a7cae13..83c2c89 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -1,5 +1,7 @@
+ #include "llama-graph.h"
+ 
++#include "ds41-hybrid-moe.h"
++#include "ggml-cuda.h"
+ #include "llama-impl.h"
+ #include "llama-model.h"
+ #include "llama-moe-cache.h"
+@@ -2713,6 +2715,51 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+         return experts;
+     };
+ 
++    ds41_hybrid_moe_context * ds41_ctx = (arch == LLM_ARCH_DEEPSEEK41) ? ds41_get_global_hybrid_ctx() : nullptr;
++    if (ds41_ctx != nullptr && ds41_ctx->is_initialized() && il >= 0 && ds41_ctx->get_layer(il) != nullptr && n_tokens > 0) {
++        const int32_t allow_cg = (n_tokens <= DS41_MAILBOX_MAX_BATCH && !ds41_ctx->is_logging_routing()) ? 1 : 0;
++        ggml_tensor * cur_2d   = ggml_cont(ctx0, ggml_reshape_2d(ctx0, cur, n_embd, n_tokens));
++        ggml_tensor * sel_cont = ggml_cont(ctx0, selected_experts);
++        ggml_tensor * w_cont   = ggml_cont(ctx0, weights);
++        ggml_tensor * disp_args[3] = { cur_2d, sel_cont, w_cont };
++        ggml_tensor * gpu_ids = ggml_custom_4d(ctx0, GGML_TYPE_I32, n_expert_used, n_tokens, 1, 1, disp_args, 3, nullptr, 1, nullptr);
++        ds41_cuda_op_header disp_hdr { DS41_CUSTOM_OP_MAGIC, DS41_OP_DISPATCH, il, allow_cg, ds41_ctx, ds41_get_dispatch_cuda_cb() };
++        std::memcpy(gpu_ids->op_params, &disp_hdr, sizeof(disp_hdr));
++        ggml_build_forward_expand(gf, gpu_ids);
++
++        ggml_tensor * mw_args[2] = { sel_cont, w_cont };
++        ggml_tensor * gpu_weights = ggml_custom_4d(ctx0, GGML_TYPE_F32, 1, n_expert_used, n_tokens, 1, mw_args, 2, nullptr, 1, nullptr);
++        ds41_cuda_op_header mw_hdr { DS41_CUSTOM_OP_MAGIC, DS41_OP_MASK_WEIGHTS, il, allow_cg, ds41_ctx, ds41_get_mask_weights_cuda_cb() };
++        std::memcpy(gpu_weights->op_params, &mw_hdr, sizeof(mw_hdr));
++        ggml_build_forward_expand(gf, gpu_weights);
++
++        ggml_tensor * experts = build_experts(cur, gpu_ids, nullptr, true);
++        experts = ggml_mul(ctx0, experts, gpu_weights);
++        ggml_build_forward_expand(gf, experts);
++
++        const uint32_t n_expert_used_il = hparams.n_expert_used(il);
++        ggml_tensor * cur_experts[LLAMA_MAX_EXPERTS] = { nullptr };
++        for (uint32_t i = 0; i < n_expert_used_il; ++i) {
++            cur_experts[i] = ggml_view_2d(ctx0, experts, n_embd, n_tokens, experts->nb[2], i*experts->nb[1]);
++            ggml_build_forward_expand(gf, cur_experts[i]);
++        }
++
++        ggml_tensor * moe_out = cur_experts[0];
++        for (uint32_t i = 1; i < n_expert_used_il; ++i) {
++            moe_out = ggml_add(ctx0, moe_out, cur_experts[i]);
++            ggml_build_forward_expand(gf, moe_out);
++        }
++
++        ggml_tensor * comb_args[1] = { moe_out };
++        ggml_tensor * final_moe = ggml_custom_4d(ctx0, GGML_TYPE_F32, n_embd, n_tokens, 1, 1, comb_args, 1, nullptr, 1, nullptr);
++        ds41_cuda_op_header comb_hdr { DS41_CUSTOM_OP_MAGIC, DS41_OP_COMBINE, il, allow_cg, ds41_ctx, ds41_get_combine_cuda_cb() };
++        std::memcpy(final_moe->op_params, &comb_hdr, sizeof(comb_hdr));
++        ggml_build_forward_expand(gf, final_moe);
++
++        cb(final_moe, "ffn_moe_out", il);
++        return final_moe;
++    }
++
+     ggml_tensor * experts = cache.slots == nullptr ?
+         build_experts(cur, selected_experts, nullptr, true) :
+         moe_cache->build_experts(*this, cache, cur, selected_experts,
+diff --git a/src/llama-mmap.cpp b/src/llama-mmap.cpp
+index 02e4ede..6e3f27a 100644
+--- a/src/llama-mmap.cpp
++++ b/src/llama-mmap.cpp
+@@ -711,12 +711,24 @@ struct llama_mmap::impl {
+         int flags = MAP_SHARED;
+         if (numa) { prefetch = 0; }
+ #ifdef __linux__
+-        if (posix_fadvise(fd, 0, 0, POSIX_FADV_SEQUENTIAL)) {
+-            LLAMA_LOG_WARN("warning: posix_fadvise(.., POSIX_FADV_SEQUENTIAL) failed: %s\n",
+-                    strerror(errno));
++        const char * env_fast_mmap = std::getenv("DS41_FAST_MMAP");
++        const bool fast_mmap = !env_fast_mmap || std::atoi(env_fast_mmap) != 0;
++        if (fast_mmap) {
++            if (posix_fadvise(fd, 0, 0, POSIX_FADV_RANDOM)) {
++                LLAMA_LOG_WARN("warning: posix_fadvise(.., POSIX_FADV_RANDOM) failed: %s\n",
++                        strerror(errno));
++            }
++            // DS41: avoid MAP_POPULATE and bulk WILLNEED so we do not fault in 250GB+ at startup
++            prefetch = 0;
++            LLAMA_LOG_INFO("[DS41-RAM-GUARD] fast mmap enabled for fd=%d (MAP_POPULATE & bulk WILLNEED disabled)\n", fd);
++        } else {
++            if (posix_fadvise(fd, 0, 0, POSIX_FADV_SEQUENTIAL)) {
++                LLAMA_LOG_WARN("warning: posix_fadvise(.., POSIX_FADV_SEQUENTIAL) failed: %s\n",
++                        strerror(errno));
++            }
++            // MAP_POPULATE would fault in the lazy ranges too
++            if (prefetch && lazy_ranges.empty()) { flags |= MAP_POPULATE; }
+         }
+-        // MAP_POPULATE would fault in the lazy ranges too
+-        if (prefetch && lazy_ranges.empty()) { flags |= MAP_POPULATE; }
+ #endif
+         addr = mmap(NULL, file->size(), PROT_READ, flags, fd, 0);
+         if (addr == MAP_FAILED) {
+diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
+index 808fb44..aba77f4 100644
+--- a/src/llama-model-loader.cpp
++++ b/src/llama-model-loader.cpp
+@@ -15,6 +15,12 @@
+ #include <regex>
+ #include <unordered_set>
+ 
++#ifdef __linux__
++#include <sys/mman.h>
++#include <sys/resource.h>
++#include <unistd.h>
++#endif
++
+ static const size_t kiB = 1024;
+ static const size_t MiB = 1024*kiB;
+ static const size_t GiB = 1024*MiB;
+@@ -1475,6 +1481,17 @@ struct ggml_tensor * llama_model_loader::create_tensor(
+     struct ggml_tensor * tensor = ggml_dup_tensor(ctx, &t_meta);
+     ggml_set_name(tensor, ggml_get_name(&t_meta));
+ 
++    if (tn.tensor == LLM_TENSOR_FFN_GATE_EXPS || tn.tensor == LLM_TENSOR_FFN_UP_EXPS || tn.tensor == LLM_TENSOR_FFN_DOWN_EXPS) {
++        if (tn.suffix != nullptr && strcmp(tn.suffix, "weight") == 0) {
++            const char * env_gpu_exp = std::getenv("DS41_GPU_EXPERTS");
++            const int n_gpu_exp = env_gpu_exp ? std::atoi(env_gpu_exp) : 0;
++            if (n_gpu_exp > 0 && n_gpu_exp < tensor->ne[2] && !ggml_backend_buft_is_host(buft)) {
++                tensor->ne[2] = n_gpu_exp;
++                tensor->nb[3] = tensor->ne[2] * tensor->nb[2];
++            }
++        }
++    }
++
+     if (duplicated) {
+         size_data += ggml_nbytes(&t_meta);
+     } else {
+@@ -1778,6 +1795,29 @@ bool llama_model_loader::load_all_data(
+     // staging buffer for non-host buffers without async uploads, reused because a fresh allocation per tensor page faults on every load
+     // allocated from the CPU buffer type, which uses vm_allocate on Apple platforms, so freeing it returns its pages to the OS right away
+     ggml_backend_buffer_ptr read_buf;
++#ifdef __linux__
++    const char * env_ram_guard = std::getenv("DS41_RAM_GUARD");
++    const bool ram_guard = !env_ram_guard || std::atoi(env_ram_guard) != 0;
++    const size_t page_size = (size_t) sysconf(_SC_PAGESIZE);
++    bool can_mlock_30g = false;
++    size_t dontneed_bytes = 0;
++    size_t cpu_guard_bytes = 0;
++    if (ram_guard && use_mmap) {
++        struct rlimit rlim {};
++        if (getrlimit(RLIMIT_MEMLOCK, &rlim) == 0) {
++            const rlim_t need_bytes = (rlim_t) 30ULL * 1024 * 1024 * 1024;
++            if (rlim.rlim_cur == RLIM_INFINITY || rlim.rlim_cur >= need_bytes) {
++                can_mlock_30g = true;
++                LLAMA_LOG_INFO("[DS41-RAM-GUARD] RLIMIT_MEMLOCK is sufficient; using mlock() for non-lazy CPU tensors + DONTNEED after GPU upload.\n");
++            } else {
++                LLAMA_LOG_WARN("[DS41-RAM-GUARD] ulimit -l is %llu KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.\n",
++                        (unsigned long long) (rlim.rlim_cur / 1024));
++            }
++        } else {
++            LLAMA_LOG_WARN("[DS41-RAM-GUARD] getrlimit(RLIMIT_MEMLOCK) failed: %s; falling back to madvise.\n", strerror(errno));
++        }
++    }
++#endif
+     for (struct ggml_tensor * cur : tensors) {
+         const auto * weight = get_weight(ggml_get_name(cur));
+         if (weight == nullptr) {
+@@ -1825,11 +1865,50 @@ bool llama_model_loader::load_all_data(
+                     lmlock->grow_to(weight->offs + n_size);
+                 }
+ 
++#ifdef __linux__
++                if (ram_guard && !lazy.has(cur) && n_size > 0) {
++                    uintptr_t beg = ((uintptr_t) data) & ~(page_size - 1);
++                    uintptr_t end = (((uintptr_t) data + n_size) + page_size - 1) & ~(page_size - 1);
++                    if (end > beg) {
++                        size_t len = (size_t) (end - beg);
++                        if (can_mlock_30g) {
++                            if (mlock((const void *) beg, len) != 0) {
++                                LLAMA_LOG_WARN("[DS41-RAM-GUARD] mlock(%zu bytes for %s) failed: %s; falling back to madvise(WILLNEED).\n",
++                                        len, ggml_get_name(cur), strerror(errno));
++                                can_mlock_30g = false;
++                                posix_madvise((void *) beg, len, POSIX_MADV_WILLNEED);
++                            }
++                        } else {
++                            posix_madvise((void *) beg, len, POSIX_MADV_WILLNEED);
++                        }
++                        cpu_guard_bytes += len;
++                    }
++                }
++#endif
++
+                 auto & mmap_used = mmaps_used[weight->idx];
+                 mmap_used.first  = std::min(mmap_used.first,  weight->offs);
+                 mmap_used.second = std::max(mmap_used.second, weight->offs + n_size);
+             } else {
+-                ggml_backend_tensor_set(cur, data, 0, n_size);
++                const char * env_ds41_placement = std::getenv("DS41_EXPERT_PLACEMENT");
++                const bool skip_ds41_exps = (env_ds41_placement && env_ds41_placement[0] != '\0') &&
++                    (std::strstr(cur->name, "ffn_gate_exps.") ||
++                     std::strstr(cur->name, "ffn_up_exps.") ||
++                     std::strstr(cur->name, "ffn_down_exps."));
++                if (!skip_ds41_exps) {
++                    ggml_backend_tensor_set(cur, data, 0, n_size);
++#ifdef __linux__
++                    if (ram_guard && cur->buffer && !ggml_backend_buffer_is_host(cur->buffer) && n_size >= page_size) {
++                        uintptr_t beg = (((uintptr_t) data) + page_size - 1) & ~(page_size - 1);
++                        uintptr_t end = ((uintptr_t) data + n_size) & ~(page_size - 1);
++                        if (end > beg) {
++                            size_t len = (size_t) (end - beg);
++                            posix_madvise((void *) beg, len, POSIX_MADV_DONTNEED);
++                            dontneed_bytes += len;
++                        }
++                    }
++#endif
++                }
+             }
+         } else {
+             const auto & file = files.at(weight->idx);
+@@ -1953,6 +2032,15 @@ bool llama_model_loader::load_all_data(
+         throw std::runtime_error("found tensors with invalid data");
+     }
+ 
++#ifdef __linux__
++    if (ram_guard && use_mmap) {
++        LLAMA_LOG_INFO("[DS41-RAM-GUARD] load_all_data summary: GPU-uploaded DONTNEED=%.2f GiB, CPU-guarded (%s)=%.2f GiB\n",
++                (double) dontneed_bytes / (1024.0 * 1024.0 * 1024.0),
++                can_mlock_30g ? "mlock" : "madvise_WILLNEED",
++                (double) cpu_guard_bytes / (1024.0 * 1024.0 * 1024.0));
++    }
++#endif
++
+     // check if this is the last call and do final cleanup
+     if (size_done >= size_data) {
+         // unmap offloaded tensors and metadata
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index b836366..f727172 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -1,5 +1,6 @@
+ #include "llama-model.h"
+ 
++#include "ds41-hybrid-moe.h"
+ #include "llama-arch.h"
+ #include "llama-ext.h"
+ #include "llama-hparams.h"
+@@ -21,6 +22,7 @@
+ 
+ #include "llama.h"
+ #include "models/models.h"
++#include <thread>
+ 
+ #include "ggml.h"
+ #include "ggml-cpp.h"
+@@ -28,6 +30,10 @@
+ #include <algorithm>
+ #include <cassert>
+ #include <cfloat>
++#ifdef __linux__
++#include <sys/mman.h>
++#include <unistd.h>
++#endif
+ #include <cstdint>
+ #include <cstdlib>
+ #include <cstring>
+@@ -2324,6 +2330,200 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
+         }
+     }
+ 
++    if (arch == LLM_ARCH_DEEPSEEK41) {
++        const char * env_gpu_exp = std::getenv("DS41_GPU_EXPERTS");
++        const int n_gpu_exp = env_gpu_exp ? std::atoi(env_gpu_exp) : 0;
++        const int n_exp = (int) hparams.n_expert;
++        if (n_gpu_exp > 0 && n_gpu_exp < n_exp && !layers.empty() && layers[0].ffn_gate_exps &&
++            layers[0].ffn_gate_exps->buffer && !ggml_backend_buffer_is_host(layers[0].ffn_gate_exps->buffer) &&
++            layers[0].ffn_gate_exps->ne[2] == n_gpu_exp && ml.use_mmap) {
++
++            const char * env_threads = std::getenv("DS41_THREADS");
++            const int n_threads = env_threads ? std::atoi(env_threads) : 32;
++            const int n_embd = (int) hparams.n_embd;
++            const int n_ff_exp = (int) layers[0].ffn_gate_exps->ne[1];
++
++            static std::unique_ptr<ds41_hybrid_moe_context> g_ds41_owner;
++            if (g_ds41_owner) {
++                ds41_set_global_hybrid_ctx(nullptr);
++                g_ds41_owner.reset();
++            }
++            g_ds41_owner = std::make_unique<ds41_hybrid_moe_context>();
++            if (!g_ds41_owner->init((int) layers.size(), n_exp, n_gpu_exp, n_embd, n_ff_exp, n_threads)) {
++                LLAMA_LOG_ERROR("[DS41-HYBRID-MOE] failed to initialize hybrid MoE context\n");
++                return false;
++            }
++            ds41_set_global_hybrid_ctx(g_ds41_owner.get());
++            g_ds41_owner->set_tp_size(split_mode == LLAMA_SPLIT_MODE_TENSOR ? (int) n_devices() : 1);
++
++            std::vector<std::vector<int32_t>> layer_e2s(layers.size(), std::vector<int32_t>(n_exp, -1));
++            std::vector<std::vector<int32_t>> layer_gpu_list(layers.size());
++            bool has_custom_placement = false;
++            const char * env_placement = std::getenv("DS41_EXPERT_PLACEMENT");
++            if (env_placement && env_placement[0] != '\0') {
++                FILE * fp = std::fopen(env_placement, "rb");
++                if (fp) {
++                    std::fseek(fp, 0, SEEK_END);
++                    long fsize = std::ftell(fp);
++                    std::fseek(fp, 0, SEEK_SET);
++                    std::string jstr((size_t) std::max(0L, fsize), '\0');
++                    if (fsize > 0) {
++                        size_t nread = std::fread(&jstr[0], 1, (size_t) fsize, fp);
++                        jstr.resize(nread);
++                    }
++                    std::fclose(fp);
++
++                    bool ok = true;
++                    for (size_t il = 0; il < layers.size(); ++il) {
++                        std::string key = "\"" + std::to_string(il) + "\"";
++                        size_t kpos = jstr.find(key);
++                        if (kpos == std::string::npos) { ok = false; break; }
++                        size_t lb = jstr.find('[', kpos);
++                        size_t rb = (lb != std::string::npos) ? jstr.find(']', lb) : std::string::npos;
++                        if (lb == std::string::npos || rb == std::string::npos) { ok = false; break; }
++
++                        std::vector<bool> used(n_exp, false);
++                        int32_t slot = 0;
++                        size_t p = lb + 1;
++                        while (p < rb && slot < n_gpu_exp) {
++                            while (p < rb && !(jstr[p] >= '0' && jstr[p] <= '9')) ++p;
++                            if (p >= rb) break;
++                            int32_t eid = 0;
++                            while (p < rb && (jstr[p] >= '0' && jstr[p] <= '9')) {
++                                eid = eid * 10 + (jstr[p] - '0');
++                                ++p;
++                            }
++                            if (eid >= 0 && eid < n_exp && !used[eid]) {
++                                used[eid] = true;
++                                layer_e2s[il][eid] = slot++;
++                                layer_gpu_list[il].push_back(eid);
++                            }
++                        }
++                        if ((int) layer_gpu_list[il].size() != n_gpu_exp) {
++                            ok = false;
++                            break;
++                        }
++                        int32_t cpu_slot = 0;
++                        for (int e = 0; e < n_exp; ++e) {
++                            if (!used[e]) {
++                                layer_e2s[il][e] = -(cpu_slot + 1);
++                                ++cpu_slot;
++                            }
++                        }
++                    }
++                    if (ok) {
++                        has_custom_placement = true;
++                        LLAMA_LOG_INFO("[DS41-HYBRID-MOE] Loaded custom hot-expert placement from %s (%zu layers, %d GPU/layer)\n",
++                                env_placement, layers.size(), n_gpu_exp);
++                    } else {
++                        LLAMA_LOG_WARN("[DS41-HYBRID-MOE] Failed to parse %s cleanly; falling back to default 0..%d placement\n",
++                                env_placement, n_gpu_exp - 1);
++                    }
++                } else {
++                    LLAMA_LOG_WARN("[DS41-HYBRID-MOE] Cannot open DS41_EXPERT_PLACEMENT=%s; falling back to default placement\n",
++                            env_placement);
++                }
++            }
++            if (!has_custom_placement) {
++                for (size_t il = 0; il < layers.size(); ++il) {
++                    for (int e = 0; e < n_exp; ++e) {
++                        layer_e2s[il][e] = (e < n_gpu_exp) ? e : -(e - n_gpu_exp + 1);
++                    }
++                }
++            }
++
++            std::vector<uint8_t> gpu_staging;
++
++#ifdef __linux__
++            const size_t page_size = (size_t) sysconf(_SC_PAGESIZE);
++            auto advise_mmap_range = [page_size](const void * ptr, size_t nbytes, int advice) {
++                if (nbytes < page_size) return;
++                uintptr_t beg = (((uintptr_t) ptr) + page_size - 1) & ~(page_size - 1);
++                uintptr_t end = ((uintptr_t) ptr + nbytes) & ~(page_size - 1);
++                if (end > beg) {
++                    posix_madvise((void *) beg, (size_t) (end - beg), advice);
++                }
++            };
++#endif
++
++            for (size_t il = 0; il < layers.size(); ++il) {
++                const auto & layer = layers[il];
++                const auto * w_gate = ml.get_weight(layer.ffn_gate_exps->name);
++                const auto * w_up   = ml.get_weight(layer.ffn_up_exps->name);
++                const auto * w_down = ml.get_weight(layer.ffn_down_exps->name);
++                if (!w_gate || !w_up || !w_down) continue;
++
++                const uint8_t * gate_src = (const uint8_t *) ml.mappings.at(w_gate->idx)->addr() + w_gate->offs;
++                const uint8_t * up_src   = (const uint8_t *) ml.mappings.at(w_up->idx)->addr()   + w_up->offs;
++                const uint8_t * down_src = (const uint8_t *) ml.mappings.at(w_down->idx)->addr() + w_down->offs;
++
++#ifdef __linux__
++                if (has_custom_placement) {
++                    advise_mmap_range(gate_src, (size_t) n_exp * layer.ffn_gate_exps->nb[2], POSIX_MADV_WILLNEED);
++                    advise_mmap_range(up_src,   (size_t) n_exp * layer.ffn_up_exps->nb[2],   POSIX_MADV_WILLNEED);
++                    advise_mmap_range(down_src, (size_t) n_exp * layer.ffn_down_exps->nb[2], POSIX_MADV_WILLNEED);
++                }
++#endif
++
++                if (has_custom_placement) {
++                    auto reupload_gpu_tensor = [&](struct ggml_tensor * tensor, const uint8_t * src) {
++                        const size_t nb2 = tensor->nb[2];
++                        const size_t total_bytes = (size_t) n_gpu_exp * nb2;
++                        gpu_staging.resize(total_bytes);
++                        const int n_copy_th = 8;
++                        std::vector<std::thread> cth;
++                        cth.reserve(n_copy_th);
++                        for (int t = 0; t < n_copy_th; ++t) {
++                            cth.emplace_back([&, t]() {
++                                const int s0 = (n_gpu_exp * t) / n_copy_th;
++                                const int s1 = (n_gpu_exp * (t + 1)) / n_copy_th;
++                                for (int slot = s0; slot < s1; ++slot) {
++                                    const int32_t eid = layer_gpu_list[il][slot];
++                                    std::memcpy(gpu_staging.data() + (size_t) slot * nb2, src + (size_t) eid * nb2, nb2);
++                                }
++                            });
++                        }
++                        for (auto & th : cth) th.join();
++                        ggml_backend_tensor_set(tensor, gpu_staging.data(), 0, total_bytes);
++                    };
++                    reupload_gpu_tensor(layer.ffn_gate_exps, gate_src);
++                    reupload_gpu_tensor(layer.ffn_up_exps,   up_src);
++                    reupload_gpu_tensor(layer.ffn_down_exps, down_src);
++                }
++
++                int cuda_dev = 0;
++                ggml_backend_dev_t bdev = ggml_backend_buft_get_device(ggml_backend_buffer_get_type(layer.ffn_gate_exps->buffer));
++                if (bdev) {
++                    const char * bname = ggml_backend_dev_name(bdev);
++                    if (bname && std::strncmp(bname, "CUDA", 4) == 0) {
++                        cuda_dev = std::atoi(bname + 4);
++                    }
++                }
++
++                const float swiglu_limit = ((int) il < (int) hparams.swiglu_clamp_exp.size()) ? hparams.swiglu_clamp_exp[il] : 0.0f;
++
++                if (!g_ds41_owner->register_layer(
++                        (int) il, n_exp, n_gpu_exp, n_embd, n_ff_exp, swiglu_limit,
++                        layer_e2s[il].data(),
++                        gate_src, layer.ffn_gate_exps->type, layer.ffn_gate_exps->nb[2],
++                        up_src,   layer.ffn_up_exps->type,   layer.ffn_up_exps->nb[2],
++                        down_src, layer.ffn_down_exps->type, layer.ffn_down_exps->nb[2],
++                        cuda_dev)) {
++                    LLAMA_LOG_ERROR("[DS41-HYBRID-MOE] failed to register layer %zu\n", il);
++                    return false;
++                }
++
++#ifdef __linux__
++                advise_mmap_range(gate_src, (size_t) n_exp * layer.ffn_gate_exps->nb[2], POSIX_MADV_DONTNEED);
++                advise_mmap_range(up_src,   (size_t) n_exp * layer.ffn_up_exps->nb[2],   POSIX_MADV_DONTNEED);
++                advise_mmap_range(down_src, (size_t) n_exp * layer.ffn_down_exps->nb[2], POSIX_MADV_DONTNEED);
++#endif
++            }
++            LLAMA_LOG_INFO("[DS41-HYBRID-MOE] Registered %zu layers (GPU=%d, CPU=%d per layer), mmap pages released.\n",
++                    layers.size(), n_gpu_exp, n_exp - n_gpu_exp);
++        }
++    }
++
+     if (use_mmap_buffer) {
+         for (auto & mapping : ml.mappings) {
+             pimpl->mappings.emplace_back(std::move(mapping));
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 2e0edcb..608b7ae 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -443,3 +443,5 @@ if (TARGET gguf-model-data)
+     target_link_libraries(test-export-graph-ops PRIVATE gguf-model-data)
+     target_compile_definitions(test-export-graph-ops PRIVATE LLAMA_HF_FETCH)
+ endif()
++
++llama_build_and_test(test-ds41-mailbox.cpp LABEL behavior LINK llama)
