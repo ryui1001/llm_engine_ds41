@@ -1,0 +1,18 @@
+{
+  "passed": false,
+  "metrics": {
+    "n_evaluated_tokens": 64,
+    "teacher_forced_top1_match": 0.953125,
+    "token_match_rate": 0.5802469135802469,
+    "avg_kl_divergence": 0.04492332307462499,
+    "ppl_ref": 2.7641474591594624,
+    "ppl_cand": 2.848588848835284,
+    "ppl_degradation_pct": 3.0548800642314227,
+    "decode_tok_s": 30.91667202231064,
+    "prompt_tok_s": 27.006962771843924
+  },
+  "failure_reasons": [
+    "Avg Top-10 KLD 0.044923 > 0.02",
+    "PPL deg 3.05% > 0.5%"
+  ]
+}

@@ -140,3 +140,44 @@
 ### 5.3 Step 2-2 完了時点の総括と Step 2-3 への接続
 - ベースライン `3.05 tok/s` → Step 2-1 `23.5 tok/s` → Step 2-2c **`35.3 tok/s`（ベースライン比 11.6 倍、C=2 で最大 `51.2 tok/s`）** に到達し、品質ゲート（KLD `<= 0.02`, PPL 悪化 `<= +0.5%`）を通過した。
 - 次の **Step 2-3** では、A6000×2 の NVLink 並列（`--split-mode tensor` / TP=2）および RTX 3090 での DSpark（`-md`）専任常駐による投機的デコード統合により、`50〜70+ tok/s` 帯を狙う。
+---
+
+## 6. Phase 2 Step 2-3: A6000×2 NVLink TP=2 ＋ RTX 3090 DSpark ＋ EPYC Zen 2 `IQ1_M` 最適化（2026-11-28）
+
+### 6.1 構成方針の確立とコードレビュー改善の組み込み
+1. **RTX 3090 (`CUDA2`) の用途限定と 3 階層確定**:
+   - RTX 3090 は DSpark（`Q8_0` 7.98 GB）専任配置のみに限定し（残余 ~16 GB 空き維持）、本体モデルの VRAM 配置は **A6000 × 2（NVLink 96 GB / `-dev CUDA0,CUDA1 -sm tensor -ts 40,48`）** のみとした。
+2. **優先修正・安全ガード・レビュー指摘の実装**:
+   - **RAM 安全ガード**: CPU 再量子化（`Q8_0` 144個=216 GB 等）による OS OOM を防止するため、事前推定＋`95 GiB` 上限＋`/proc/meminfo` `MemAvailable < 6 GiB` 停止を導入。
+   - **CUDA Graph & 小バッチ Mailbox 化**: `n_tokens <= 8`（`DS41_LOG_ROUTING` 無効時）の CUDA Graph キャプチャを許可し、40 層別 Mailbox スロット（`d_mailbox_ + il`, 計 21 MB）とインプレース `combine` を実装。
+   - **EPYC Zen 2 向け `IQ1_M` AVX2 高速化（`arch/x86/quants.c`）**:
+     - Zen 2 で極端に遅い `_pdep_u64`（BMI2 マイクロコード 18+ サイクル）を `!defined(__znver2__)` で無効化し、さらに `delta1`/`delta2` の条件分岐 8 回を分岐ゼロ AVX2 命令（`_mm256_shuffle_epi8` + `_mm256_cmpeq_epi8`）へ置換。
+     - `test-ds41-mailbox` 実測で `IQ1_M` 54 エキスパート CPU GEMV が **`20.06 ms → 5.29 ms/token`（3.8 倍高速化）** に短縮（`Q4_0` `5.09 ms` と同等かつ RAM **32.96 GiB** のみ・リパック 0 秒）。
+   - **追加最適化**: `MADV_HUGEPAGE`、CPU `down` ループ順序反転（`m` 外側・`r` 内側）＆不要 `memset` 削除、`gpu_staging` 8 スレッド並列化、`clock64()` / `%%globaltimer` による `gpu_wait_ms` 分離計測、`eval_step2_3.py` の正規 Cross-Entropy PPL 化。
+3. **データリークなしの完全未見テキストヒット率（`scripts/test_unseen_hitrate.py`, 816,000 選択）**:
+   - `N_gpu=312`: **95.93%**（ベースライン `80.28%`）
+   - `N_gpu=256`: **89.09%**（ベースライン `65.25%`）
+   - `N_gpu=248`: **87.91%**（ベースライン `63.31%`）
+
+### 6.2 Step 2-3 実測結果（`benchmarks/results/step2_3c_tp2_iq1m.json`）
+
+#### A6000×2 TP=2 (`N_gpu=256`, `-ts 40,48`, `CPU=IQ1_M` Zen2 AVX2 `32.96 GiB`, DSpark なし)
+| プロンプト | Cold TTFT / Decode | Warm Decode | Multi-turn (Cache Hit) | Concurrency=2 Combined |
+| :--- | :---: | :---: | :---: | :---: |
+| **`coding_512`** | `749.3 ms` / **`38.01 tok/s`** | `37.36 tok/s` | `31.43 tok/s` | **`56.4 tok/s`** |
+| **`math_512`** | `815.9 ms` / **`38.91 tok/s`** | **`39.12 tok/s`** | `35.57 tok/s` | `21.2 tok/s` |
+| **`summary_512`** | `2363.6 ms` / `32.53 tok/s` | **`34.17 tok/s`** | `33.14 tok/s` | `20.2 tok/s` |
+| **`coding_4k`** | `10480.6 ms` / `31.60 tok/s` | `32.18 tok/s` | `33.41 tok/s` | `18.5 tok/s` |
+| **`math_4k`** | `9108.3 ms` / `36.36 tok/s` | **`36.72 tok/s`** | `34.42 tok/s` | **`49.0 tok/s`** |
+
+- **単一ストリーム最高速度**: **`39.12 tok/s`**（`math_512` Warm、Step 2-2c `35.30 tok/s` から **+10.8% 更新**、ベースライン `3.05 tok/s` 比 **12.8 倍**）。
+- **Concurrency=2 最高速度**: **`56.4 tok/s`**（`coding_512`、Step 2-2c `51.2 tok/s` を更新）。
+- **DSpark (`-md -devd CUDA2`) 有効時**: `draft acceptance = 0.40000 (34/85)`, `mean len = 2.17`, `Generation = 8.8 tok/s`（小バッチ検証時の CPU ミス負荷増＋DFlash GPU 間同期コピーが律速するため、現時点では DSpark なしが最速）。
+
+#### 拡張品質ゲート（`scripts/eval_step2_3.py`, 64 トークン正規 Cross-Entropy PPL, `eval_gate_step2_3c_256.json`）
+- **基準**: 純正 `llama.cpp`（Step 2-1, `DS41_GPU_EXPERTS=0`, `CE-PPL = 2.7641`）
+- **Teacher-Forced Top-1 一致率**: **`95.31% (61/64)`**
+- **CE-PPL**: `2.7641 → 2.8486`（`+3.055%`）
+- **Avg Top-10 KLD**: `0.044923`（`<= 0.02` 超過）
+- **Long-gen Word Greedy 一致率**: `58.02% (47/81)`
+- **原因分析**: 2GPU 構成（`N_gpu=256`）では未見テキストの CPU ミス率が `10.91%`（Step 2-2c `N=312` の `4.07%` の約 2.7 倍）となり、GPU 側 `Q8_1`（32要素単位）と CPU 側 `Q8_K`（256要素単位）の活性化量子化粒度の差が蓄積するため。Phase 4（カーネル最適化）にて CPU 活性化量子化粒度の整合または通信・計算オーバーラップを進めることで解消を図る。
