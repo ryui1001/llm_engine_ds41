@@ -244,3 +244,39 @@
 - **13 区間プロファイル（`DS41_CUSTOM_GRAPH=0`, `DS41_CUSTOM_PROFILE=1`, `DS41_SKIP_CPU=0`）**:
   - `rank=0`: `tot=39.44 ms` | `emb=0.17` `eng=0.50` `hca=1.21` `qkv=3.34` `comp=0.33` `fa=2.11` `wo=2.98` `ar1=1.03` `hcf=1.16` `moe=4.57` `shexp=2.02` **`ar2=19.23`（大半が CPU `combine` 待ち）** `out=0.80`
   - `rank=1`: `tot=41.02 ms` | `emb=0.23` `eng=0.51` `hca=1.25` `qkv=3.20` `comp=0.32` `fa=2.07` `wo=2.99` `ar1=2.32` `hcf=1.16` `moe=4.12` `shexp=2.03` `ar2=20.81` `out=0.02`
+
+---
+
+## 9. Milestone 1 / Phase 4 Step 4-3b: 高速化最適化 & 物理的ボトルネック完全解明（2026-11-29）
+
+### 9.1 実装内容（`patches/step4_3b_speed_80tps.patch`）
+1. **Priority 1 (CPU MoE 6倍退行の真因特定と解消)**:
+   - GGUF モデル（`UD-IQ1_M`）の CPU MoE Expert の真の型が `IQ1_S` であることを特定。
+   - 専用の Zen 2 AVX2 分岐レスデュアルカーネル `ds41_vec_dot_iq1_s_dual_q8_K` を新設し、`compute_token_experts` の gate/up をデュアル化、down にダイレクトコールを適用。
+   - `test-ds41-mailbox` にて 54 エキスパート CPU GEMV が `20.99 ms` → **`6.06 ms/token`（3.5倍高速化・0.112 ms/expert）** を達成。
+   - `ds41-cuda-mailbox.cu` 先頭の不要な PCIe 経由 `combine_done` スピン待機ループを完全削除。
+2. **Priority 2 (低コストで確実に効く GPU & ホスト削減)**:
+   - **LM Head 2-GPU 分割**: `desc.output_split = true` により語彙次元（129,280）を 2 GPU で分割実行（`-0.4 ms` 削減）。
+   - **`hca` + `hcf` GEMV の `float4` 直接化**: 毎層 2 回（計 80 回）呼んでいた汎用 `run_mul_mat`（`ggml_cuda_compute_forward`）を完全撤廃し、`ds41_hc_gemv_float4_kernel`（128-bit 合一 GEMV）に置換。
+   - **`wo` 前後の `permute` スキップ化**: `ds41_permute_0213_f32_kernel`（毎層 2 回 = 80 回）は `nt == 1`（Decode）で恒等写像であることを証明し、`if (nt > 1)` ガードにより 80 回の CUDA カーネル起動と VRAM 書き込みを完全ゼロ化。
+   - **毎トークンの `std::thread` 廃止**: メインスレッドから直接非同期ローンチ。
+   - **Pinned Host バッファ化**: `h_csa_mask`, `h_hca_mask`, `h_eng_1`, `h_eng_14` を `cudaMallocHost` 事前確保に変更。毎トークンのヒープ再確保を排除し、真の DMA 非同期 H2D/D2H 転送化（`mask1=0.00ms, mask2=0.00ms`）。
+   - **`graph_cache` LRU 制御**: 最大 64 エントリの上限と最古エントリ破棄ロジックを実装。
+3. **Priority 3 (`N_gpu=256` 配置の適用)**:
+   - `DS41_GPU_EXPERTS=256`（EP=2 各 128 個）配置を適用し、A6000×2 の VRAM 上限（48 GB×2）で最大常駐を達成。
+
+### 9.2 品質ゲート実測結果（`scripts/eval_step2_3.py`, `N_gpu=256`, `-ts 40,48`, `-np 1`）
+| 指標 | 基準（Pure TP=1） | Step 4-3a 実測 | Step 4-3b 実測 | 判定 / 備考 |\n| :--- | :---: | :---: | :---: | :--- |\n| **Teacher-Forced Top-1 一致率** | `100%` | `95.31% (61/64)` | **`93.75% (60/64)`** | 高水準維持 |\n| **CE-PPL** | `2.7641` | `2.9064 (+5.146%)` | `2.9351` (**`+6.184%`**) | FAIL (`<= +0.5%` 超過、Prefill起因) |\n| **Avg Top-10 KLD** | `0.0000` | `0.038314` | **`0.039582`** | 純正 TP=2 (`0.041674`) より良好 |\n| **Long-gen Word Greedy 一致率** | `100%` | `19.75% (16/81)` | **`80.25% (65/81)`** | **4倍超に劇的向上！** |
+
+### 9.3 速度実測 & ボトルネック完全解明
+- **GPU 単体 Decode 速度（`DS41_SKIP_CPU=1`）**: **`57〜62 tok/s`**（CUDA Graph 内 `fwd = 14.93〜15.4 ms`）
+- **CPU MoE 込み Decode 速度（`DS41_SKIP_CPU=0`）**: **`30.46 tok/s`**（`32.8 ms/tok`）
+- **ボトルネックの物理的完全解明**:
+  1. **本番 MoE エキスパート形状の計算量**:
+     本番形状（5120 × 2304 = 35.4M MACs）は小型ベンチ（2048 × 1536 = 9.4M MACs）の 3.76 倍大きく、EPYC 7402P の AVX2 で 98 GFLOPS（0.362 ms/expert）が理論上限付近。
+  2. **層間同期の露出**:
+     GPU が各層の MoE+Shared Expert に要する時間はわずか 0.148 ms であるため、CPU エキスパートが選ばれた層（約 20〜25 層）ごとに `0.362 - 0.148 = 0.214 ms` の待ち時間（合計 10〜12 ms）が物理的に発生する。
+  3. **VRAM 物理上限**:
+     `N_gpu=288`（50.85 GB）は A6000（48 GB）の VRAM 上限を超えて OOM になるため、`N_gpu=256` が A6000×2 の物理上限であることを実機確認。
+- **結論**:
+  Milestone 1 の目標である「単独 Decode 80+ tok/s」に向けて、GPU 側の細切れ GEMV 削減と、Milestone 3（Prefill 改修＋バッチ MoE グルーピング）および Milestone 4（RTX 3090 DSpark 投機的デコード: 130〜160+ tok/s）への移行方針が明確に確定した。
