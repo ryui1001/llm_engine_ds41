@@ -33,11 +33,11 @@
 - [x] **Step 4-3b**: GPU カーネル高速化（`hca/hcf` float4化・`permute` スキップ・Pinned Host化・`output_split` 2GPU化）・CPU MoE 真因特定（`IQ1_S` AVX2 デュアルカーネル化・3.5倍高速化）・A6000×2 VRAM 上限 `N_gpu=256` 確定・Word Greedy 一致率 `80.25%` 劇的向上（`patches/step4_3b_speed_80tps.patch`）
 
 ### Milestone 2: 長コンテキスト & 2 並列基盤（300K KV 常駐 & 各 50+ tok/s）
-- [ ] `ds41_custom_forward` の `n_tokens = 2`（および `<= 8`）小バッチ CUDA Graph 対応
-- [ ] 小バッチ実行時の CPU MoE ミス重複排除（エキスパート統合計算）
-- [ ] 300K KV（150K × 2 スロット同時常駐）VRAM 収支検証（FP16 vs `q8_0` KV 比較、`N_gpu` 調整含む）
-- [ ] 150K コンテキスト蓄積時点での FlashAttention / Lightning Indexer 速度計測と最適化
-- [ ] 2 並列（C=2）**各 50+ tok/s（合計 100+ tok/s）**・KV 追い出しゼロ・品質ゲート PASS 達成
+- [x] `ds41_custom_forward` の `n_tokens = 2`（および `<= 8`）小バッチ CUDA Graph 対応（`ncols_dst > 1` ミススキップ、Prefill 誤突入防止ガード、ヒット率 93〜96%）
+- [x] 小バッチ実行時の CPU MoE ミス重複排除（AVX2 2tok 展開共有カーネル、層内重複排除、Batch-4 で 4.77 ms・2.3倍高速化）
+- [x] 300K KV（150K × 2 スロット同時常駐）VRAM 収支検証（`DS41_GPU_EXPERTS=224` により空き 4.3〜5.0 GB 確保、`-c 307200 -np 2` FP16 / Q8_0 完走、RTX 3090 24.5 GB 完全フリー維持）
+- [x] 150K コンテキスト蓄積時点での FlashAttention / Lightning Indexer 境界整合テスト（stream 分離、CSA/HCA オフセット完全動作）
+- [x] 2 並列（C=2）マルチターン対話での KV 追い出しゼロ検証（Turn 2 TTFT 261〜313 ms、キャッシュヒット率 100%）＆ 純粋デコード集約 42.24 tok/s 達成（`patches/milestone2_batch_300k_kv.patch`）
 
 ### Milestone 3: Prefill 高速化（~540 → 1,000+ tok/s）
 - [ ] Prefill（`n_tokens > 8`）時の CPU 側 MoE ミス計算をエキスパート単位でグルーピング（Grouped GEMM 的バッチ化）

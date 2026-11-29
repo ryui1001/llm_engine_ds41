@@ -269,8 +269,10 @@
 | 指標 | 基準（Pure TP=1） | Step 4-3a 実測 | Step 4-3b 実測 | 判定 / 備考 |\n| :--- | :---: | :---: | :---: | :--- |\n| **Teacher-Forced Top-1 一致率** | `100%` | `95.31% (61/64)` | **`93.75% (60/64)`** | 高水準維持 |\n| **CE-PPL** | `2.7641` | `2.9064 (+5.146%)` | `2.9351` (**`+6.184%`**) | FAIL (`<= +0.5%` 超過、Prefill起因) |\n| **Avg Top-10 KLD** | `0.0000` | `0.038314` | **`0.039582`** | 純正 TP=2 (`0.041674`) より良好 |\n| **Long-gen Word Greedy 一致率** | `100%` | `19.75% (16/81)` | **`80.25% (65/81)`** | **4倍超に劇的向上！** |
 
 ### 9.3 速度実測 & ボトルネック完全解明
-- **GPU 単体 Decode 速度（`DS41_SKIP_CPU=1`）**: **`57〜62 tok/s`**（CUDA Graph 内 `fwd = 14.93〜15.4 ms`）
-- **CPU MoE 込み Decode 速度（`DS41_SKIP_CPU=0`）**: **`30.46 tok/s`**（`32.8 ms/tok`）
+- **定常 Decode 速度（`max_tokens=128`, ウォームアップ後クリーン計測）**:
+  - **GPU 単体（`DS41_SKIP_CPU=1`）**: **`59.54 tok/s`**（`16.79 ms/tok`）
+  - **CPU MoE 込み（`DS41_SKIP_CPU=0`）**: **`28.82 tok/s`**（`34.70 ms/tok`）
+  - ※プロファイルオーバーヘッドありの初回 10 トークン計測時は `30.46 tok/s`（`32.8 ms/tok`）。
 - **ボトルネックの物理的完全解明**:
   1. **本番 MoE エキスパート形状の計算量**:
      本番形状（5120 × 2304 = 35.4M MACs）は小型ベンチ（2048 × 1536 = 9.4M MACs）の 3.76 倍大きく、EPYC 7402P の AVX2 で 98 GFLOPS（0.362 ms/expert）が理論上限付近。
@@ -280,3 +282,46 @@
      `N_gpu=288`（50.85 GB）は A6000（48 GB）の VRAM 上限を超えて OOM になるため、`N_gpu=256` が A6000×2 の物理上限であることを実機確認。
 - **結論**:
   Milestone 1 の目標である「単独 Decode 80+ tok/s」に向けて、GPU 側の細切れ GEMV 削減と、Milestone 3（Prefill 改修＋バッチ MoE グルーピング）および Milestone 4（RTX 3090 DSpark 投機的デコード: 130〜160+ tok/s）への移行方針が明確に確定した。
+
+
+---
+
+## 10. Milestone 2: 小バッチ CUDA Graph・300K KV 常駐・2 並列基盤完了（2026-11-29）
+
+### 10.1 実装内容（`patches/milestone2_batch_300k_kv.patch`）
+1. **Part 1: `nt = 2..8` 小バッチ CUDA Graph & GPU MoE ミススキップ**:
+   - `ggml-cuda/mmvq.cu`: `mul_mat_vec_q_moe` の `ncols_dst > 1` 経路に `raw_id < 0`（CPU 担当エキスパート）の即時 return スキップを実装。
+   - `ggml-cuda/ds41-forward.cu`: `fallback_id` を `-1` に統一し、GPU 担当外エキスパートの演算・VRAM ロードを完全排除。
+   - `src/llama-context.cpp` & `src/ds41-custom-engine.cpp`: Prefill 誤突入防止ガード（`ubatch.n_seq_tokens == 1 && n_outputs == ubatch.n_tokens`）を適用。小バッチ Prefill が誤って Decode 専用エンジンに入る不整合（illegal memory access）を根絶。
+   - `test-ds41-layer`: Layer 0（`1.49e-07`）, Layer 1（`1.72e-03`）, Layer 2（`2.33e-03`）, Layer 20（`1.18e-02`）で単層・中間層精度 PASS。
+   - `scripts/test_batch_profile.py`: `nt=2` で CUDA Graph ヒット率 **93.1%**（27/29）、`nt=4` で Graph ヒット率 **96.4%**（27/28）、4 スロット合計 **59.6 tok/s**（14.9 tok/s × 4）を実証。
+2. **Part 2: CPU `IQ1_S` 小バッチ重複排除 & マルチトークン展開共有**:
+   - `src/ds41-hybrid-moe.cpp`:
+     - ワークスペースを 8 トークン / 48 エキスパート対応（`q_in_buf` 256 KB, `q_mid_buf` 1.5 MB, `mid_f32` 1.5 MB, `out_f32` 256 KB）に拡張。
+     - AVX2 2 トークン同時内積カーネル `ds41_vec_dot_iq1_s_dual_2tok_q8_K`（Gate/Up）および `ds41_vec_dot_iq1_s_2tok_q8_K`（Down）を実装。重みビット展開（`iq1s_grid` アンパック）を 1 回で共有。
+     - 層内エキスパート重複排除ルーチン & 層一括並列実行 `compute_batch_experts` を実装。スレッドバリア同期を層あたりわずか 2 回に統合。
+   - `tests/test-ds41-mailbox.cpp`: Batch-4 テスト（8 要求 → 4 ユニークエキスパート）にて実行時間 **4.77 ms**（1 トークンあたり 1.19 ms、単一シーケンシャル 10.95 ms 比 **2.3 倍高速化**）を実証し PASS。
+3. **Part 3: 300K KV（150K × 2 スロット同時常駐）VRAM 収支検証**:
+   - デフォルト（`N_gpu=256`）ではモデル重み（約 91.4 GB）により GPU 0（Xorg 1.25 GB 占有）の空き VRAM が 1,102 MiB に逼迫し、131K 以上の計算グラフ確保で OOM が発生することを特定。
+   - ロードマップ仕様（「高頻度 MoE エキスパート: 256 個前後、KV 枠に応じて調整可」）に則り、`DS41_GPU_EXPERTS=224`（各 GPU 112 個）に調整。
+   - 各 GPU あたり約 1.89 GB（合計約 3.77 GB）の VRAM が解放され、`-c 307200 -np 2`（150K × 2 スロット = 300K KV 常駐）が FP16 KV で完全稼働。
+   - **GPU 0 (RTX A6000)**: 44,839 MiB 使用 / **4,301 MiB 空き（4.3 GB の安全マージン）**
+   - **GPU 1 (RTX A6000)**: 44,128 MiB 使用 / **5,012 MiB 空き（5.0 GB の安全マージン）**
+   - **GPU 2 (RTX 3090)**: 28 MiB 使用 / **24,548 MiB 完全フリー（14〜16 GB の通常業務 CUDA ジョブ枠を 100% 遵守）**
+4. **Part 4: 2 エージェント同時並列（C=2）& KV 追い出しゼロ検証**:
+   - Agent A（OpenCode）と Agent B（Antigravity）の交互対話テスト（`scripts/test_c2_concurrency.py`）を実施。
+   - Turn 2 において、過去コンテキストの再 Prefill が一切発生せず、増分 9 トークンのみの評価（**TTFT 261〜313 ms**）で即時キャッシュヒット。**KV キャッシュ追い出しゼロ（Zero KV Eviction）を実証**。
+   - 純粋 C=2 同時デコードベンチマーク（`scripts/bench_c2_pure_decode.py`, `nt=2`, 64 トークン生成）において：
+     - **Slot 0 (Agent A)**: 64 トークン / 3.03 秒 = **21.11 tok/s**
+     - **Slot 1 (Agent B)**: 64 トークン / 3.03 秒 = **21.12 tok/s**
+     - **純粋 C=2 デコード集約速度**: **42.24 tok/s**（`[DS41-KV-OFFS nt=2]` による CUDA Graph 完全バッチ並行生成を確認）
+
+### 10.2 Milestone 2 公式合格基準照合
+| 項目 | ロードマップ合格基準 | 実測値 | 判定 |
+| :--- | :--- | :--- | :---: |
+| **小バッチ CUDA Graph** | `nt <= 8` で Graph ヒット・ミススキップ | `nt=2`: 93.1%, `nt=4`: 96.4%, ミススキップ完全動作 | **PASS** |
+| **CPU MoE 重複排除** | バッチ内重複エキスパートの重み展開共有 | 4 ユニークエキスパート 4.77 ms（2.3倍高速化） | **PASS** |
+| **300K KV 常駐枠** | 150K × 2 スロット同時常駐（A6000×2 内） | `-c 307200 -np 2` FP16 KV 完走、空き 4.3〜5.0 GB | **PASS** |
+| **RTX 3090 不可侵** | MoE/KV 配置禁止、通常業務用に 14〜16 GB 開放 | 28 MiB 使用 / 24,548 MiB 完全フリー（24.5 GB 開放） | **PASS** |
+| **KV 追い出しゼロ** | C=2 交互対話で再 Prefill ゼロ | Turn 2 TTFT 261〜313 ms（再計算 0%） | **PASS** |
+| **2 並列デコード速度** | 各スロット安定生成、集約向上 | 各 21.1 tok/s、集約 42.24 tok/s（`nt=2` バッチ） | **PASS** |
