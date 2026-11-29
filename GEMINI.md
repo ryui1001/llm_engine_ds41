@@ -31,20 +31,21 @@
 - **投機的デコード**: 公式 **DSpark** ドラフター（`Q8_0` 約 8 GB または `BF16` 約 8.5 GB）を活用する。
 - **推奨サンプリング設定**: `temperature=1.0`, `top_p=1.0`, `top_k=0`, `min_p=0.0`（検証時の決定論チェックは `temp=0` を併用）。
 
-## 4. 目標アーキテクチャ（非対称4階層ハイブリッド実行）
-汎用エンジンの単純な層分割（PP）では A6000×2 の NVLink 帯域を遊ばせるため、以下を最終目標構成とする：
+## 4. 目標アーキテクチャ（3GPU 非対称構成・常駐運用仕様）
+汎用エンジンの単純な層分割（PP）では A6000×2 の NVLink 帯域を遊ばせるため、OpenAI 互換 API サーバー常駐運用（OpenCode ＋ Antigravity 同時接続）を前提とした以下を最終目標構成とする（詳細は `docs/roadmap.md` を参照）：
 1. **Tier-1（RTX A6000 × 2 / NVLink 96 GB）**:
-   - Attention・KVキャッシュ・Dense層・Router・Shared Expert を **TP=2**（NVLink P2P AllReduce）で並列実行。
-   - 高頻度（ホット）な MoE Routed Expert（約 75〜80 GB 分）を **EP=2**（Expert Parallelism）で2枚に分散常駐させる。
+   - Attention・**300K 分の KV キャッシュ（150K × 2 スロット同時常駐）**・Dense層・Router・Shared Expert を **TP=2**（NVLink P2P FP32 決定的 AllReduce）で並列実行。
+   - 高頻度（ホット）な MoE Routed Expert（256 個前後、KV 枠に応じて調整可）を **EP=2**（128 個ずつ、`n_ff_exp = 2304` の `QK_K=256` 境界を割らずに分散常駐）で並列実行する。
 2. **Tier-2（RTX 3090 / PCIe 4.0 24 GB / 936 GB/s）**:
    - **A6000 の TP グループには混ぜないこと**（PCIe 同期律速を防ぐため）。
-   - **DSpark（8 GB）を常駐**させ、高速にドラフト生成を行う。
-   - 残り約 14〜15 GB に準ホットな MoE Expert を配置し、A6000×2 の計算裏で **数KBの隠れベクトルのみ** を PCIe 転送して並列計算する。
+   - **DSpark（`Q8_0` 約 8 GB）のみ常駐**させ、単独（C=1）時に高速にドラフト生成を行う（2 エージェント同時実行 C=2 時は動的バイパスで OFF）。
+   - **RTX 3090 への MoE エキスパート配置は全面禁止**とする。残り **14〜16 GB はユーザーの通常業務（数値解析等）の CUDA ジョブ用に必ず空けておくこと**。
 3. **Tier-3（EPYC 7402P + 128 GB RAM）**:
-   - VRAM から溢れたコールドな MoE Expert（約 35〜40 GB）をピン留め RAM に配置し、24コア CPU で GPU と非同期並列計算して合流する。
-   - 余剰 RAM（約 70〜75 GB）は SSD 上の Engram テーブルのホット行キャッシュに充てる。
+   - VRAM から溢れたコールドな MoE Expert（`IQ1_M` 非リパック・約 33 GiB）を RAM 上に配置し、世代番号同期 Pinned CUDA Mailbox 経由で 24 コア CPU（Zen 2 分岐レス AVX2 カーネル）と GPU を非同期並列実行して合流する。
+   - 常駐アイドル時はビジーウェイト（スピン待ち）ゼロ（ハイブリッド待機で futex / condvar スリープへ移行）とする。
+   - 余剰 RAM は OS ページキャッシュとして SSD 上の Engram テーブルのホット行キャッシュに充てる。
 4. **Tier-4（SSD 1 TB）**:
-   - Engram テーブル（110.6 GB）を `mmap` / `O_DIRECT` / `io_uring` でオンデマンド読み込みする。
+   - Engram テーブル（110.6 GB, `IQ4_NL`）を `-lzm on`＋`mmap` でオンデマンド読み込みする。
 
 ## 5. 品質ゲートと禁止事項（最重要・絶対厳守）
 速度のためなら何でもしてよいわけではない。以下を破る最適化は即座に却下する：
@@ -54,17 +55,19 @@
   - 固定評価テキストでの **Perplexity 悪化が +0.5% 以内**、かつ **平均 KL Divergence がベースライン比 0.02 以内** であること
 - 品質テストをスキップして `tok/s` だけを報告してはならない。
 
-## 6. 開発フェーズ（必ず順番に進めること）
-1. **Phase 0（実機計測・環境診断）**:
-   - `nvidia-smi topo -m` で A6000 間の `NV4` 接続と GPU インデックスを確認。
-   - CUDA P2P 帯域テスト（片道 50 GB/s 以上出るか）、EPYC メモリ帯域、SSD ランダムリード、ディスク空き容量を計測し `docs/hardware_profile.md` に記録。
-2. **Phase 1（ベースライン構築 & 品質ハーネス作成）**:
-   - `llama.cpp`（DeepSeek-V4.1 + Engram SSD オフロード対応ビルド）で `UD-IQ1_M` を動かし、Prefill / Decode `tok/s`・VRAM/RAM 使用量・基準ロジット／出力を保存。
-   - 以降すべての候補を自動採点する検証スクリプト `scripts/eval_gate.py`（速度＋KLD/PPL＋Greedy一致率）を先に完成させる。
-3. **Phase 2（方針決定 & 最小プロトタイプ）**:
-   - Phase 0–1 のボトルネック分析をもとに、「`llama.cpp` への最小特化パッチ系列」か「C++/CUDA 独立エンジン（または `crit` 基盤）」かの実装計画を提示し、ユーザーの承認を得る。
-   - まず A6000×2（NVLink）での TP=2 / EP=2 動作と品質ゲート通過を達成する。
-4. **Phase 3（3GPU 非対称オフロード & DSpark 統合）**:
-   - RTX 3090 への DSpark 固定配置＋Tier-2 MoE 並列実行、EPYC での Tier-3 非同期実行、RAM 上の Engram キャッシュを順に組み込み、毎回 `eval_gate.py` を通す。
-5. **Phase 4（プロファイラ駆動のカーネル最適化）**:
-   - `nsys` / `ncu` のプロファイル結果に基づき、`sm_86` 特化 `IQ1_M` 展開＋融合カーネル、CUDA Graph 化、通信と計算のオーバーラップを反復改善する。
+## 6. 開発フェーズ・ロードマップ（必ず順番に進めること）
+詳細仕様と公式合格基準（7 項目）は [`docs/roadmap.md`](docs/roadmap.md) を参照。
+
+- **Phase 0〜2（完了・安定ベースライン `main` / `baseline-step2-3c` / `86a9266`）**:
+  - 実機計測（`docs/hardware_profile.md`）、`eval_gate.py` / `eval_step2_3.py` 品質ハーネス構築、A6000×2 TP=2 + `N_gpu=256` + Zen 2 AVX2 `IQ1_M` CPU カーネル＋CUDA Mailbox により単独 Decode **38.82 tok/s**（C=2 合計 **56.4 tok/s**）、Prefill **~540 tok/s** を達成。
+  - `docs/phase4_diagnosis.md` にて `ggml-backend-meta`（121 分断）が GPU 律速 85% と KLD 悪化の主因と特定し、専用 C++/CUDA フォワードループ（案 B、`feat/phase4-custom-forward`）へ移行。
+- **Milestone 1（進行中）: Phase 4 カスタムフォワード完成**:
+  - Step 4-0/4-1 完了（NVLink P2P AllReduce 0.603ms / 単層一致）。Step 4-2（全 40 層専用ループ＋単一 CUDA Graph 統合）・Step 4-3（CPU Mailbox 統合）を完了し、単独 Decode **80+ tok/s** かつ品質ゲート PASS を達成する。
+- **Milestone 2: 長コンテキスト & 2 並列基盤**:
+  - `n_tokens <= 8` 小バッチ CUDA Graph・バッチ CPU ミス重複排除・**300K KV（150K × 2 スロット）** 常駐により 2 並列 **各 50+ tok/s（合計 100+ tok/s）**・150K 実測合格・KV 追い出しゼロを達成する。
+- **Milestone 3: Prefill 高速化**:
+  - CPU 側 MoE ミス計算をエキスパート単位でグルーピング（Grouped GEMM 的実行）し、キャッシュミス時 Prefill **1,000+ tok/s** を達成する。
+- **Milestone 4: DSpark 統合（RTX 3090 専任）**:
+  - C=1 時のみ RTX 3090 の DSpark（`Q8_0` 約 8 GB）を ON、C=2 時は自動バイパスする動的制御を実装し、単独 Decode **130〜160+ tok/s**（3090 空き 14 GB 以上維持）を達成する。
+- **Milestone 5: 常駐サーバー仕上げ（本番移行ゲート）**:
+  - CPU Mailbox ハイブリッド待機化（アイドル時 CPU 負荷ゼロ）、キャンセル耐性・長時間リーク・RTX 3090 解析ジョブ無干渉の耐久検証、常駐起動スクリプト／systemd 整備を完了する。

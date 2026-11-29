@@ -1,70 +1,53 @@
-# Phase 1: ベースライン構築 & 品質ハーネス作成 タスクリスト（改訂版）
+# DeepSeek-V4.1-Flash (UD-IQ1_M) 専用推論エンジン 開発タスクリスト
 
-- [x] Task 1: 共通ベンチマークスイート（`scripts/bench_suite.py` + `benchmarks/prompts/`）の実装
-  - [x] 固定プロンプト集 `benchmarks/prompts/`（512/4K/16K/32K × coding/math/summary）を作成
-  - [x] 単体テスト `tests/test_bench_suite.py` を作成（TDD RED）
-  - [x] テスト実行して FAIL を確認
-  - [x] `scripts/bench_suite.py` を実装（OpenAI互換ストリーミング、Cold/Warm/Multi-turn、Concurrency 1/2、ハードウェアメトリクスロガー、結果保存）（TDD GREEN）
-  - [x] テスト実行して PASS を確認
-  - [x] コミット
-- [x] Task 2: Strata + `UD-IQ2_XXS` の実測ベースライン完全保存
-  - [x] Strata 起動スクリプト `scripts/run_strata_iq2xxs.sh` を作成（ポート 8081）
-  - [x] Strata の仕様確認（最新 0.1.67 で deepseek41 廃止確認）
-  - [x] 同一マシンでの完全な実測詳細ログ（18速度ポイント＋客観20問＋自律実装3課題）を `benchmarks/results/strata_iq2xxs.json` に完全保存
-  - [x] `benchmarks/log.md` に先行リファレンスサマリを固定
-  - [x] コミット
-- [x] Task 3: ユーザー承認後の `UD-IQ2_XXS` 削除と `UD-IQ1_M` + DSpark の配置
-  - [x] ユーザー承認の受領
-  - [x] `UD-IQ2_XXS` ディレクトリ（305 GB + 154 GB）のみを安全に削除し空き容量確認
-  - [x] Hugging Face リポジトリの `UD-IQ1_M` シャード構成と Engram の同梱関係を精査
-  - [x] `scripts/download_model.py` で重複なく本体＋Engram＋DSpark を取得
-  - [x] GGUF ヘッダ・ファイル整合性検証完了
-  - [x] コミット & push
-- [x] Task 4: CMake 環境準備 & `llama.cpp` CUDA 13.5 / `sm_86` 特化ビルド
-  - [x] `scripts/setup_env.sh` で CMake 4.4.5 & `nvml.h` 自動配置 & CUDA 13.5 環境整備
-  - [x] `scripts/build_llamacpp.sh`（`-DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=86 -DGGML_NUMA=ON`）でビルド成功
-  - [x] `llama-server` / `llama-cli` の CUDA バックエンド動作を検証（3GPU 認識確認）
-  - [x] コミット
-- [x] Task 5: 品質ゲートスクリプト `scripts/eval_gate.py` 実装 & `llama.cpp` + `UD-IQ1_M` ベースライン確定
-  - [x] `scripts/eval_gate.py`（Greedy一致、PPL +0.5%、KLD 0.02、ルーティング改変検出）を TDD で実装完了
-  - [x] 単体テスト `tests/test_eval_gate.py` で全テスト PASS 検証
-  - [x] `scripts/run_llamacpp_iq1m.sh`（NUMA NPS4 アフィニティ固定、3GPU 分割 `-ts 34,29,37 -ngl 30`）で `llama-server` 起動
-  - [x] 共通ベンチマークスイート（`scripts/bench_suite.py`）を実行して 26 測定点の詳細ログを `benchmarks/results/llamacpp_iq1m.json` に保存
-  - [x] Strata vs llama.cpp の直接比較表とボトルネック分析を `benchmarks/log.md` に生成
-  - [x] コミット
+> 公式ロードマップ・合格基準（7項目）: [`docs/roadmap.md`](docs/roadmap.md)
 
-# Phase 2: ボトルネック解消と専用最適化 タスクリスト
+---
 
-- [x] Step 2-0: `328 ms/tok` の厳密な時間分解プロファイリングとコード調査
-  - [x] `llama.cpp` ソース調査（`--split-mode tensor` 対応詳細、`prism.hadamard` 有無、`-md` DSpark 動作、MoE/Engram テンソル名列挙）
-  - [x] ベースライン実行時の層別・オペレータ別時間分解計測（GPU 30層 18.53ms / CPU 非MoE 47.42ms / CPU MoE 267.50ms / Engram 0.21ms）
-  - [x] `majflt` / `minflt` / `vmstat` / `/proc/diskstats` によるページフォールト・SSD I/O 計測
-  - [x] `docs/phase2_bottleneck.md` に分析記録を作成・コミット
-- [x] Step 2-1: パッチ前の「設定・配置最適化」スイープ
-  - [x] 全40層非MoE 100% GPU 常駐化（`-ngl 99` + `-ot` で前半逃がし vs 後半逃がし比較 → `1B_back9_cpu` で `20.9 tok/s`）
-  - [x] EPYC NPS4 NUMA 帯域解放（`numactl --interleave=all -t 32` で **`23.5 tok/s`** 達成、`-t 48` 悪化も特定）
-  - [x] RAM 飽和・スラッシング解消（`--load-mode mmap` × `--lazy-mode on` 必須を実証）
-  - [x] DSpark (`-md -devd CUDA2`) 有効化テスト（`21.2 tok/s`） ＋ `scripts/eval_gate.py` 100% Greedy 一致 PASS
-  - [x] `benchmarks/log.md` に結果を記録・コミット
-- [ ] Step 2-2: 最小特化パッチ① — エキスパート単位非同期 CPU/GPU 並列実行 ＋ Engram RAM スラッシング防止
-  - [x] Task 2-2a: モデルロード高速化 ＋ RAM スラッシング防止
-    - [x] `scripts/test_ram_guard.sh` で起動時間・推論中 I/O 監視テスト作成
-    - [x] `llama-mmap.cpp`: `MAP_POPULATE` 回避パッチ
-    - [x] `llama-model-loader.cpp`: GPU 転送直後の `POSIX_MADV_DONTNEED` 即時解放
-    - [x] CPU MoE 領域（約 30 GB）の `mlock` 事前確認（`ulimit -l` 8192 KB のためログ明示＋`madvise(WILLNEED)` フォールバック）
-    - [x] 起動時間 215.03s → 55.64s（約4倍短縮）検証
-    - [x] コミット
-  - [ ] Task 2-2b: エキスパート単位の静的ハイブリッド配置 ＋ CUDA Mailbox 非同期並列
-    - [ ] Pinned Memory Mailbox（~3 µs フラグ同期、極小入出力バッファ）実装
-    - [ ] Zero PCIe Upload: 各層 384 エキスパートを GPU 300 / CPU 84 に静的分割
-    - [ ] `deepseek41.cpp` / `llama-graph.cpp` に Mailbox 非同期ディスパッチ・合算を統合
-    - [ ] EPYC ワーカープール（`-t 32`）でミス分を並列計算
-    - [ ] `DS41_PROFILE=1` で CPU MoE 直列待ちの隠蔽を計測
-    - [ ] `scripts/eval_gate.py` で配置固定モード Greedy 100.00% 一致（PASS）検証
-    - [ ] コミット
-  - [ ] Task 2-2c: ホットエキスパート優先配置（適応キャッシュ）＋ フルベンチマーク
-    - [ ] `scripts/ds41_profile_experts.py` で Router 頻度上位 300 個を抽出
-    - [ ] ホットエキスパートを優先的に GPU VRAM 常駐側に配置（Top-6 ルーティング自体は完全不変・ルール5厳守）
-    - [ ] `scripts/eval_gate.py` で品質ゲート確認
-    - [ ] `scripts/bench_suite.py` で全マトリクス計測（目標 35〜45+ tok/s）
-    - [ ] `benchmarks/log.md` に記録・コミット
+## 完了済みフェーズ（Phase 1〜2 ベースライン: `main` / `baseline-step2-3c` / `86a9266`）
+
+- [x] **Phase 1: ベースライン構築 & 品質ハーネス作成**
+  - [x] Task 1: 共通ベンチマークスイート（`scripts/bench_suite.py` + `benchmarks/prompts/`）実装・検証
+  - [x] Task 2: Strata + `UD-IQ2_XXS` 実測ベースライン保存（`benchmarks/results/strata_iq2xxs.json`）
+  - [x] Task 3: `UD-IQ1_M` + DSpark 配置・整合性検証
+  - [x] Task 4: CUDA 13.5 / `sm_86` 特化ビルド環境（`scripts/setup_env.sh`, `scripts/build_llamacpp.sh`）
+  - [x] Task 5: 品質ゲートスクリプト `scripts/eval_gate.py` 実装 & `llama.cpp` ベースライン確定
+- [x] **Phase 2: ボトルネック解消と A6000×2 ハイブリッドベースライン確立**
+  - [x] Step 2-0: 時間分解プロファイリング & `docs/phase2_bottleneck.md` 作成
+  - [x] Step 2-1: 非 MoE 100% GPU 常駐化・EPYC NPS4 NUMA 解放（`23.5 tok/s`）
+  - [x] Step 2-2a: モデルロード高速化（`MAP_POPULATE` 回避）＋ `MADV_DONTNEED` RAM ガード
+  - [x] Step 2-2b / 2-2c: 世代番号同期 Pinned CUDA Mailbox ＋ ホットエキスパート優先配置（`N_gpu=256`）
+  - [x] Step 2-3a / 2-3c: Zen 2 分岐レス AVX2 `IQ1_M` CPU カーネル（RAM 32.96 GiB）実装 — 単独 **38.82 tok/s**（C=2 合計 **56.4 tok/s**）、Prefill **~540 tok/s**（`baseline-step2-3c` / `86a9266` として保護）
+  - [x] ボトルネック診断（`docs/phase4_diagnosis.md`）: `ggml-backend-meta`（121 分断）が GPU 律速 85% と KLD 乖離（`0.0449`）の主因と特定し、専用 C++/CUDA フォワードループ（案 B）へ移行決定
+
+---
+
+## 改訂ロードマップ（Milestone 1〜5）
+
+### Milestone 1: Phase 4 カスタムフォワード完成（単独 Decode 80+ tok/s & 品質ゲート PASS）
+- [x] **Step 4-0**: `baseline-step2-3c` タグ作成・`feat/phase4-custom-forward` ブランチ作成・設計書 `docs/phase4_custom_forward_design.md` 作成（`b35fa37`）
+- [x] **Step 4-0.5**: RAM 安全ガイドライン強化（`GEMINI.md` / `AGENT.md` 更新 `a031f91`）
+- [x] **Step 4-1**: NVLink P2P 決定的 FP32 AllReduce（`0.603 ms / 80 calls`, 0 ビット誤差）＆ 単層 TP=1 一致検証（L0/L1/L2/L20、`f802a9f`）
+- [/] **Step 4-2**: 全 40 層専用フォワードループ＋単一 CUDA Graph 統合＋マルチターン KV キャッシュ整合検証＋`DS41_SKIP_CPU=1` 上限計測
+- [ ] **Step 4-3**: 既存 Zen 2 AVX2 CPU MoE / 世代番号 Mailbox 統合・オーバーラップ最適化・`eval_step2_3.py`（`Avg Top-10 KLD <= 0.02`, `CE-PPL <= +0.5%`）PASS & 単独 Decode **80+ tok/s** 達成
+
+### Milestone 2: 長コンテキスト & 2 並列基盤（300K KV 常駐 & 各 50+ tok/s）
+- [ ] `ds41_custom_forward` の `n_tokens = 2`（および `<= 8`）小バッチ CUDA Graph 対応
+- [ ] 小バッチ実行時の CPU MoE ミス重複排除（エキスパート統合計算）
+- [ ] 300K KV（150K × 2 スロット同時常駐）VRAM 収支検証（FP16 vs `q8_0` KV 比較、`N_gpu` 調整含む）
+- [ ] 150K コンテキスト蓄積時点での FlashAttention / Lightning Indexer 速度計測と最適化
+- [ ] 2 並列（C=2）**各 50+ tok/s（合計 100+ tok/s）**・KV 追い出しゼロ・品質ゲート PASS 達成
+
+### Milestone 3: Prefill 高速化（~540 → 1,000+ tok/s）
+- [ ] Prefill（`n_tokens > 8`）時の CPU 側 MoE ミス計算をエキスパート単位でグルーピング（Grouped GEMM 的バッチ化）
+- [ ] キャッシュミス時 Prefill **1,000+ tok/s** & 品質ゲート PASS 達成
+
+### Milestone 4: DSpark 統合（RTX 3090 専任・単独 130〜160+ tok/s）
+- [ ] 動的バイパス制御実装（C=1 時は RTX 3090 上の DSpark `Q8_0` ~8 GB を ON、C=2 時は自動 OFF でバッチ 2 カスタムフォワードへ切替）
+- [ ] RTX 3090 空き VRAM 14 GB 以上維持（MoE 配置禁止）＋ 単独 Decode **130〜160+ tok/s** & 品質ゲート PASS 達成
+
+### Milestone 5: 常駐サーバー仕上げ（本番移行ゲート）
+- [ ] CPU Mailbox ワーカーのハイブリッド待機化（生成中のみ短時間スピン、無通信数 ms で futex / condvar スリープへ移行しアイドル時 CPU 負荷ゼロ化）
+- [ ] OpenCode / Antigravity 実運用耐久テスト（ストリーミング途中キャンセル連打、長時間連続稼働 VRAM/RAM リーク検査、RTX 3090 別 CUDA 解析ジョブ同時実行時の無干渉確認）
+- [ ] 常駐起動スクリプト / systemd ユニット等の整備
+- [ ] 公式合格基準 7 項目すべての最終確認・本番移行承認
