@@ -215,3 +215,32 @@
   - Mailbox 無効（`DS41_LOG_ROUTING` 指定による全トークン Prefill 経路）でも完全に同一の `KLD = 0.044923`, `CE-PPL = +3.055%` となることを確認（Mailbox/CUDA Graph は無関係）。
   - さらに、ハイブリッド MoE を無効にした**純正 `llama.cpp` `-sm tensor` (TP=2)** 単体で TP=1 基準と比較したところ、**`CE-PPL = 2.9304 (+6.013%)`, `Avg Top-10 KLD = 0.041674`, `Top-1 = 92.19%`, `Long-gen = 3.45%`, `7.78 tok/s`** となり、純正 `llama.cpp` の `-sm tensor` 自体が TP=1 基準に対して `KLD ~0.04` の乖離を生じていることが判明（DS41 Step 2-3c の方が純正 TP=2 よりもベースラインに近い精度）。
   - 品質ゲート基準（`KLD <= 0.02`, `CE-PPL <= +0.5%`）は未達（FAIL）のため、Phase 4 または TP=2 の `AllReduce` / 演算精度改善として継続調査対象とする。
+
+---
+
+## 8. Milestone 1 / Phase 4 Step 4-3a: CPU Mailbox 統合 & 品質ゲート・13 区間プロファイル計測（2026-11-29）
+
+### 8.1 実装内容（`patches/step4_3a_cpu_mailbox_quality.patch`）
+- `ds41_router_topk_tp2_kernel` に未マスクのグローバル Top-6 ID (`global_ids`) と正規化済み重み (`global_weights`) の出力を追加。
+- `ds41_custom_engine::init()` で `ds41_hybrid_moe_context` の `d_mailbox_` を取得し、`rank == 0` のみで Dispatch/Combine を実行するため `set_tp_size(1)` を設定。
+- `ds41-forward.cu` にて `rank == 0` のストリーム上のみで Router 直後に `ds41_cuda_launch_dispatch_decode`（GPU MoE + Shared Expert と並列実行）、`ds41_moe_shexp_combine_kernel` 直後・AllReduce #2 直前に `ds41_cuda_launch_combine_decode(..., tp_size=1, dev_and_main=1, d_ffn_partial, d_ffn_partial)` を統合。
+
+### 8.2 品質ゲート実測結果（`scripts/eval_step2_3.py`, `N_gpu=248`, `-ts 1,1`, `-np 1`）
+| 指標 | 基準（Pure TP=1） | Step 4-3a 実測 | 判定 / 備考 |
+| :--- | :---: | :---: | :--- |
+| **Teacher-Forced Top-1 一致率** | `100%` | **`95.31% (61/64)`** | Step 2-3c (`93.75%`) を上回る |
+| **CE-PPL** | `2.7641` | `2.9064` (**`+5.146%`**) | FAIL (`<= +0.5%` 超過) |
+| **Avg Top-10 KLD** | `0.0000` | **`0.038314`** | FAIL (`<= 0.02` 超過) |
+| **Long-gen Word Greedy 一致率** | `100%` | `19.75% (16/81)` | — |
+
+- **原因切り分け結果**:
+  1. `DS41-TOP5`（`nt=2`）で `DS41_CUSTOM_FORWARD=0`（`(5:13.183, 201:12.525, 372:11.874, 30:11.359, 271:10.958)`）と `DS41_CUSTOM_FORWARD=1`（`(5:13.191, 201:12.524, 372:11.885, 30:11.356, 271:10.957)`）は **小数第 2〜3 位まで一致**。`Step 2-3c` vs `Step 4-3a` の Top-1 一致も **63/64 (98.44%)**。
+  2. トークン別 KLD 最悪上位は `tok 48 (0.5247)`, `tok 47 (0.3348)`, `tok 46 (0.2645)`（`summary` ドメイン先頭）に集中。特に **`tok 46` は `ds41_custom_engine` を 1 回も通らない 100% `llama.cpp` Prefill 経路** であり、同箇所は `Pure TP=2`（`0.3926`）および `Step 2-3c`（`0.1908`）でも同様に乖離している。
+  3. したがって原因はカスタムフォワードや Mailbox 合流バグではなく、**`llama.cpp` `-sm tensor` 自体が持つ TP=2 重み分割（特に MoE `ffn_*_exps` の `2304` 次元 TP=2 分割）および `ggml-backend-meta` Prefill 経路による Pure TP=1 からの構造的乖離** と切り分けられた（EP=2 非分割ローダへの移行が根本解）。
+
+### 8.3 速度・オーバーラップ & 13 区間プロファイル（`DS41_SKIP_CPU=0`, `N_gpu=248`, `-ts 1,1`, `-np 1`）
+- **定常 Decode 速度（CUDA Graph 有効, `max_tokens=128`）**: **`28.15 tok/s`**（`35.53 ms/tok`、`DS41_SKIP_CPU=1` は `60.30 tok/s`）
+- **`DS41-HYBRID-CPU` (`DS41_PROFILE=1`)**: `tok=50 cpu_ms=14.40 gpu_wait_ms=13.20 cpu_experts=25`
+- **13 区間プロファイル（`DS41_CUSTOM_GRAPH=0`, `DS41_CUSTOM_PROFILE=1`, `DS41_SKIP_CPU=0`）**:
+  - `rank=0`: `tot=39.44 ms` | `emb=0.17` `eng=0.50` `hca=1.21` `qkv=3.34` `comp=0.33` `fa=2.11` `wo=2.98` `ar1=1.03` `hcf=1.16` `moe=4.57` `shexp=2.02` **`ar2=19.23`（大半が CPU `combine` 待ち）** `out=0.80`
+  - `rank=1`: `tot=41.02 ms` | `emb=0.23` `eng=0.51` `hca=1.25` `qkv=3.20` `comp=0.32` `fa=2.07` `wo=2.99` `ar1=2.32` `hcf=1.16` `moe=4.12` `shexp=2.03` `ar2=20.81` `out=0.02`

@@ -29,7 +29,8 @@
 - [x] **Step 4-0.5**: RAM 安全ガイドライン強化（`GEMINI.md` / `AGENT.md` 更新 `a031f91`）
 - [x] **Step 4-1**: NVLink P2P 決定的 FP32 AllReduce（`0.603 ms / 80 calls`, 0 ビット誤差）＆ 単層 TP=1 一致検証（L0/L1/L2/L20、`f802a9f`）
 - [x] **Step 4-2**: 全 40 層専用フォワードループ＋単一 CUDA Graph 統合＋マルチターン KV キャッシュ整合検証＋`DS41_SKIP_CPU=1` 上限計測（`62.05 tok/s` / CUDA Graph 内 `14.47 ms` 達成、`patches/step4_2_custom_forward_40l_graph.patch`）
-- [/] **Step 4-3**: 既存 Zen 2 AVX2 CPU MoE / 世代番号 Mailbox 統合・さらなるカーネル最適化・`eval_step2_3.py`（`Avg Top-10 KLD <= 0.02`, `CE-PPL <= +0.5%`）PASS & 単独 Decode **80+ tok/s** 達成
+- [x] **Step 4-3a**: 既存 Zen 2 AVX2 CPU MoE / 世代番号 Mailbox 統合・`eval_step2_3.py` 品質原因切り分け（`KLD=0.0383` は `-sm tensor` TP=2 分割・Prefill 起因と特定）・13 区間プロファイル取得（`patches/step4_3a_cpu_mailbox_quality.patch`）
+- [ ] **Step 4-3b**: GPU カーネル高速化（`14.5 ms → 9〜10 ms`）・CPU MoE オーバーラップ最適化（`N_gpu=256`/スレッド調整）・EP=2 非分割による品質ゲート PASS・単独 Decode **80+ tok/s** 達成
 
 ### Milestone 2: 長コンテキスト & 2 並列基盤（300K KV 常駐 & 各 50+ tok/s）
 - [ ] `ds41_custom_forward` の `n_tokens = 2`（および `<= 8`）小バッチ CUDA Graph 対応
