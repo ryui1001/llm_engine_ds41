@@ -179,6 +179,32 @@
   - DSpark 検証バッチは `n_max=3`（`n_tokens <= 4`）であり `DS41_MAILBOX_MAX_BATCH=8` に収まることを確認。
   - `N_gpu=256` (`-ts 40,48`) では CUDA0 空き VRAM 不足により `cudaGraphInstantiate` で OOM となったため `N_gpu=248` で計測。`llama-cli` 単体（DSpark なし）`24.75 tok/s` に対し、DSpark ありは `draft acceptance = 0.22321 (25/112)`, `mean len = 1.66`, `Generation = 6.6 tok/s` となり、検証バッチ時の CPU ミス負荷増により現時点では DSpark なしが最速。
 
+---
+
+## 7. Milestone 1 / Phase 4 Step 4-0〜4-2: 専用 CUDA フォワードエンジン（40 層 + 単一 CUDA Graph）（2026-11-29）
+
+### 7.1 実装・検証内容（`feat/phase4-custom-forward`, `patches/step4_2_custom_forward_40l_graph.patch`）
+- **Step 4-1（NVLink P2P 決定的 AllReduce ＋ 単層一致検証）**:
+  - NVLink 直接アクセス VRAM ステージング＋世代番号同期の決定的 FP32 AllReduce（`ds41-p2p-ar.cu`）を実装し、`test-ds41-p2p-ar` で CUDA Graph 80 回 **`0.603 ms`・0 ビット誤差** を確認。
+  - `test-ds41-layer` で Layer 0 / Layer 1 (Engram) / Layer 2 (CSA) / Layer 20 (HCA) の TP=1 リファレンス数値一致を確認。
+- **Step 4-2（全 40 層専用フォワードループ＋単一 CUDA Graph 統合）**:
+  - `ds41-forward.cu` / `ds41-custom-engine.cpp` に `n_tokens <= 8` Decode 専用 40 層フォワードループ（EP=2 248/256 エキスパート、TP=2 Attention / Shared Expert）を実装し、`llama-context.cpp` で `ggml_cgraph` をバイパス。
+  - **全 40 層数値一致検証**: `topk_src` 共有キャッシュの `raw_k` 混入バグ修正後、`DS41_CUSTOM_FORWARD=0`（TP=2 基準）に対し **Layer 0〜39 全層で `cos >= 0.996`（終盤層 `cos = 0.99999994`）** を達成。
+  - **高速化ポイント**:
+    1. **Engram 並列ギャザー**: `madvise(MADV_WILLNEED)`＋8 スレッドワーカープール（アイドル時 condvar スリープ）で NVMe QD=16 並列化し、Engram 読み出しを `7.68 ms → 0.59–0.66 ms`（`nt=4` で `31.13 ms → 2.25 ms`）へ **12 倍短縮**。
+    2. **EP=2 ミススロット早期リターン**: `mmvq.cu` で `ids[channel_dst] < 0` を即時スキップし、他 GPU / CPU 担当のダミースロット計算（約 2/3）をゼロ化。
+    3. **HC 残差コピー削除 & スレッド拡大**: `ds41_hc_post_kernel` で `d_inpL` と `d_residual` を同時更新し 77 回の `cudaMemcpyAsync` を削減。
+
+### 7.2 実測結果（`DS41_CUSTOM_FORWARD=1`, `DS41_SKIP_CPU=1`, `N_gpu=248`, `-ts 1,1`, `-np 1`）
+| 項目 | 従来 `DS41_SKIP_CPU=1` (`ggml_cgraph`) | Step 4-2 カスタムフォワード | 改善 |
+| :--- | :---: | :---: | :---: |
+| **Turn 1 Decode (n=64)** | `48.06 tok/s` (`20.8 ms/tok`) | **`62.05 tok/s` (`16.12 ms/tok`)** | **+29.1%** |
+| **Turn 2 KV 継続 Decode (n=64)** | — | **`58.37 tok/s` (`17.13 ms/tok`)**（文脈正常継続） | 整合 PASS |
+| **Turn 3 定常 Decode (n=128)** | — | **`60.30 tok/s` (`16.58 ms/tok`)** | 安定稼働 |
+| **CUDA Graph 1 ステップ内 (`run_ms`)** | `~20.8 ms`（121 分断） | **`14.47–14.87 ms`（`~69 tok/s`相当, `ghit=1`）** | 単一 Graph 化 |
+
+- **次ステップ（Step 4-3）**: 既存の Zen 2 AVX2 CPU MoE / 世代番号 Mailbox を `ds41-forward.cu` へ統合し、`eval_step2_3.py` 品質ゲート（`Avg Top-10 KLD <= 0.02`, `CE-PPL <= +0.5%`）通過および単独 Decode **80+ tok/s** を目指す。
+
 #### 拡張品質ゲート（`scripts/eval_step2_3.py`, 64 トークン正規 Cross-Entropy PPL, `eval_gate_step2_3c_256.json`）
 - **基準**: 純正 `llama.cpp` TP=1（Step 2-1, `DS41_GPU_EXPERTS=0`, `CE-PPL = 2.7641`）
 - **Teacher-Forced Top-1 一致率**: **`95.31% (61/64)`**
