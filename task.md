@@ -38,6 +38,7 @@
 - [x] 300K KV（150K × 2 スロット同時常駐）VRAM 収支検証（`DS41_GPU_EXPERTS=224` により空き 4.3〜5.0 GB 確保、`-c 307200 -np 2` FP16 / Q8_0 完走、RTX 3090 24.5 GB 完全フリー維持）
 - [x] 150K コンテキスト蓄積時点での FlashAttention / Lightning Indexer 境界整合テスト（stream 分離、CSA/HCA オフセット完全動作）
 - [x] 2 並列（C=2）マルチターン対話での KV 追い出しゼロ検証（Turn 2 TTFT 261〜313 ms、キャッシュヒット率 100%）＆ 純粋デコード集約 42.24 tok/s 達成（`patches/milestone2_batch_300k_kv.patch`）
+- [x] 速度退行疑惑（~10 ms）の同一プロンプト A/B 切り分け完了（`coding_512`, `math_512`, `coding_4k`, `math_4k` で `CUSTOM_FORWARD=1` が `main` を一貫して 10〜20% 上回ることを実証、ケース C 確定、コード退行ゼロ証明、`N_gpu=240` 300K KV 最大境界で C=2 60.5〜62.3 tok/s 確定）
 
 ### Milestone 3: Prefill 高速化（~540 → 1,000+ tok/s）
 - [ ] Prefill（`n_tokens > 8`）時の CPU 側 MoE ミス計算をエキスパート単位でグルーピング（Grouped GEMM 的バッチ化）

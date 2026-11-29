@@ -1,0 +1,64 @@
+{
+ "args": {
+  "custom": 1,
+  "profile": 1,
+  "skip_cpu": 0,
+  "gpu_exp": 224,
+  "ctx": 8192,
+  "np": 1,
+  "kv": "f16",
+  "ts": "40,48",
+  "prompts": "coding_512,math_512,steady_sort",
+  "n": 128,
+  "c2": false,
+  "port": 8099,
+  "tag": "s1b_n224_prof"
+ },
+ "runs": [
+  {
+   "prompt": "coding_512",
+   "mode": "C1",
+   "decode_tps": 37.39371131995973,
+   "ms_per_tok": 26.742464566929137,
+   "n": 128,
+   "prompt_n": 100,
+   "prompt_ms": 1581.605,
+   "prof": {
+    "n": 128,
+    "cpu_ms": 9.88015625,
+    "gpu_wait_ms": 9.602578124999999,
+    "cpu_experts": 27.640625
+   }
+  },
+  {
+   "prompt": "math_512",
+   "mode": "C1",
+   "decode_tps": 40.6676409822228,
+   "ms_per_tok": 24.589574803149606,
+   "n": 128,
+   "prompt_n": 92,
+   "prompt_ms": 1092.802,
+   "prof": {
+    "n": 128,
+    "cpu_ms": 7.3028125,
+    "gpu_wait_ms": 7.000703125,
+    "cpu_experts": 23.0234375
+   }
+  },
+  {
+   "prompt": "steady_sort",
+   "mode": "C1",
+   "decode_tps": 34.15222480231375,
+   "ms_per_tok": 29.280669291338583,
+   "n": 128,
+   "prompt_n": 28,
+   "prompt_ms": 585.461,
+   "prof": {
+    "n": 128,
+    "cpu_ms": 13.015859375,
+    "gpu_wait_ms": 12.15453125,
+    "cpu_experts": 43.7890625
+   }
+  }
+ ]
+}
