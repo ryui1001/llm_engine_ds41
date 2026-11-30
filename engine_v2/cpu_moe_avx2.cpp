@@ -3,9 +3,15 @@
 #include <immintrin.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
+#include <deque>
 #include <limits>
+#include <mutex>
+#include <thread>
+#include <vector>
 
 namespace ds41::cpu {
 namespace {
@@ -129,6 +135,18 @@ int32_t nearest_int(float value) {
 }
 
 #undef DS41_AVX2
+
+float dot_by_type(quant::QuantType type, const uint8_t * weights,
+                  const quant::block_q8_K * input, size_t blocks) {
+    switch (type) {
+        case quant::QuantType::IQ1_S: return dot_iq1_s(weights, input, blocks);
+        case quant::QuantType::IQ1_M: return dot_iq1_m(weights, input, blocks);
+        case quant::QuantType::IQ2_XXS: return dot_iq2_xxs(weights, input, blocks);
+        case quant::QuantType::IQ2_XS: return dot_iq2_xs(weights, input, blocks);
+        case quant::QuantType::IQ2_S: return dot_iq2_s(weights, input, blocks);
+        default: throw std::invalid_argument("unsupported CPU expert type");
+    }
+}
 
 } // namespace
 
@@ -286,6 +304,129 @@ void dot_iq1_m_single_4(const uint8_t * weights, const quant::block_q8_K * input
     for (size_t token = 0; token < 4; ++token) {
         output[token] = dot_iq1_m(weights, input + token * blocks, blocks);
     }
+}
+
+struct CpuMoePool::Impl {
+    std::mutex mutex;
+    std::condition_variable work_cv;
+    std::condition_variable done_cv;
+    std::deque<CpuMoeRequest> queue;
+    std::vector<std::thread> workers;
+    std::atomic<bool> stop{false};
+    std::atomic<size_t> pending{0};
+    bool failed = false;
+
+    void process(const CpuMoeRequest & request) {
+        if (request.timeout != nullptr && request.timeout->load(std::memory_order_acquire)) {
+            std::lock_guard<std::mutex> lock(mutex);
+            failed = true;
+            return;
+        }
+        if (request.gate == nullptr || request.up == nullptr || request.down == nullptr ||
+            request.input == nullptr || request.mid == nullptr || request.output == nullptr ||
+            request.input_blocks == 0 || request.mid_blocks == 0 ||
+            request.gate_rows == 0 || request.down_rows == 0) {
+            std::lock_guard<std::mutex> lock(mutex);
+            failed = true;
+            return;
+        }
+        std::vector<float> activation(request.gate_rows);
+        const size_t gate_stride = request.input_blocks * quant::block_bytes(request.gate_type);
+        const size_t up_stride = request.input_blocks * quant::block_bytes(request.up_type);
+        for (size_t row = 0; row < request.gate_rows; ++row) {
+            const float gate = dot_by_type(request.gate_type, request.gate + row * gate_stride,
+                                           request.input, request.input_blocks);
+            const float up = dot_by_type(request.up_type, request.up + row * up_stride,
+                                         request.input, request.input_blocks);
+            const float clamped_gate = std::min(gate, 10.0f);
+            const float clamped_up = std::max(-10.0f, std::min(10.0f, up));
+            activation[row] = clamped_gate / (1.0f + std::exp(-clamped_gate)) * clamped_up;
+        }
+        quantize_q8_k(activation.data(), request.mid, request.mid_blocks);
+        const size_t down_stride = request.mid_blocks * quant::block_bytes(request.down_type);
+        for (size_t row = 0; row < request.down_rows; ++row) {
+            const float value = dot_by_type(request.down_type, request.down + row * down_stride,
+                                            request.mid, request.mid_blocks);
+            request.output[row] += request.weight * value;
+        }
+    }
+
+    void worker_main() {
+        while (!stop.load(std::memory_order_acquire)) {
+            for (size_t spin = 0; spin < 1024 && pending.load(std::memory_order_relaxed) == 0;
+                 ++spin) {
+                _mm_pause();
+            }
+            CpuMoeRequest request;
+            {
+                std::unique_lock<std::mutex> lock(mutex);
+                work_cv.wait(lock, [&]() { return stop.load(std::memory_order_acquire) ||
+                                                   !queue.empty(); });
+                if (stop.load(std::memory_order_acquire)) {
+                    return;
+                }
+                request = std::move(queue.front());
+                queue.pop_front();
+            }
+            process(request);
+            pending.fetch_sub(1, std::memory_order_release);
+            done_cv.notify_all();
+        }
+    }
+};
+
+CpuMoePool::CpuMoePool() = default;
+
+CpuMoePool::~CpuMoePool() {
+    stop();
+}
+
+bool CpuMoePool::start(uint32_t threads) {
+    if (impl_ != nullptr) {
+        return false;
+    }
+    impl_ = std::make_unique<Impl>();
+    const size_t count = std::max<size_t>(1, std::min<size_t>(64, threads));
+    impl_->workers.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+        impl_->workers.emplace_back([this]() { impl_->worker_main(); });
+    }
+    return true;
+}
+
+void CpuMoePool::submit(const CpuMoeRequest & request) {
+    if (impl_ == nullptr) {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        impl_->queue.push_back(request);
+        impl_->pending.fetch_add(1, std::memory_order_release);
+    }
+    impl_->work_cv.notify_one();
+}
+
+bool CpuMoePool::wait_idle() {
+    if (impl_ == nullptr) {
+        return true;
+    }
+    std::unique_lock<std::mutex> lock(impl_->mutex);
+    impl_->done_cv.wait(lock, [&]() { return impl_->pending.load(std::memory_order_acquire) == 0; });
+    return !impl_->failed;
+}
+
+void CpuMoePool::stop() {
+    if (impl_ == nullptr) {
+        return;
+    }
+    impl_->stop.store(true, std::memory_order_release);
+    impl_->work_cv.notify_all();
+    for (auto & worker : impl_->workers) {
+        if (worker.joinable()) {
+            worker.join();
+        }
+    }
+    impl_.reset();
 }
 
 } // namespace ds41::cpu

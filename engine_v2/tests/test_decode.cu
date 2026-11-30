@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -486,6 +488,69 @@ void test_cpu_moe_dots() {
     }
 }
 
+void test_cpu_moe_pool() {
+    ds41::CpuMoePool pool;
+    require(pool.start(4), "CPU pool start failed");
+    const std::clock_t idle_start = std::clock();
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    const double idle_cpu = static_cast<double>(std::clock() - idle_start) / CLOCKS_PER_SEC;
+    require(idle_cpu < 0.05, "CPU pool is not sleeping while idle");
+
+    const auto gate = make_cpu_weights(ds41::quant::QuantType::IQ1_S, 256);
+    const auto up = make_cpu_weights(ds41::quant::QuantType::IQ1_S, 256);
+    const auto down = make_cpu_weights(ds41::quant::QuantType::IQ1_S, 8);
+    const auto input = make_cpu_inputs(1);
+    std::vector<ds41::quant::block_q8_K> mid(1);
+    std::array<float, 8> output{};
+    std::array<float, 256> activation{};
+    for (size_t row = 0; row < 256; ++row) {
+        const float g = ref_cpu_dot(ds41::quant::QuantType::IQ1_S,
+                                    gate.data() + row * 50, input.data(), 1);
+        const float u = ref_cpu_dot(ds41::quant::QuantType::IQ1_S,
+                                    up.data() + row * 50, input.data(), 1);
+        activation[row] = std::min(g, 10.0f) / (1.0f + std::exp(-std::min(g, 10.0f))) *
+                          std::max(-10.0f, std::min(10.0f, u));
+    }
+    ds41::cpu::quantize_q8_k(activation.data(), mid.data(), 1);
+
+    std::atomic<bool> timeout{false};
+    ds41::CpuMoeRequest request;
+    request.gate = gate.data();
+    request.up = up.data();
+    request.down = down.data();
+    request.gate_type = ds41::quant::QuantType::IQ1_S;
+    request.up_type = ds41::quant::QuantType::IQ1_S;
+    request.down_type = ds41::quant::QuantType::IQ1_S;
+    request.input = input.data();
+    request.input_blocks = 1;
+    request.mid = mid.data();
+    request.mid_blocks = 1;
+    request.gate_rows = 256;
+    request.down_rows = 8;
+    request.output = output.data();
+    request.weight = 0.75f;
+    request.timeout = &timeout;
+    pool.submit(request);
+    require(pool.wait_idle(), "CPU pool wait failed");
+    for (size_t row = 0; row < 8; ++row) {
+        const float expected = request.weight * ref_cpu_dot(
+            ds41::quant::QuantType::IQ1_S, down.data() + row * 50, mid.data(), 1);
+        require_close(output[row], expected, "CPU pool expert output mismatch");
+    }
+
+    std::array<float, 8> stale{};
+    stale.fill(123.0f);
+    auto saved_output = output;
+    request.output = stale.data();
+    timeout.store(true);
+    pool.submit(request);
+    require(!pool.wait_idle(), "CPU pool timeout was not propagated");
+    require(stale == std::array<float, 8>{123, 123, 123, 123, 123, 123, 123, 123},
+            "CPU pool wrote stale output after timeout");
+    output = saved_output;
+    pool.stop();
+}
+
 } // namespace
 
 int main(int argc, char ** argv) {
@@ -495,6 +560,7 @@ int main(int argc, char ** argv) {
             test_p2p_allreduce();
             test_q8_k_quantizer();
             test_cpu_moe_dots();
+            test_cpu_moe_pool();
             std::puts("v2-test-decode unit PASS");
             return 0;
         }

@@ -2,7 +2,9 @@
 
 #include "quant_types.hpp"
 
+#include <atomic>
 #include <cstddef>
+#include <memory>
 
 namespace ds41::cpu {
 
@@ -38,4 +40,44 @@ void dot_iq1_m_single_2(const uint8_t * weights, const quant::block_q8_K * input
 void dot_iq1_m_single_4(const uint8_t * weights, const quant::block_q8_K * input,
                        size_t blocks, float * output);
 
+struct CpuMoeRequest {
+    const uint8_t * gate = nullptr;
+    const uint8_t * up = nullptr;
+    const uint8_t * down = nullptr;
+    quant::QuantType gate_type = quant::QuantType::IQ1_S;
+    quant::QuantType up_type = quant::QuantType::IQ1_S;
+    quant::QuantType down_type = quant::QuantType::IQ1_S;
+    const quant::block_q8_K * input = nullptr;
+    size_t input_blocks = 0;
+    quant::block_q8_K * mid = nullptr;
+    size_t mid_blocks = 0;
+    size_t gate_rows = 0;
+    size_t down_rows = 0;
+    float * output = nullptr;
+    float weight = 1.0f;
+    std::atomic<bool> * timeout = nullptr;
+};
+
+class CpuMoePool {
+public:
+    CpuMoePool();
+    ~CpuMoePool();
+    CpuMoePool(const CpuMoePool &) = delete;
+    CpuMoePool & operator=(const CpuMoePool &) = delete;
+
+    bool start(uint32_t threads);
+    void submit(const CpuMoeRequest & request);
+    bool wait_idle();
+    void stop();
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
 } // namespace ds41::cpu
+
+namespace ds41 {
+using cpu::CpuMoePool;
+using cpu::CpuMoeRequest;
+} // namespace ds41
