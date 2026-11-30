@@ -28,12 +28,19 @@ add_library(ds41_v2_weights model_weights.cu)
 target_include_directories(ds41_v2_weights PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(ds41_v2_weights PUBLIC CUDA::cudart Threads::Threads)
 
+add_library(ds41_v2_decode p2p_allreduce.cu)
+target_include_directories(ds41_v2_decode PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(ds41_v2_decode PUBLIC CUDA::cudart)
+set_target_properties(ds41_v2_decode PROPERTIES
+    CUDA_SEPARABLE_COMPILATION ON
+    CUDA_RESOLVE_DEVICE_SYMBOLS ON)
+
 add_executable(v2-test-loader tests/test_loader.cu)
 target_link_libraries(v2-test-loader PRIVATE ds41_v2_core ds41_v2_weights)
 set_target_properties(v2-test-loader PROPERTIES BUILD_RPATH "${CUDAToolkit_LIBRARY_DIR}")
 
 add_executable(v2-test-decode tests/test_decode.cu)
-target_link_libraries(v2-test-decode PRIVATE ds41_v2_core ds41_v2_weights)
+target_link_libraries(v2-test-decode PRIVATE ds41_v2_core ds41_v2_weights ds41_v2_decode)
 set_target_properties(v2-test-decode PROPERTIES BUILD_RPATH "${CUDAToolkit_LIBRARY_DIR}")
 
 enable_testing()
