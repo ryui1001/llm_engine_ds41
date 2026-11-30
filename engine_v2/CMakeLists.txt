@@ -21,8 +21,8 @@ if(CCACHE_PROGRAM)
     set_property(GLOBAL PROPERTY RULE_LAUNCH_LINK "${CCACHE_PROGRAM}")
 endif()
 
-add_library(ds41_v2_core INTERFACE)
-target_include_directories(ds41_v2_core INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}")
+add_library(ds41_v2_core gguf_loader.cpp)
+target_include_directories(ds41_v2_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 
 add_library(ds41_v2_weights INTERFACE)
 target_include_directories(ds41_v2_weights INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}")
