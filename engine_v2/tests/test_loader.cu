@@ -1,8 +1,12 @@
 #include "gguf_loader.hpp"
+#include "model_weights.hpp"
 #include "placement.hpp"
+
+#include <cuda_runtime_api.h>
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -331,12 +335,13 @@ void test_invalid_placement() {
     require(rejected, "out-of-range expert ID accepted");
 }
 
-std::vector<std::string> model_shard_paths() {
+std::vector<std::string> model_shard_paths(const std::string & directory = "models/UD-IQ1_M") {
     std::vector<std::string> paths;
     for (int i = 1; i <= 5; ++i) {
         char name[128];
         std::snprintf(name, sizeof(name),
-                      "models/UD-IQ1_M/DeepSeek-V4.1-Flash-1017-UD-IQ1_M-%05d-of-00005.gguf", i);
+                      "%s/DeepSeek-V4.1-Flash-1017-UD-IQ1_M-%05d-of-00005.gguf",
+                      directory.c_str(), i);
         paths.emplace_back(name);
     }
     return paths;
@@ -392,6 +397,112 @@ void test_real_metadata() {
             "wrong real asymmetric split");
 }
 
+void test_real_load(const std::string & directory) {
+    const auto load_started = std::chrono::steady_clock::now();
+    ds41::GgufLoader loader;
+    const bool opened = loader.open(model_shard_paths(directory));
+    require(opened, "model load rejected: " + loader.error());
+
+    ds41::LoadOptions options;
+    options.placement_json = directory + "/ds41_expert_placement.json";
+    ds41::ModelWeights weights;
+    const bool loaded = weights.load(loader, options);
+    require(loaded, "GPU weight load failed: " + weights.error());
+    const auto load_finished = std::chrono::steady_clock::now();
+    const double total_seconds = std::chrono::duration<double>(load_finished - load_started).count();
+    const auto & stats = weights.stats();
+    std::printf("V2-M1 load %.3f s (parse + weights %.3f s, fixed %.3f s, experts %.3f s), "
+                "experts GPU0=%u GPU1=%u total=%u, "
+                "free GPU0=%.2f GiB GPU1=%.2f GiB, MemAvailable=%.2f GiB\n",
+                total_seconds, stats.load_seconds, stats.fixed_seconds, stats.expert_seconds,
+                stats.resident_counts[0], stats.resident_counts[1],
+                stats.resident_counts[0] + stats.resident_counts[1],
+                stats.free_bytes[0] / 1073741824.0, stats.free_bytes[1] / 1073741824.0,
+                stats.mem_available_bytes / 1073741824.0);
+    require(total_seconds <= 60.0, "model parse and load exceeded 60 seconds");
+    require(stats.load_seconds <= 60.0, "model weight load exceeded 60 seconds");
+    require(stats.missing_expert_refs == 0, "expert pointer resolution has gaps");
+    require(stats.resident_counts[0] + stats.resident_counts[1] >= 248,
+            "resident expert total is below the accepted physical minimum");
+    require(stats.mem_available_bytes >= 16ULL * 1024 * 1024 * 1024,
+            "RAM guard was violated");
+    for (size_t rank = 0; rank < 2; ++rank) {
+        require(weights.free_bytes()[rank] >= options.kv_bytes + options.workspace_bytes +
+                                                   options.safety_bytes,
+                "GPU reserve was violated");
+    }
+
+    for (uint32_t layer = 0; layer < ds41::kLayerCount; ++layer) {
+        for (uint32_t id = 0; id < ds41::kExpertCount; ++id) {
+            const auto & expert = weights.expert(layer, id);
+            require(expert.host_gate && expert.host_up && expert.host_down,
+                    "CPU expert pointer missing");
+            if (expert.location == ds41::ExpertLocation::Gpu0) {
+                require(expert.device_gate && expert.device_up && expert.device_down,
+                        "GPU0 expert pointer missing");
+            } else if (expert.location == ds41::ExpertLocation::Gpu1) {
+                require(expert.device_gate && expert.device_up && expert.device_down,
+                        "GPU1 expert pointer missing");
+            }
+        }
+    }
+
+    std::array<uint8_t, 64> device_bytes {};
+    const auto * norm0 = weights.fixed_tensor(0, 0, "attn_norm.weight");
+    const auto * norm1 = weights.fixed_tensor(0, 1, "attn_norm.weight");
+    require(norm0 && norm1 && norm0->data && norm1->data, "fixed norm tensor missing");
+    require(norm0->data == norm1->data, "mirrored norm tensor is not shared");
+    require(cudaSetDevice(0) == cudaSuccess &&
+                cudaMemcpy(device_bytes.data(), norm0->data, device_bytes.size(),
+                           cudaMemcpyDeviceToHost) == cudaSuccess,
+            "GPU 0 peer readback failed");
+    require(std::memcmp(device_bytes.data(), norm0->source->data, device_bytes.size()) == 0,
+            "mirrored norm peer data mismatch");
+    const auto * q0 = weights.fixed_tensor(0, 0, "attn_q_b.weight");
+    const auto * q1 = weights.fixed_tensor(0, 1, "attn_q_b.weight");
+    require(q0 && q1 && q0->ne[1] == 16384 && q1->ne[1] == 16384,
+            "attention column split is wrong");
+    const auto * shared0 = weights.fixed_tensor(0, 0, "ffn_up_shexp.weight");
+    const auto * shared1 = weights.fixed_tensor(0, 1, "ffn_up_shexp.weight");
+    require(shared0 && shared1 && shared0->ne[1] == 1280 && shared1->ne[1] == 1024,
+            "shared expert split is wrong");
+    const auto * output_a = weights.fixed_tensor(0, 0, "attn_output_a.weight");
+    require(output_a && output_a->ne[0] == 4096 && output_a->ne[1] == 1024 &&
+                output_a->ne[2] == 4,
+            "attention output-a split is wrong");
+    const auto * output_b0 = weights.fixed_tensor(0, 0, "attn_output_b.weight");
+    const auto * output_b1 = weights.fixed_tensor(0, 1, "attn_output_b.weight");
+    require(output_b0 && output_b1 && output_b0->ne[0] == 4352 &&
+                output_b1->ne[0] == 3840,
+            "attention output-b asymmetric row split is wrong");
+    const auto * sinks = weights.fixed_tensor(0, 0, "attn_sinks.weight");
+    require(sinks && sinks->ne[0] == 32 && sinks->nbytes == 128,
+            "attention sink split is wrong");
+    require(cudaSetDevice(0) == cudaSuccess &&
+                cudaMemcpy(device_bytes.data(), sinks->data, device_bytes.size(),
+                           cudaMemcpyDeviceToHost) == cudaSuccess,
+            "sink device readback failed");
+    require(std::memcmp(device_bytes.data(), sinks->source->data, device_bytes.size()) == 0,
+            "sink split data mismatch");
+    const auto * down0 = weights.fixed_tensor(0, 0, "ffn_down_shexp.weight");
+    const auto * down1 = weights.fixed_tensor(0, 1, "ffn_down_shexp.weight");
+    require(down0 && down1, "shared down tensor missing");
+    require(cudaSetDevice(1) == cudaSuccess &&
+                cudaMemcpy(device_bytes.data(), down1->data, device_bytes.size(),
+                           cudaMemcpyDeviceToHost) == cudaSuccess,
+            "shared down device readback failed");
+    const size_t down_source_offset = ds41::gguf_row_bytes(down1->source->type, 1280);
+    require(std::memcmp(device_bytes.data(), down1->source->data + down_source_offset,
+                        device_bytes.size()) == 0,
+            "shared down row split data mismatch");
+    require(weights.global_tensor(0, "token_embd.weight") != nullptr,
+            "token embedding missing");
+    require(weights.global_tensor(1, "output.weight") != nullptr,
+            "output tensor missing");
+
+    std::puts("v2-test-loader load PASS");
+}
+
 } // namespace
 
 int main(int argc, char ** argv) {
@@ -413,6 +524,10 @@ int main(int argc, char ** argv) {
         if (argc == 2 && std::strcmp(argv[1], "--metadata") == 0) {
             test_real_metadata();
             std::puts("v2-test-loader metadata PASS");
+            return 0;
+        }
+        if (argc == 3 && std::strcmp(argv[1], "--load") == 0) {
+            test_real_load(argv[2]);
             return 0;
         }
         std::puts("v2-test-loader: no test selected");

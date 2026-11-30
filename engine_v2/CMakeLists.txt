@@ -24,9 +24,9 @@ endif()
 add_library(ds41_v2_core gguf_loader.cpp placement.cpp)
 target_include_directories(ds41_v2_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 
-add_library(ds41_v2_weights INTERFACE)
-target_include_directories(ds41_v2_weights INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(ds41_v2_weights INTERFACE CUDA::cudart Threads::Threads)
+add_library(ds41_v2_weights model_weights.cu)
+target_include_directories(ds41_v2_weights PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(ds41_v2_weights PUBLIC CUDA::cudart Threads::Threads)
 
 add_executable(v2-test-loader tests/test_loader.cu)
 target_link_libraries(v2-test-loader PRIVATE ds41_v2_core ds41_v2_weights)
