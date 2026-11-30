@@ -1,0 +1,3 @@
+[DS41-HYBRID-MOE] Tier-2 worker started on CUDA2
+[DS41-HYBRID-MOE] Initialized: layers=40, gpu_experts=248/384, threads=32, mailbox=0x7a6e4a000000
+[DS41-RAM-GUARD] CPU MoE plan: n_cpu=72/layer, qtype=q4_0, estimated=53.39 GiB (limit=95.00 GiB)

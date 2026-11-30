@@ -1,0 +1,10 @@
+0.00.351.144 I srv  llama_server: initializing ...
+0.00.351.162 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.353.615 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.361.540 I srv    load_model: loading model 'models/UD-IQ1_M/DeepSeek-V4.1-Flash-1017-UD-IQ1_M-00001-of-00005.gguf'
+0.00.362.000 W common_fit_params: failed to fit params to free device memory: llama_params_fit is not implemented for SPLIT_MODE_TENSOR, abort
+0.00.884.005 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.00.884.121 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.09.685.660 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+[DS41-HYBRID-MOE] Initialized: layers=40, gpu_experts=248/384, threads=32, mailbox=0x7370c4600000
+[DS41-RAM-GUARD] CPU MoE plan: n_cpu=136/layer, qtype=iq1_s, estimated=35.02 GiB (limit=95.00 GiB)

@@ -1,0 +1,16 @@
+### Category: coding (coding_512)
+You are an expert systems programmer. Implement a thread-safe, lock-free ring buffer (circular queue) in modern C++20 using std::atomic. The ring buffer should support single-producer single-consumer (SPSC) operations with push() and pop() methods. Include memory ordering semantics (acquire-release) and proper cache-line padding to prevent false sharing. Provide a clean, robust implementation with brief comments.
+
+
+### Category: math (math_512)
+A standard deck of 52 playing cards is thoroughly shuffled. Cards are dealt one by one without replacement. Let X be the number of cards dealt up to and including the first Ace, and let Y be the number of cards dealt up to and including the second Ace. Compute the exact expected values E[X] and E[Y], the variance Var(X), and the covariance Cov(X, Y). Show your step-by-step mathematical reasoning clearly.
+
+
+### Category: summary (summary_512)
+以下の架空の次世代分散データベースシステム『AetherDB』のアーキテクチャ概要を精読し、1. アーキテクチャの中核となる革新技術（3点）
+2. トランザクション分離レベルと障害耐性メカニズム
+3. 従来の分散データベース（Spanner / CockroachDB 等）に対する優位性と技術的トレードオフ
+を日本語で箇条書きかつ厳密に要約し、最後に指定の JSON スキーマで構造化出力してください。
+
+【AetherDB 技術仕様抜粋】
+AetherDB は、RDMA (Remote Direct Memory Access) と CXL 3.0 メモリプーリングを前提に設計された超低遅延分散トランザクションエンジンである。従来の 2相コミット (2PC) のボトルネックを解消するため、論理クロックとハードウェア分散タイムスタンプ（Time-of-Flight 同期）を融合した Non-Blocking Hybrid Concurrency Control (NB-HCC) を採用している。ストレージ層は LSM-tree と Bw-tree のハイブリッド構造を持ち、NVMe-oF 上で 3重レプリケーションをゼロコピー転送で維持する。障害検出は Gossip プロトコルと eBPF によるカーネル内高速ハートビートを併用し、フェイルオーバー時間は 50ms 未満を達成している。

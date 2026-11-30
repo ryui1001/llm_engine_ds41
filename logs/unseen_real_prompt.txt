@@ -1,0 +1,177 @@
+### Task 1: Explain the tensor split logic in this C++ code:
+```cpp
+    prec_policy.load(ml, *this);
+}
+
+bool llama_model_base::load_tensors(llama_model_loader & ml) {
+    const auto & split_mode   = params.split_mode;
+    const bool use_mlock      = params.load_mode == LLAMA_LOAD_MODE_MLOCK || params.load_mode == LLAMA_LOAD_MODE_MMAP_MLOCK;
+    const auto & tensor_split = params.tensor_split;
+
+    const int n_layer_all = hparams.n_layer_all;
+    const int n_gpu_layers = this->n_gpu_layers();
+
+    const bool use_mmap_buffer = true;
+
+    this->ml = &ml; // to be used by create_tensor() and load_arch_tensors()
+
+    if (ml.use_mmap && params.load_mode == LLAMA_LOAD_MODE_AUTO) {
+        for (const auto & dev : devices) {
+            ggml_backend_dev_props props;
+            ggml_backend_dev_get_props(dev.dev, &props);
+            if (!props.caps.mmap_support) {
+                ml.use_mmap = false;
+                break;
+            }
+        }
+    }
+
+    // resolve AUTO on systems without mmap support (e.g. iGPUs): fall back to OFF unless mmap is in use; see #28160, #31943
+    if (ml.lazy.mode == LLAMA_LAZY_MODE_AUTO && !ml.use_mmap) {
+        for (const auto & dev : devices) {
+            ggml_backend_dev_props props;
+            ggml_backend_dev_get_props(dev.dev, &props);
+            if (!props.caps.mmap_support) {
+                ml.lazy.mode = LLAMA_LAZY_MODE_OFF;
+                break;
+            }
+        }
+    }
+
+    const char * load_mode_name = params.load_mode == LLAMA_LOAD_MODE_AUTO
+        ? llama_load_mode_name(ml.use_mmap ? LLAMA_LOAD_MODE_MMAP : LLAMA_LOAD_MODE_NONE)
+        : llama_load_mode_name(params.load_mode);
+
+    LLAMA_LOG_INFO("%s: loading model tensors, this can take a while... (load_mode = %s)\n",
+        __func__, load_mode_name);
+
+    // build a list of buffer types for the CPU and GPU devices
+    pimpl->cpu_buft_list = make_cpu_buft_list(devices, params.use_extra_bufts, params.no_host);
+    for (const auto & dev : devices) {
+        buft_list_t buft_list = make_gpu_buft_list(dev.dev, split_mode, tensor_split);
+        // add CPU buffer types as a fallback
+        buft_list.insert(buft_list.end(), pimpl->cpu_buft_list.begin(), pimpl->cpu_buft_list.end());
+        pimpl->gpu_buft_list.emplace(dev.dev, std::move(buft_list));
+    }
+
+    ggml_backend_dev_t cpu_dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
+    if (cpu_dev == nullptr) {
+        throw std::runtime_error(format("%s: no CPU backend found", __func__));
+    }
+
+    // calculate the split points
+    bool all_zero = tensor_split == nullptr || std::all_of(tensor_split, tensor_split + n_devices(), [](float x) { return x == 0.0f; });
+    std::vector<float> splits(n_devices());
+    if (all_zero) {
+        // default split, by free memory
+        for (size_t i = 0; i < n_devices(); ++i) {
+            ggml_backend_dev_t dev = devices[i].dev;
+            size_t total;
+            size_t free;
+            ggml_backend_dev_memory(dev, &free, &total);
+
+            // devices can return 0 bytes for free and total memory if they do not
+            // have any to report. in this case, we will use the host memory as a fallback
+            // fixes: https://github.com/ggml-org/llama.cpp/issues/18577
+            if (free == 0 && total == 0) {
+                ggml_backend_dev_memory(cpu_dev, &free, &total);
+            }
+            splits[i] = free;
+        }
+    } else {
+        std::copy(tensor_split, tensor_split + n_devices(), splits.begin());
+    }
+
+    // sum and normalize the splits to get the split points
+    float split_sum = 0.0f;
+    for (size_t i = 0; i < n_devices(); ++i) {
+        split_sum += splits[i];
+        splits[i] = split_sum;
+    }
+    for (size_t i = 0; i < n_devices(); ++i) {
+        splits[i] = split_sum != 0.0f ? splits[i] / split_sum : float(i + 1) / n_devices();
+    }
+
+    const int i_gpu_start = std::max(n_layer_all + 1 - n_gpu_layers, 0);
+    const int act_gpu_layers = devices.empty() ? 0 : std::min(n_gpu_layers, n_layer_all + 1);
+    auto get_layer_buft_list = [&](int il) -> llama_model::impl::layer_dev {
+        const bool is_swa = il < n_layer_all && hparams.is_swa(il);
+        if (il < i_gpu_start || (il - i_gpu_start) >= act_gpu_layers) {
+            LLAMA_LOG_DEBUG("load_tensors: layer %3d assigned to device %s, is_swa = %d\n", il, ggml_backend_dev_name(cpu_dev), is_swa);
+            return {cpu_dev, &pimpl->cpu_buft_list};
+        }
+
+```
+
+
+### Task 2: 以下の技術メモを3点に要約し、改善案を提示してください:
+# Phase 2 Step 2-0: ボトルネック時間分解プロファイリング & コード調査記録
+
+- **計測日時**: 2026-11-27
+- **計測スクリプト**: [`scripts/profile_step2_0.sh`](../scripts/profile_step2_0.sh)
+- **計測パッチ**: [`patches/step2_0_profiler.patch`](../patches/step2_0_profiler.patch)（`DS41_PROFILE=1` 時のみ `ggml_backend_sched_compute_splits` 内でバックエンド・オペレータ単位を計測）
+- **計測対象条件**: `DeepSeek-V4.1-Flash-1017-UD-IQ1_M` / `numactl --interleave=all` / `-ngl 30 -ts 42,46,22 -c 4096 -fa on --temp 0`
+
+---
+
+## 1. 1トークン生成（約 335 ms）の厳密な時間分解
+
+最後の 15 デコードステップの平均値（`splits=10`）：
+
+| 分解項目 | 対象処理 | 平均時間 (ms/tok) | 全体比 (%) | 備考 |
+| :--- | :--- | :---: | :---: | :--- |
+| **① GPU (30層)** | CUDA0 / CUDA1 / CUDA2 での 30層計算 | **18.53 ms** | **5.5%** | 3GPU 合計でも全体の 1/18 未満 |
+| **② CPU 非 MoE (10層)** | CPU 10層の Attention / KV / Router / Shared Expert / Dense / Norm | **47.42 ms** | **14.1%** | これを GPU へ逃がすだけで大幅短縮可能 |
+| **③ CPU MoE Routed Expert (10層)** | `ffn_.*_exps` の `IQ1_M` 展開＋`MUL_MAT_ID` GEMV | **267.50 ms** | **79.7%** | **最大の支配的ボトルネック** |
+| **④ Engram 参照** | `per_layer_token_embd.weight` (`GET_ROWS`, `IQ4_NL`) | **0.21 ms** | **0.1%** | ハッシュ参照自体は極短（ただしキャッシュ圧迫あり） |
+| **⑤ Sync / Copy** | バックエンド間イベント同期・ホスト/デバイス間テンソルコピー | **1.49 ms** | **0.4%** | — |
+| **合計** | **1 デコードステップ** | **335.61 ms** | **100.0%** | **約 2.98 〜 3.05 tok/s** |
+
+### アムダールの法則からの示唆
+- **CPU 側合計（②＋③）＝ `314.92 ms`（全体の 93.8%）** が完全な律速要因。
+- 特に **② CPU 非 MoE (`47.42 ms`)** は全 40 層合計でも重みサイズがわずか **`6.34 GB`** しかないため、Step 2-1 で全 40 層の非 MoE 部を 100% GPU 常駐化すれば即座にゼロ付近へ圧縮可能。
+- 残る **③ CPU MoE Routed Expert (`267.50 ms`, 79.7%)** を、Step 2-1（逃がす層の最小化・NUMA/スレッド・DSpark バッチ検証）および Step 2-2（エキスパート単位 CPU/GPU 非同期並列）で潰すことが最優先課題。
+
+---
+
+## 2. ページフォールト・RAM 飽和・SSD I/O 実測
+
+`vmstat 1`、`/proc/<pid>/stat`、`/proc/diskstats` による同時計測結果：
+
+- **累積ページフォールト**: `minflt = 1,998,128`, `majflt = 176,160`
+- **総 NVMe 読込量**: `131,346.80 MB`（約 128.3 GB）
+- **デコード中の `vmstat` 観測値（モデルロード完了後）**:
+  - `free` RAM: 約 `505 〜 614 MB` まで枯渇
+  - Page `cache`: 約 `120.8 GB` で飽和張り付き
+  - `bi`（SSD ブロック読込）: デコード中も **毎秒 `111 〜 167 MB/s`** の再読込が継続発生
+  - `si` / `so`（スワップ）: `swpd` が `5.76 GB → 5.92 GB` へ増加（スラッシングの兆候）
+  - CPU 使用率: `us ≈ 47〜49%`, `id ≈ 48〜50%`, `wa ≈ 1〜6%`（24 スレッド程度しか有効活用されていない）
+
+**原因**: 128 GB RAM 上で Engram (`110.6 GB`) のページキャッシュと CPU 側 10 層分の重み（約 `38 GB`）が競合し、互いのページを追い出し合って SSD からの再読込が発生している。
+
+---
+
+## 3. `UD-IQ1_M` テンソル構造調査（GGUF 実測）
+
+GGUF ヘッダ（シャード 2〜5）から抽出した層別サイズ内訳：
+
+- **Non-block テンソル** (`token_embd.weight`, `output.weight` 等): **`1.25 GB`**
+- **Non-MoE テンソル（全 40 層合計）**: **`6.34 GB`**（1 層あたり `0.140 〜 0.282 GB`）
+- **MoE Routed Expert (`ffn_{gate,up,down}_exps.weight`, 全 40 層合計)**: **`132.21 GB`**
+  - **前半 20 層（Causal Encoder: `blk.0〜19`）**: 1 層あたり **`2.654 〜 2.937 GB`**
+  - **後半 20 層（Decoder: `blk.20〜39`）**: 1 層あたり **`3.787 〜 3.928 GB`**（前半より約 45% 大容量）
+- **Engram テーブル (`per_layer_token_embd.weight`, `IQ4_NL`)**: **`110.60 GB`**
+
+**重要な発見**:
+非 MoE 全体（`6.34 + 1.25 = 7.59 GB`）を 100% GPU に載せても、約 110 GB の重み用 VRAM のうち残り **~102 GB** を MoE Exps に充てられる。前半 20 層（Encoder）は 1 層あたり約 2.65 GB と軽量なため、CPU へ逃がす層を「前半側」にするか「後半側」にするかで VRAM に収まる層数と CPU 転送量が大きく変わる。
+
+---
+
+## 4. `llama.cpp` 現行ビルドの対応状況調査
+
+1. **`--split-mode tensor` (`-sm tensor`)**:
+   - `src/llama-arch.cpp` (`llm_arch_supports_sm_tensor`) および `src/llama-model.cpp` (`llama_meta_device_get_split_state`) で `LLM_ARCH_DEEPSEEK41` は**対応済み**。`UD-IQ1_M` に `prism.hadamard` は含まれていないため制限にも引っかからない。
+   - ただしデフォルトで GPU 0/1/2 の全 3 枚を対象にすると均等分割により RTX 3090 (24GB) へ `32,653 MiB` を割り当てようとして OOM になる（`ggml-backend-meta.cpp:1871`）。Step 2-3 で `--device CUDA0,CUDA1`（A6000 × 2 のみ）に限定する根
+
+
+### Task 3: Prove that for any positive definite symmetric matrix A of size n x n, all eigenvalues of A are strictly positive, and derive the condition number in terms of its largest and smallest eigenvalues. Then solve the 2D heat equation with Dirichlet boundary conditions.

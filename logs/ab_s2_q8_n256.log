@@ -1,0 +1,143 @@
+0.00.559.311 I srv  llama_server: initializing ...
+0.00.559.328 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.561.523 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.569.247 I srv    load_model: loading model 'models/UD-IQ1_M/DeepSeek-V4.1-Flash-1017-UD-IQ1_M-00001-of-00005.gguf'
+0.00.569.450 W common_fit_params: failed to fit params to free device memory: llama_params_fit is not implemented for SPLIT_MODE_TENSOR, abort
+0.01.105.873 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.01.105.951 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.09.605.015 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+[DS41-HYBRID-MOE] Initialized: layers=40, gpu_experts=256/384, threads=32, mailbox=0x7275da600000
+[DS41-RAM-GUARD] CPU MoE plan: n_cpu=128/layer, qtype=iq1_s, estimated=32.96 GiB (limit=95.00 GiB)
+[DS41-HYBRID-MOE] Prefaulting 41.04 GiB (15360 chunks) of CPU MoE weights into RAM...
+[DS41-HYBRID-MOE] Prefault complete: 41.04 GiB in 21.42s (2.06 GB/s). All SSD page faults eliminated.
+1.09.618.339 W NCCL not compiled in; falling back to internal AllReduce.  Recompile with -DGGML_CUDA_NCCL=ON for best multi-GPU performance.
+/home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/ggml/src/ggml-backend-meta.cpp:1813: GGML_ASSERT(bufs.back() != nullptr) failed
+1.09.827.137 E ggml_backend_cuda_buffer_type_alloc_buffer: allocating 2346.82 MiB on device 0: cudaMalloc failed: out of memory
+⚠️ warning: The current terminal doesn't support styling.  Styled output might not appear as expected.
+[New LWP 1119387]
+[New LWP 1119386]
+[New LWP 1119385]
+[New LWP 1119384]
+[New LWP 1119383]
+[New LWP 1119382]
+[New LWP 1119381]
+[New LWP 1119380]
+[New LWP 1119379]
+[New LWP 1119378]
+[New LWP 1119377]
+[New LWP 1119376]
+[New LWP 1119375]
+[New LWP 1119374]
+[New LWP 1119373]
+[New LWP 1119372]
+[New LWP 1119371]
+[New LWP 1119370]
+[New LWP 1119369]
+[New LWP 1119368]
+[New LWP 1119367]
+[New LWP 1119366]
+[New LWP 1119365]
+[New LWP 1119364]
+[New LWP 1119363]
+[New LWP 1119362]
+[New LWP 1119361]
+[New LWP 1119360]
+[New LWP 1119359]
+[New LWP 1119358]
+[New LWP 1119357]
+[New LWP 1119356]
+[New LWP 1119322]
+[New LWP 1119321]
+[New LWP 1119320]
+[New LWP 1119318]
+[New LWP 1119317]
+[New LWP 1119316]
+[New LWP 1119315]
+[New LWP 1119314]
+[New LWP 1119313]
+[New LWP 1119312]
+[New LWP 1119311]
+[New LWP 1119310]
+[New LWP 1119309]
+[New LWP 1119308]
+[New LWP 1119307]
+[New LWP 1119306]
+[New LWP 1119305]
+[New LWP 1119304]
+[New LWP 1119303]
+[New LWP 1119302]
+[New LWP 1119301]
+[New LWP 1119300]
+[New LWP 1119299]
+[New LWP 1119298]
+[New LWP 1119297]
+[New LWP 1119296]
+[New LWP 1119295]
+[New LWP 1119294]
+[New LWP 1119293]
+[New LWP 1119292]
+[New LWP 1119291]
+[New LWP 1119290]
+[New LWP 1119289]
+[New LWP 1119288]
+[New LWP 1119287]
+[New LWP 1119286]
+[New LWP 1119285]
+[New LWP 1119284]
+[New LWP 1119283]
+[New LWP 1119282]
+[New LWP 1119281]
+[New LWP 1119280]
+[New LWP 1119279]
+[New LWP 1119278]
+[New LWP 1119277]
+[New LWP 1119276]
+[New LWP 1119275]
+[New LWP 1119274]
+[New LWP 1119273]
+[New LWP 1119272]
+[New LWP 1119271]
+[New LWP 1119270]
+[New LWP 1119269]
+[New LWP 1119257]
+[New LWP 1119256]
+[New LWP 1119255]
+
+This GDB supports auto-downloading debuginfo from the following URLs:
+  <https://debuginfod.ubuntu.com>
+Enable debuginfod for this session? (y or [n]) [answered N; input not from terminal]
+Debuginfod has been disabled.
+To make this setting permanent, add 'set debuginfod enabled off' to .gdbinit.
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/usr/lib/x86_64-linux-gnu/libthread_db.so.1".
+__syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+⚠️ warning: 56	../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S: そのようなファイルやディレクトリはありません
+#0  __syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+56	in ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S
+#1  0x00007276764a035c in __internal_syscall_cancel (a1=<optimized out>, a2=<optimized out>, a3=<optimized out>, a4=<optimized out>, a5=0, a6=0, nr=61) at ./nptl/cancellation.c:49
+⚠️ warning: 49	./nptl/cancellation.c: そのようなファイルやディレクトリはありません
+#2  __syscall_cancel (a1=<optimized out>, a2=<optimized out>, a3=<optimized out>, a4=<optimized out>, a5=a5@entry=0, a6=a6@entry=0, nr=61) at ./nptl/cancellation.c:75
+75	in ./nptl/cancellation.c
+#3  0x000072767651ca8f in __GI___wait4 (pid=<optimized out>, stat_loc=<optimized out>, options=<optimized out>, usage=<optimized out>) at ../sysdeps/unix/sysv/linux/wait4.c:30
+⚠️ warning: 30	../sysdeps/unix/sysv/linux/wait4.c: そのようなファイルやディレクトリはありません
+#4  0x0000727676b346e3 in ggml_print_backtrace () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libggml-base.so.1
+#5  0x0000727676b34896 in ggml_abort () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libggml-base.so.1
+#6  0x0000727676b6c7c4 in ggml_backend_meta_buffer_type_alloc_buffer(ggml_backend_buffer_type*, unsigned long) () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libggml-base.so.1
+#7  0x0000727676b4bb15 in ggml_gallocr_reserve_n_impl () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libggml-base.so.1
+#8  0x0000727676b5529b in ggml_backend_sched_reserve () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libggml-base.so.1
+#9  0x00007276756a0924 in llama_context::graph_reserve(unsigned int, unsigned int, unsigned int, llama_memory_context_i const*, bool, unsigned long*) () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libllama.so.1
+#10 0x00007276756a2661 in llama_context::sched_reserve() () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libllama.so.1
+#11 0x00007276756a4cb0 in llama_context::llama_context(llama_model const&, llama_context_params) () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libllama.so.1
+#12 0x00007276756a5c14 in llama_init_from_model () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libllama.so.1
+#13 0x00007276760cce9c in common_init_result::common_init_result(common_params&, bool) () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libllama-common.so.1
+#14 0x00007276760cf23e in common_init_from_params(common_params&, bool) () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libllama-common.so.1
+#15 0x0000727676e05676 in server_context_impl::load_model(common_params&) () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libllama-server-impl.so
+#16 0x0000727676d03eca in server_run_instance(common_params&, server_role&, common_models_handler&, server_run_opts const&) () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libllama-server-impl.so
+#17 0x0000727676d0bde3 in server_run(common_params&, int, char**, server_role&, server_run_opts const&) () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libllama-server-impl.so
+#18 0x0000727676d102b7 in llama_server(int, char**) () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libllama-server-impl.so
+#19 0x000072767642a601 in __libc_start_call_main (main=main@entry=0x62de4fe2f330 <main>, argc=argc@entry=33, argv=argv@entry=0x7ffeade569f8) at ../sysdeps/nptl/libc_start_call_main.h:59
+⚠️ warning: 59	../sysdeps/nptl/libc_start_call_main.h: そのようなファイルやディレクトリはありません
+#20 0x000072767642a718 in __libc_start_main_impl (main=0x62de4fe2f330 <main>, argc=33, argv=0x7ffeade569f8, init=<optimized out>, fini=<optimized out>, rtld_fini=<optimized out>, stack_end=0x7ffeade569e8) at ../csu/libc-start.c:360
+⚠️ warning: 360	../csu/libc-start.c: そのようなファイルやディレクトリはありません
+#21 0x000062de4fe2f365 in _start ()
+[Inferior 1 (process 1119253) detached]

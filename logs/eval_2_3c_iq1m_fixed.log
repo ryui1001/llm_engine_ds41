@@ -1,0 +1,738 @@
+0.00.567.946 I srv  llama_server: initializing ...
+0.00.567.963 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.570.153 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.577.891 I srv    load_model: loading model 'models/UD-IQ1_M/DeepSeek-V4.1-Flash-1017-UD-IQ1_M-00001-of-00005.gguf'
+0.01.432.323 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.01.432.375 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.05.034.817 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.07.937.390 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.09.470.715 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+[DS41-HYBRID-MOE] Initialized: layers=40, gpu_experts=248/384, threads=32, mailbox=0x7cffbe000000
+[DS41-RAM-GUARD] CPU MoE plan: n_cpu=136/layer, qtype=iq1_s, estimated=35.02 GiB (limit=95.00 GiB)
+3.03.881.168 W resolve_fused_ops: layer 17 is assigned to device CUDA1 but fused DeepSeek V4 HC pre is assigned to device CUDA0 (usually due to missing support)
+3.03.881.174 W resolve_fused_ops: fused DeepSeek V4 HC pre not supported, set to disabled
+3.03.985.670 I cmn          init: llama threadpool init, n_threads = 8
+[DS41_PROFILE] splits=8 total_ms=435.94 gpu_ms=431.80 cpu_non_moe_ms=1.62 cpu_moe_exps_ms=0.00 engram_ms=0.47 sync_copy_ms=2.03
+[DS41_PROFILE] splits=8 total_ms=88.70 gpu_ms=87.68 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.27 sync_copy_ms=0.72
+3.04.526.169 I srv    load_model: initializing, n_slots = 4, n_ctx_slot = 4096, kv_unified = 'true'
+3.04.609.515 W srv          init: chat template supports preserving reasoning, it is enabled by default (may use more tokens, disable via --no-reasoning-preserve)
+3.04.609.669 I srv  server_run_i: model loaded
+3.04.610.099 I srv  server_on_li: listening on http://127.0.0.1:8082
+3.05.452.992 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+3.05.453.067 I slot launch_slot_: id  0 | task 0 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=188.88 gpu_ms=185.96 cpu_non_moe_ms=1.21 cpu_moe_exps_ms=0.00 engram_ms=0.91 sync_copy_ms=0.78
+3.05.656.370 I slot print_timing: id  0 | task 0 | prompt eval time =     199.81 ms /     3 tokens (   66.60 ms per token,    15.01 tokens per second)
+3.05.656.381 I slot print_timing: id  0 | task 0 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.05.656.382 I slot print_timing: id  0 | task 0 |       total time =     199.81 ms /     4 tokens
+3.05.656.389 I slot print_timing: id  0 | task 0 |    graphs reused =          1
+3.05.656.390 I slot print_timing: id  0 | task 0 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.05.656.425 I slot      release: id  0 | task 0 | stop processing: n_tokens = 3, truncated = 0
+3.05.660.277 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.750 (> 0.100 thold), f_keep = 1.000
+3.05.660.321 I slot launch_slot_: id  0 | task 2 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=58.08 gpu_ms=56.76 cpu_non_moe_ms=0.39 cpu_moe_exps_ms=0.00 engram_ms=0.21 sync_copy_ms=0.70
+3.05.733.074 I slot print_timing: id  0 | task 2 | prompt eval time =      69.85 ms /     1 tokens (   69.85 ms per token,    14.32 tokens per second)
+3.05.733.081 I slot print_timing: id  0 | task 2 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.05.733.082 I slot print_timing: id  0 | task 2 |       total time =      69.85 ms /     2 tokens
+3.05.733.084 I slot print_timing: id  0 | task 2 |    graphs reused =          1
+3.05.733.084 I slot print_timing: id  0 | task 2 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.05.733.103 I slot      release: id  0 | task 2 | stop processing: n_tokens = 4, truncated = 0
+3.05.735.986 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.800 (> 0.100 thold), f_keep = 1.000
+3.05.736.019 I slot launch_slot_: id  0 | task 4 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=63.26 gpu_ms=62.12 cpu_non_moe_ms=0.31 cpu_moe_exps_ms=0.00 engram_ms=0.17 sync_copy_ms=0.65
+3.05.804.332 I slot print_timing: id  0 | task 4 | prompt eval time =      65.65 ms /     1 tokens (   65.65 ms per token,    15.23 tokens per second)
+3.05.804.340 I slot print_timing: id  0 | task 4 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.05.804.341 I slot print_timing: id  0 | task 4 |       total time =      65.66 ms /     2 tokens
+3.05.804.343 I slot print_timing: id  0 | task 4 |    graphs reused =          2
+3.05.804.344 I slot print_timing: id  0 | task 4 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.05.804.368 I slot      release: id  0 | task 4 | stop processing: n_tokens = 5, truncated = 0
+3.05.807.251 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.833 (> 0.100 thold), f_keep = 1.000
+3.05.807.286 I slot launch_slot_: id  0 | task 6 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=45.71 gpu_ms=44.75 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.30 sync_copy_ms=0.63
+3.05.857.315 I slot print_timing: id  0 | task 6 | prompt eval time =      47.38 ms /     1 tokens (   47.38 ms per token,    21.11 tokens per second)
+3.05.857.321 I slot print_timing: id  0 | task 6 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.05.857.322 I slot print_timing: id  0 | task 6 |       total time =      47.38 ms /     2 tokens
+3.05.857.324 I slot print_timing: id  0 | task 6 |    graphs reused =          3
+3.05.857.324 I slot print_timing: id  0 | task 6 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.05.857.342 I slot      release: id  0 | task 6 | stop processing: n_tokens = 6, truncated = 0
+3.05.859.899 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.857 (> 0.100 thold), f_keep = 1.000
+3.05.859.931 I slot launch_slot_: id  0 | task 8 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=51.66 gpu_ms=50.25 cpu_non_moe_ms=0.49 cpu_moe_exps_ms=0.00 engram_ms=0.19 sync_copy_ms=0.71
+3.05.914.910 I slot print_timing: id  0 | task 8 | prompt eval time =      53.10 ms /     1 tokens (   53.10 ms per token,    18.83 tokens per second)
+3.05.914.915 I slot print_timing: id  0 | task 8 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.05.914.916 I slot print_timing: id  0 | task 8 |       total time =      53.10 ms /     2 tokens
+3.05.914.918 I slot print_timing: id  0 | task 8 |    graphs reused =          4
+3.05.914.919 I slot print_timing: id  0 | task 8 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.05.914.940 I slot      release: id  0 | task 8 | stop processing: n_tokens = 7, truncated = 0
+3.05.917.169 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.875 (> 0.100 thold), f_keep = 1.000
+3.05.917.531 I slot launch_slot_: id  0 | task 10 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=46.64 gpu_ms=45.67 cpu_non_moe_ms=0.02 cpu_moe_exps_ms=0.00 engram_ms=0.23 sync_copy_ms=0.71
+3.05.969.197 I slot print_timing: id  0 | task 10 | prompt eval time =      49.20 ms /     1 tokens (   49.20 ms per token,    20.33 tokens per second)
+3.05.969.207 I slot print_timing: id  0 | task 10 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.05.969.208 I slot print_timing: id  0 | task 10 |       total time =      49.20 ms /     2 tokens
+3.05.969.209 I slot print_timing: id  0 | task 10 |    graphs reused =          5
+3.05.969.210 I slot print_timing: id  0 | task 10 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.05.969.229 I slot      release: id  0 | task 10 | stop processing: n_tokens = 8, truncated = 0
+3.05.971.552 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.889 (> 0.100 thold), f_keep = 1.000
+3.05.971.585 I slot launch_slot_: id  0 | task 12 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=32.78 gpu_ms=31.67 cpu_non_moe_ms=0.34 cpu_moe_exps_ms=0.00 engram_ms=0.19 sync_copy_ms=0.59
+3.06.007.768 I slot print_timing: id  0 | task 12 | prompt eval time =      34.34 ms /     1 tokens (   34.34 ms per token,    29.12 tokens per second)
+3.06.007.782 I slot print_timing: id  0 | task 12 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.06.007.783 I slot print_timing: id  0 | task 12 |       total time =      34.34 ms /     2 tokens
+3.06.007.784 I slot print_timing: id  0 | task 12 |    graphs reused =          6
+3.06.007.785 I slot print_timing: id  0 | task 12 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.06.007.801 I slot      release: id  0 | task 12 | stop processing: n_tokens = 9, truncated = 0
+3.06.010.373 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.900 (> 0.100 thold), f_keep = 1.000
+3.06.010.402 I slot launch_slot_: id  0 | task 14 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=42.95 gpu_ms=41.81 cpu_non_moe_ms=0.33 cpu_moe_exps_ms=0.00 engram_ms=0.17 sync_copy_ms=0.63
+3.06.057.448 I slot print_timing: id  0 | task 14 | prompt eval time =      44.53 ms /     1 tokens (   44.53 ms per token,    22.46 tokens per second)
+3.06.057.456 I slot print_timing: id  0 | task 14 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.06.057.457 I slot print_timing: id  0 | task 14 |       total time =      44.53 ms /     2 tokens
+3.06.057.458 I slot print_timing: id  0 | task 14 |    graphs reused =          7
+3.06.057.459 I slot print_timing: id  0 | task 14 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.06.057.482 I slot      release: id  0 | task 14 | stop processing: n_tokens = 10, truncated = 0
+3.06.059.815 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.909 (> 0.100 thold), f_keep = 1.000
+3.06.059.850 I slot launch_slot_: id  0 | task 16 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=42.89 gpu_ms=41.49 cpu_non_moe_ms=0.53 cpu_moe_exps_ms=0.00 engram_ms=0.20 sync_copy_ms=0.66
+3.06.106.144 I slot print_timing: id  0 | task 16 | prompt eval time =      44.49 ms /     1 tokens (   44.49 ms per token,    22.47 tokens per second)
+3.06.106.149 I slot print_timing: id  0 | task 16 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.06.106.150 I slot print_timing: id  0 | task 16 |       total time =      44.50 ms /     2 tokens
+3.06.106.151 I slot print_timing: id  0 | task 16 |    graphs reused =          8
+3.06.106.152 I slot print_timing: id  0 | task 16 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.06.106.168 I slot      release: id  0 | task 16 | stop processing: n_tokens = 11, truncated = 0
+3.06.108.923 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.917 (> 0.100 thold), f_keep = 1.000
+3.06.108.954 I slot launch_slot_: id  0 | task 18 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=46.38 gpu_ms=45.21 cpu_non_moe_ms=0.37 cpu_moe_exps_ms=0.00 engram_ms=0.17 sync_copy_ms=0.61
+3.06.159.214 I slot print_timing: id  0 | task 18 | prompt eval time =      47.83 ms /     1 tokens (   47.83 ms per token,    20.91 tokens per second)
+3.06.159.219 I slot print_timing: id  0 | task 18 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.06.159.220 I slot print_timing: id  0 | task 18 |       total time =      47.83 ms /     2 tokens
+3.06.159.221 I slot print_timing: id  0 | task 18 |    graphs reused =          9
+3.06.159.222 I slot print_timing: id  0 | task 18 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.06.159.238 I slot      release: id  0 | task 18 | stop processing: n_tokens = 12, truncated = 0
+3.06.161.828 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.923 (> 0.100 thold), f_keep = 1.000
+3.06.161.855 I slot launch_slot_: id  0 | task 20 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=73.62 gpu_ms=72.49 cpu_non_moe_ms=0.31 cpu_moe_exps_ms=0.00 engram_ms=0.17 sync_copy_ms=0.64
+3.06.238.924 I slot print_timing: id  0 | task 20 | prompt eval time =      75.34 ms /     1 tokens (   75.34 ms per token,    13.27 tokens per second)
+3.06.238.931 I slot print_timing: id  0 | task 20 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.06.238.933 I slot print_timing: id  0 | task 20 |       total time =      75.34 ms /     2 tokens
+3.06.238.934 I slot print_timing: id  0 | task 20 |    graphs reused =         10
+3.06.238.935 I slot print_timing: id  0 | task 20 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.06.238.962 I slot      release: id  0 | task 20 | stop processing: n_tokens = 13, truncated = 0
+3.06.240.683 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.929 (> 0.100 thold), f_keep = 1.000
+3.06.240.713 I slot launch_slot_: id  0 | task 22 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=41.04 gpu_ms=39.80 cpu_non_moe_ms=0.32 cpu_moe_exps_ms=0.00 engram_ms=0.33 sync_copy_ms=0.58
+3.06.285.515 I slot print_timing: id  0 | task 22 | prompt eval time =      42.70 ms /     1 tokens (   42.70 ms per token,    23.42 tokens per second)
+3.06.285.521 I slot print_timing: id  0 | task 22 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.06.285.522 I slot print_timing: id  0 | task 22 |       total time =      42.70 ms /     2 tokens
+3.06.285.523 I slot print_timing: id  0 | task 22 |    graphs reused =         11
+3.06.285.524 I slot print_timing: id  0 | task 22 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.06.285.542 I slot      release: id  0 | task 22 | stop processing: n_tokens = 14, truncated = 0
+3.06.287.449 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.933 (> 0.100 thold), f_keep = 1.000
+3.06.287.476 I slot launch_slot_: id  0 | task 24 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=45.21 gpu_ms=44.33 cpu_non_moe_ms=0.02 cpu_moe_exps_ms=0.00 engram_ms=0.25 sync_copy_ms=0.61
+3.06.335.933 I slot print_timing: id  0 | task 24 | prompt eval time =      46.70 ms /     1 tokens (   46.70 ms per token,    21.41 tokens per second)
+3.06.335.938 I slot print_timing: id  0 | task 24 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.06.335.939 I slot print_timing: id  0 | task 24 |       total time =      46.70 ms /     2 tokens
+3.06.336.041 I slot print_timing: id  0 | task 24 |    graphs reused =         12
+3.06.336.043 I slot print_timing: id  0 | task 24 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.06.336.061 I slot      release: id  0 | task 24 | stop processing: n_tokens = 15, truncated = 0
+3.06.338.366 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.938 (> 0.100 thold), f_keep = 1.000
+3.06.338.392 I slot launch_slot_: id  0 | task 26 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=32.87 gpu_ms=31.88 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.32 sync_copy_ms=0.65
+3.06.377.727 I slot print_timing: id  0 | task 26 | prompt eval time =      36.33 ms /     1 tokens (   36.33 ms per token,    27.52 tokens per second)
+3.06.377.732 I slot print_timing: id  0 | task 26 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.06.377.734 I slot print_timing: id  0 | task 26 |       total time =      36.33 ms /     2 tokens
+3.06.377.735 I slot print_timing: id  0 | task 26 |    graphs reused =         13
+3.06.377.736 I slot print_timing: id  0 | task 26 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.06.377.755 I slot      release: id  0 | task 26 | stop processing: n_tokens = 16, truncated = 0
+3.06.380.156 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.941 (> 0.100 thold), f_keep = 1.000
+3.06.380.191 I slot launch_slot_: id  0 | task 28 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=43.65 gpu_ms=42.46 cpu_non_moe_ms=0.29 cpu_moe_exps_ms=0.00 engram_ms=0.15 sync_copy_ms=0.73
+3.06.428.040 I slot print_timing: id  0 | task 28 | prompt eval time =      45.37 ms /     1 tokens (   45.37 ms per token,    22.04 tokens per second)
+3.06.428.046 I slot print_timing: id  0 | task 28 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.06.428.328 I slot print_timing: id  0 | task 28 |       total time =      45.37 ms /     2 tokens
+3.06.428.331 I slot print_timing: id  0 | task 28 |    graphs reused =         14
+3.06.428.332 I slot print_timing: id  0 | task 28 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.06.428.353 I slot      release: id  0 | task 28 | stop processing: n_tokens = 17, truncated = 0
+3.06.431.097 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.944 (> 0.100 thold), f_keep = 1.000
+3.06.431.129 I slot launch_slot_: id  0 | task 30 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=48.79 gpu_ms=47.54 cpu_non_moe_ms=0.35 cpu_moe_exps_ms=0.00 engram_ms=0.21 sync_copy_ms=0.67
+3.06.484.782 I slot print_timing: id  0 | task 30 | prompt eval time =      50.62 ms /     1 tokens (   50.62 ms per token,    19.76 tokens per second)
+3.06.484.788 I slot print_timing: id  0 | task 30 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.06.484.789 I slot print_timing: id  0 | task 30 |       total time =      50.62 ms /     2 tokens
+3.06.484.791 I slot print_timing: id  0 | task 30 |    graphs reused =         15
+3.06.484.791 I slot print_timing: id  0 | task 30 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.06.484.812 I slot      release: id  0 | task 30 | stop processing: n_tokens = 18, truncated = 0
+3.06.487.044 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.947 (> 0.100 thold), f_keep = 1.000
+3.06.487.076 I slot launch_slot_: id  0 | task 32 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=42.72 gpu_ms=41.60 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.35 sync_copy_ms=0.75
+3.06.533.550 I slot print_timing: id  0 | task 32 | prompt eval time =      44.40 ms /     1 tokens (   44.40 ms per token,    22.52 tokens per second)
+3.06.533.557 I slot print_timing: id  0 | task 32 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.06.533.558 I slot print_timing: id  0 | task 32 |       total time =      44.40 ms /     2 tokens
+3.06.533.560 I slot print_timing: id  0 | task 32 |    graphs reused =         16
+3.06.533.561 I slot print_timing: id  0 | task 32 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.06.533.587 I slot      release: id  0 | task 32 | stop processing: n_tokens = 19, truncated = 0
+3.06.535.766 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.950 (> 0.100 thold), f_keep = 1.000
+3.06.535.805 I slot launch_slot_: id  0 | task 34 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=53.36 gpu_ms=52.09 cpu_non_moe_ms=0.31 cpu_moe_exps_ms=0.00 engram_ms=0.22 sync_copy_ms=0.74
+3.06.594.299 I slot print_timing: id  0 | task 34 | prompt eval time =      55.15 ms /     1 tokens (   55.15 ms per token,    18.13 tokens per second)
+3.06.594.306 I slot print_timing: id  0 | task 34 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.06.594.307 I slot print_timing: id  0 | task 34 |       total time =      55.15 ms /     2 tokens
+3.06.594.310 I slot print_timing: id  0 | task 34 |    graphs reused =         17
+3.06.594.311 I slot print_timing: id  0 | task 34 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.06.594.333 I slot      release: id  0 | task 34 | stop processing: n_tokens = 20, truncated = 0
+3.06.596.604 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.952 (> 0.100 thold), f_keep = 1.000
+3.06.596.639 I slot launch_slot_: id  0 | task 36 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=56.90 gpu_ms=55.80 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.27 sync_copy_ms=0.81
+3.06.657.540 I slot print_timing: id  0 | task 36 | prompt eval time =      58.76 ms /     1 tokens (   58.76 ms per token,    17.02 tokens per second)
+3.06.657.545 I slot print_timing: id  0 | task 36 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.06.657.546 I slot print_timing: id  0 | task 36 |       total time =      58.77 ms /     2 tokens
+3.06.657.548 I slot print_timing: id  0 | task 36 |    graphs reused =         18
+3.06.657.548 I slot print_timing: id  0 | task 36 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.06.657.568 I slot      release: id  0 | task 36 | stop processing: n_tokens = 21, truncated = 0
+3.06.659.714 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.955 (> 0.100 thold), f_keep = 1.000
+3.06.659.746 I slot launch_slot_: id  0 | task 38 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=47.81 gpu_ms=46.59 cpu_non_moe_ms=0.39 cpu_moe_exps_ms=0.00 engram_ms=0.20 sync_copy_ms=0.61
+3.06.712.263 I slot print_timing: id  0 | task 38 | prompt eval time =      49.51 ms /     1 tokens (   49.51 ms per token,    20.20 tokens per second)
+3.06.712.268 I slot print_timing: id  0 | task 38 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.06.712.269 I slot print_timing: id  0 | task 38 |       total time =      49.52 ms /     2 tokens
+3.06.712.271 I slot print_timing: id  0 | task 38 |    graphs reused =         19
+3.06.712.271 I slot print_timing: id  0 | task 38 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.06.712.292 I slot      release: id  0 | task 38 | stop processing: n_tokens = 22, truncated = 0
+3.06.714.406 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.957 (> 0.100 thold), f_keep = 1.000
+3.06.714.540 I slot launch_slot_: id  0 | task 40 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=41.47 gpu_ms=40.44 cpu_non_moe_ms=0.20 cpu_moe_exps_ms=0.00 engram_ms=0.18 sync_copy_ms=0.64
+3.06.759.801 I slot print_timing: id  0 | task 40 | prompt eval time =      43.19 ms /     1 tokens (   43.19 ms per token,    23.15 tokens per second)
+3.06.759.808 I slot print_timing: id  0 | task 40 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.06.759.809 I slot print_timing: id  0 | task 40 |       total time =      43.19 ms /     2 tokens
+3.06.759.811 I slot print_timing: id  0 | task 40 |    graphs reused =         20
+3.06.759.812 I slot print_timing: id  0 | task 40 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.06.759.836 I slot      release: id  0 | task 40 | stop processing: n_tokens = 23, truncated = 0
+3.06.761.824 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.958 (> 0.100 thold), f_keep = 1.000
+3.06.761.858 I slot launch_slot_: id  0 | task 42 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=43.28 gpu_ms=41.98 cpu_non_moe_ms=0.38 cpu_moe_exps_ms=0.00 engram_ms=0.20 sync_copy_ms=0.70
+3.06.810.064 I slot print_timing: id  0 | task 42 | prompt eval time =      45.22 ms /     1 tokens (   45.22 ms per token,    22.11 tokens per second)
+3.06.810.069 I slot print_timing: id  0 | task 42 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.06.810.070 I slot print_timing: id  0 | task 42 |       total time =      45.22 ms /     2 tokens
+3.06.810.072 I slot print_timing: id  0 | task 42 |    graphs reused =         21
+3.06.810.072 I slot print_timing: id  0 | task 42 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.06.810.096 I slot      release: id  0 | task 42 | stop processing: n_tokens = 24, truncated = 0
+3.06.812.198 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.960 (> 0.100 thold), f_keep = 1.000
+3.06.812.235 I slot launch_slot_: id  0 | task 44 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=50.62 gpu_ms=49.32 cpu_non_moe_ms=0.34 cpu_moe_exps_ms=0.00 engram_ms=0.20 sync_copy_ms=0.74
+3.06.867.134 I slot print_timing: id  0 | task 44 | prompt eval time =      52.56 ms /     1 tokens (   52.56 ms per token,    19.03 tokens per second)
+3.06.867.139 I slot print_timing: id  0 | task 44 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.06.867.140 I slot print_timing: id  0 | task 44 |       total time =      52.56 ms /     2 tokens
+3.06.867.144 I slot print_timing: id  0 | task 44 |    graphs reused =         22
+3.06.867.145 I slot print_timing: id  0 | task 44 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.06.867.167 I slot      release: id  0 | task 44 | stop processing: n_tokens = 25, truncated = 0
+3.06.881.456 I slot       select: id  1 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+3.06.881.489 I slot launch_slot_: id  1 | task 46 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=144.66 gpu_ms=142.66 cpu_non_moe_ms=0.60 cpu_moe_exps_ms=0.00 engram_ms=0.59 sync_copy_ms=0.79
+3.07.042.049 I slot print_timing: id  1 | task 46 | prompt eval time =     156.43 ms /     3 tokens (   52.14 ms per token,    19.18 tokens per second)
+3.07.042.056 I slot print_timing: id  1 | task 46 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.07.042.057 I slot print_timing: id  1 | task 46 |       total time =     156.43 ms /     4 tokens
+3.07.042.058 I slot print_timing: id  1 | task 46 |    graphs reused =         22
+3.07.042.059 I slot print_timing: id  1 | task 46 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.07.042.079 I slot      release: id  1 | task 46 | stop processing: n_tokens = 3, truncated = 0
+3.07.044.741 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.750 (> 0.100 thold), f_keep = 1.000
+3.07.044.786 I slot launch_slot_: id  1 | task 48 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=42.31 gpu_ms=41.33 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.31 sync_copy_ms=0.66
+3.07.099.977 I slot print_timing: id  1 | task 48 | prompt eval time =      52.01 ms /     1 tokens (   52.01 ms per token,    19.23 tokens per second)
+3.07.099.984 I slot print_timing: id  1 | task 48 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.07.099.985 I slot print_timing: id  1 | task 48 |       total time =      52.01 ms /     2 tokens
+3.07.099.987 I slot print_timing: id  1 | task 48 |    graphs reused =         22
+3.07.099.987 I slot print_timing: id  1 | task 48 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.07.100.005 I slot      release: id  1 | task 48 | stop processing: n_tokens = 4, truncated = 0
+3.07.102.267 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.800 (> 0.100 thold), f_keep = 1.000
+3.07.102.304 I slot launch_slot_: id  1 | task 50 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=38.16 gpu_ms=37.29 cpu_non_moe_ms=0.02 cpu_moe_exps_ms=0.00 engram_ms=0.22 sync_copy_ms=0.62
+3.07.143.948 I slot print_timing: id  1 | task 50 | prompt eval time =      39.76 ms /     1 tokens (   39.76 ms per token,    25.15 tokens per second)
+3.07.143.953 I slot print_timing: id  1 | task 50 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.07.143.954 I slot print_timing: id  1 | task 50 |       total time =      39.76 ms /     2 tokens
+3.07.143.955 I slot print_timing: id  1 | task 50 |    graphs reused =         23
+3.07.143.956 I slot print_timing: id  1 | task 50 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.07.143.974 I slot      release: id  1 | task 50 | stop processing: n_tokens = 5, truncated = 0
+3.07.146.577 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.833 (> 0.100 thold), f_keep = 1.000
+3.07.146.607 I slot launch_slot_: id  1 | task 52 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=39.14 gpu_ms=37.96 cpu_non_moe_ms=0.32 cpu_moe_exps_ms=0.00 engram_ms=0.19 sync_copy_ms=0.66
+3.07.189.643 I slot print_timing: id  1 | task 52 | prompt eval time =      40.80 ms /     1 tokens (   40.80 ms per token,    24.51 tokens per second)
+3.07.189.649 I slot print_timing: id  1 | task 52 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.07.189.650 I slot print_timing: id  1 | task 52 |       total time =      40.80 ms /     2 tokens
+3.07.189.651 I slot print_timing: id  1 | task 52 |    graphs reused =         24
+3.07.189.652 I slot print_timing: id  1 | task 52 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.07.189.671 I slot      release: id  1 | task 52 | stop processing: n_tokens = 6, truncated = 0
+3.07.192.043 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.857 (> 0.100 thold), f_keep = 1.000
+3.07.192.076 I slot launch_slot_: id  1 | task 54 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=41.09 gpu_ms=39.92 cpu_non_moe_ms=0.36 cpu_moe_exps_ms=0.00 engram_ms=0.18 sync_copy_ms=0.61
+3.07.236.707 I slot print_timing: id  1 | task 54 | prompt eval time =      42.73 ms /     1 tokens (   42.73 ms per token,    23.40 tokens per second)
+3.07.236.714 I slot print_timing: id  1 | task 54 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.07.236.714 I slot print_timing: id  1 | task 54 |       total time =      42.73 ms /     2 tokens
+3.07.236.873 I slot print_timing: id  1 | task 54 |    graphs reused =         25
+3.07.236.878 I slot print_timing: id  1 | task 54 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.07.236.897 I slot      release: id  1 | task 54 | stop processing: n_tokens = 7, truncated = 0
+3.07.239.394 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.875 (> 0.100 thold), f_keep = 1.000
+3.07.239.426 I slot launch_slot_: id  1 | task 56 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=37.71 gpu_ms=36.83 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.23 sync_copy_ms=0.62
+3.07.281.718 I slot print_timing: id  1 | task 56 | prompt eval time =      40.06 ms /     1 tokens (   40.06 ms per token,    24.96 tokens per second)
+3.07.281.724 I slot print_timing: id  1 | task 56 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.07.281.725 I slot print_timing: id  1 | task 56 |       total time =      40.06 ms /     2 tokens
+3.07.281.727 I slot print_timing: id  1 | task 56 |    graphs reused =         26
+3.07.281.727 I slot print_timing: id  1 | task 56 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.07.281.746 I slot      release: id  1 | task 56 | stop processing: n_tokens = 8, truncated = 0
+3.07.284.204 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.889 (> 0.100 thold), f_keep = 1.000
+3.07.284.268 I slot launch_slot_: id  1 | task 58 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=39.58 gpu_ms=38.42 cpu_non_moe_ms=0.35 cpu_moe_exps_ms=0.00 engram_ms=0.24 sync_copy_ms=0.57
+3.07.327.553 I slot print_timing: id  1 | task 58 | prompt eval time =      41.34 ms /     1 tokens (   41.34 ms per token,    24.19 tokens per second)
+3.07.327.558 I slot print_timing: id  1 | task 58 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.07.327.649 I slot print_timing: id  1 | task 58 |       total time =      41.34 ms /     2 tokens
+3.07.327.652 I slot print_timing: id  1 | task 58 |    graphs reused =         27
+3.07.327.653 I slot print_timing: id  1 | task 58 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.07.327.670 I slot      release: id  1 | task 58 | stop processing: n_tokens = 9, truncated = 0
+3.07.329.239 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.900 (> 0.100 thold), f_keep = 1.000
+3.07.329.268 I slot launch_slot_: id  1 | task 60 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=32.16 gpu_ms=31.26 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.24 sync_copy_ms=0.65
+3.07.364.928 I slot print_timing: id  1 | task 60 | prompt eval time =      33.80 ms /     1 tokens (   33.80 ms per token,    29.59 tokens per second)
+3.07.364.933 I slot print_timing: id  1 | task 60 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.07.364.934 I slot print_timing: id  1 | task 60 |       total time =      33.80 ms /     2 tokens
+3.07.364.935 I slot print_timing: id  1 | task 60 |    graphs reused =         28
+3.07.364.936 I slot print_timing: id  1 | task 60 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.07.364.952 I slot      release: id  1 | task 60 | stop processing: n_tokens = 10, truncated = 0
+3.07.366.429 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.909 (> 0.100 thold), f_keep = 1.000
+3.07.366.456 I slot launch_slot_: id  1 | task 62 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=42.25 gpu_ms=41.40 cpu_non_moe_ms=0.02 cpu_moe_exps_ms=0.00 engram_ms=0.24 sync_copy_ms=0.59
+3.07.411.725 I slot print_timing: id  1 | task 62 | prompt eval time =      43.76 ms /     1 tokens (   43.76 ms per token,    22.85 tokens per second)
+3.07.411.730 I slot print_timing: id  1 | task 62 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.07.411.731 I slot print_timing: id  1 | task 62 |       total time =      43.76 ms /     2 tokens
+3.07.411.732 I slot print_timing: id  1 | task 62 |    graphs reused =         29
+3.07.411.732 I slot print_timing: id  1 | task 62 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.07.411.748 I slot      release: id  1 | task 62 | stop processing: n_tokens = 11, truncated = 0
+3.07.413.278 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.917 (> 0.100 thold), f_keep = 1.000
+3.07.413.305 I slot launch_slot_: id  1 | task 64 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=42.36 gpu_ms=41.24 cpu_non_moe_ms=0.32 cpu_moe_exps_ms=0.00 engram_ms=0.17 sync_copy_ms=0.62
+3.07.459.159 I slot print_timing: id  1 | task 64 | prompt eval time =      43.85 ms /     1 tokens (   43.85 ms per token,    22.80 tokens per second)
+3.07.459.163 I slot print_timing: id  1 | task 64 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.07.459.164 I slot print_timing: id  1 | task 64 |       total time =      43.85 ms /     2 tokens
+3.07.459.166 I slot print_timing: id  1 | task 64 |    graphs reused =         30
+3.07.459.166 I slot print_timing: id  1 | task 64 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.07.459.182 I slot      release: id  1 | task 64 | stop processing: n_tokens = 12, truncated = 0
+3.07.460.697 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.923 (> 0.100 thold), f_keep = 1.000
+3.07.460.725 I slot launch_slot_: id  1 | task 66 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=39.77 gpu_ms=38.67 cpu_non_moe_ms=0.33 cpu_moe_exps_ms=0.00 engram_ms=0.17 sync_copy_ms=0.59
+3.07.503.444 I slot print_timing: id  1 | task 66 | prompt eval time =      41.30 ms /     1 tokens (   41.30 ms per token,    24.21 tokens per second)
+3.07.503.449 I slot print_timing: id  1 | task 66 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.07.503.450 I slot print_timing: id  1 | task 66 |       total time =      41.30 ms /     2 tokens
+3.07.503.451 I slot print_timing: id  1 | task 66 |    graphs reused =         31
+3.07.503.452 I slot print_timing: id  1 | task 66 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.07.503.468 I slot      release: id  1 | task 66 | stop processing: n_tokens = 13, truncated = 0
+3.07.505.669 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.929 (> 0.100 thold), f_keep = 1.000
+3.07.505.699 I slot launch_slot_: id  1 | task 68 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=37.50 gpu_ms=36.66 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.27 sync_copy_ms=0.56
+3.07.546.745 I slot print_timing: id  1 | task 68 | prompt eval time =      39.04 ms /     1 tokens (   39.04 ms per token,    25.61 tokens per second)
+3.07.546.750 I slot print_timing: id  1 | task 68 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.07.546.751 I slot print_timing: id  1 | task 68 |       total time =      39.04 ms /     2 tokens
+3.07.546.752 I slot print_timing: id  1 | task 68 |    graphs reused =         32
+3.07.546.753 I slot print_timing: id  1 | task 68 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.07.546.783 I slot      release: id  1 | task 68 | stop processing: n_tokens = 14, truncated = 0
+3.07.548.707 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.933 (> 0.100 thold), f_keep = 1.000
+3.07.548.737 I slot launch_slot_: id  1 | task 70 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=29.92 gpu_ms=29.12 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.24 sync_copy_ms=0.55
+3.07.581.624 I slot print_timing: id  1 | task 70 | prompt eval time =      31.28 ms /     1 tokens (   31.28 ms per token,    31.97 tokens per second)
+3.07.581.629 I slot print_timing: id  1 | task 70 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.07.581.630 I slot print_timing: id  1 | task 70 |       total time =      31.29 ms /     2 tokens
+3.07.581.631 I slot print_timing: id  1 | task 70 |    graphs reused =         33
+3.07.581.632 I slot print_timing: id  1 | task 70 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.07.581.649 I slot      release: id  1 | task 70 | stop processing: n_tokens = 15, truncated = 0
+3.07.584.493 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.938 (> 0.100 thold), f_keep = 1.000
+3.07.584.526 I slot launch_slot_: id  1 | task 72 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=41.50 gpu_ms=40.56 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.24 sync_copy_ms=0.68
+3.07.630.350 I slot print_timing: id  1 | task 72 | prompt eval time =      43.10 ms /     1 tokens (   43.10 ms per token,    23.20 tokens per second)
+3.07.630.358 I slot print_timing: id  1 | task 72 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.07.630.359 I slot print_timing: id  1 | task 72 |       total time =      43.10 ms /     2 tokens
+3.07.630.360 I slot print_timing: id  1 | task 72 |    graphs reused =         34
+3.07.630.361 I slot print_timing: id  1 | task 72 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.07.630.380 I slot      release: id  1 | task 72 | stop processing: n_tokens = 16, truncated = 0
+3.07.632.953 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.941 (> 0.100 thold), f_keep = 1.000
+3.07.633.074 I slot launch_slot_: id  1 | task 74 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=37.66 gpu_ms=36.44 cpu_non_moe_ms=0.30 cpu_moe_exps_ms=0.00 engram_ms=0.26 sync_copy_ms=0.65
+3.07.674.877 I slot print_timing: id  1 | task 74 | prompt eval time =      39.35 ms /     1 tokens (   39.35 ms per token,    25.41 tokens per second)
+3.07.674.884 I slot print_timing: id  1 | task 74 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.07.674.886 I slot print_timing: id  1 | task 74 |       total time =      39.35 ms /     2 tokens
+3.07.674.888 I slot print_timing: id  1 | task 74 |    graphs reused =         35
+3.07.674.888 I slot print_timing: id  1 | task 74 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.07.674.910 I slot      release: id  1 | task 74 | stop processing: n_tokens = 17, truncated = 0
+3.07.676.897 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.944 (> 0.100 thold), f_keep = 1.000
+3.07.676.927 I slot launch_slot_: id  1 | task 76 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=37.04 gpu_ms=35.72 cpu_non_moe_ms=0.51 cpu_moe_exps_ms=0.00 engram_ms=0.17 sync_copy_ms=0.63
+3.07.717.805 I slot print_timing: id  1 | task 76 | prompt eval time =      38.64 ms /     1 tokens (   38.64 ms per token,    25.88 tokens per second)
+3.07.717.810 I slot print_timing: id  1 | task 76 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.07.717.811 I slot print_timing: id  1 | task 76 |       total time =      38.64 ms /     2 tokens
+3.07.717.813 I slot print_timing: id  1 | task 76 |    graphs reused =         36
+3.07.717.813 I slot print_timing: id  1 | task 76 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.07.717.831 I slot      release: id  1 | task 76 | stop processing: n_tokens = 18, truncated = 0
+3.07.719.967 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.947 (> 0.100 thold), f_keep = 1.000
+3.07.720.023 I slot launch_slot_: id  1 | task 78 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=32.74 gpu_ms=31.78 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.31 sync_copy_ms=0.62
+3.07.756.945 I slot print_timing: id  1 | task 78 | prompt eval time =      34.57 ms /     1 tokens (   34.57 ms per token,    28.93 tokens per second)
+3.07.756.953 I slot print_timing: id  1 | task 78 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.07.756.954 I slot print_timing: id  1 | task 78 |       total time =      34.57 ms /     2 tokens
+3.07.756.955 I slot print_timing: id  1 | task 78 |    graphs reused =         37
+3.07.756.956 I slot print_timing: id  1 | task 78 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.07.756.977 I slot      release: id  1 | task 78 | stop processing: n_tokens = 19, truncated = 0
+3.07.759.199 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.950 (> 0.100 thold), f_keep = 1.000
+3.07.759.229 I slot launch_slot_: id  1 | task 80 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=41.68 gpu_ms=40.35 cpu_non_moe_ms=0.37 cpu_moe_exps_ms=0.00 engram_ms=0.32 sync_copy_ms=0.62
+3.07.805.491 I slot print_timing: id  1 | task 80 | prompt eval time =      43.41 ms /     1 tokens (   43.41 ms per token,    23.04 tokens per second)
+3.07.805.501 I slot print_timing: id  1 | task 80 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.07.805.502 I slot print_timing: id  1 | task 80 |       total time =      43.41 ms /     2 tokens
+3.07.805.503 I slot print_timing: id  1 | task 80 |    graphs reused =         38
+3.07.805.504 I slot print_timing: id  1 | task 80 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.07.805.524 I slot      release: id  1 | task 80 | stop processing: n_tokens = 20, truncated = 0
+3.07.807.553 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.952 (> 0.100 thold), f_keep = 1.000
+3.07.807.587 I slot launch_slot_: id  1 | task 82 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=34.47 gpu_ms=33.60 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.26 sync_copy_ms=0.60
+3.07.845.668 I slot print_timing: id  1 | task 82 | prompt eval time =      36.12 ms /     1 tokens (   36.12 ms per token,    27.69 tokens per second)
+3.07.845.674 I slot print_timing: id  1 | task 82 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.07.845.675 I slot print_timing: id  1 | task 82 |       total time =      36.12 ms /     2 tokens
+3.07.845.676 I slot print_timing: id  1 | task 82 |    graphs reused =         39
+3.07.845.677 I slot print_timing: id  1 | task 82 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.07.845.708 I slot      release: id  1 | task 82 | stop processing: n_tokens = 21, truncated = 0
+3.07.847.554 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.955 (> 0.100 thold), f_keep = 1.000
+3.07.847.583 I slot launch_slot_: id  1 | task 84 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=33.39 gpu_ms=32.52 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.23 sync_copy_ms=0.61
+3.07.885.649 I slot print_timing: id  1 | task 84 | prompt eval time =      35.07 ms /     1 tokens (   35.07 ms per token,    28.52 tokens per second)
+3.07.885.655 I slot print_timing: id  1 | task 84 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.07.885.656 I slot print_timing: id  1 | task 84 |       total time =      35.07 ms /     2 tokens
+3.07.885.658 I slot print_timing: id  1 | task 84 |    graphs reused =         40
+3.07.885.769 I slot print_timing: id  1 | task 84 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.07.885.801 I slot      release: id  1 | task 84 | stop processing: n_tokens = 22, truncated = 0
+3.07.887.937 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.957 (> 0.100 thold), f_keep = 1.000
+3.07.887.973 I slot launch_slot_: id  1 | task 86 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=38.67 gpu_ms=37.81 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.20 sync_copy_ms=0.64
+3.07.930.221 I slot print_timing: id  1 | task 86 | prompt eval time =      40.27 ms /     1 tokens (   40.27 ms per token,    24.83 tokens per second)
+3.07.930.226 I slot print_timing: id  1 | task 86 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.07.930.226 I slot print_timing: id  1 | task 86 |       total time =      40.27 ms /     2 tokens
+3.07.930.228 I slot print_timing: id  1 | task 86 |    graphs reused =         41
+3.07.930.229 I slot print_timing: id  1 | task 86 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.07.930.651 I slot      release: id  1 | task 86 | stop processing: n_tokens = 23, truncated = 0
+3.07.932.039 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.958 (> 0.100 thold), f_keep = 1.000
+3.07.932.070 I slot launch_slot_: id  1 | task 88 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=29.76 gpu_ms=28.82 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.32 sync_copy_ms=0.60
+3.07.966.444 I slot print_timing: id  1 | task 88 | prompt eval time =      31.54 ms /     1 tokens (   31.54 ms per token,    31.70 tokens per second)
+3.07.966.449 I slot print_timing: id  1 | task 88 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.07.966.450 I slot print_timing: id  1 | task 88 |       total time =      31.54 ms /     2 tokens
+3.07.966.561 I slot print_timing: id  1 | task 88 |    graphs reused =         42
+3.07.966.565 I slot print_timing: id  1 | task 88 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.07.966.586 I slot      release: id  1 | task 88 | stop processing: n_tokens = 24, truncated = 0
+3.07.968.194 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.960 (> 0.100 thold), f_keep = 1.000
+3.07.968.228 I slot launch_slot_: id  1 | task 90 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=35.01 gpu_ms=34.11 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.26 sync_copy_ms=0.62
+3.08.007.024 I slot print_timing: id  1 | task 90 | prompt eval time =      36.57 ms /     1 tokens (   36.57 ms per token,    27.34 tokens per second)
+3.08.007.029 I slot print_timing: id  1 | task 90 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.08.007.030 I slot print_timing: id  1 | task 90 |       total time =      36.57 ms /     2 tokens
+3.08.007.032 I slot print_timing: id  1 | task 90 |    graphs reused =         43
+3.08.007.033 I slot print_timing: id  1 | task 90 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.08.007.055 I slot      release: id  1 | task 90 | stop processing: n_tokens = 25, truncated = 0
+3.08.028.732 I slot       select: id  2 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+3.08.028.763 I slot launch_slot_: id  2 | task 92 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=190.38 gpu_ms=188.19 cpu_non_moe_ms=0.93 cpu_moe_exps_ms=0.00 engram_ms=0.51 sync_copy_ms=0.74
+3.08.232.391 I slot print_timing: id  2 | task 92 | prompt eval time =     199.91 ms /     3 tokens (   66.64 ms per token,    15.01 tokens per second)
+3.08.232.398 I slot print_timing: id  2 | task 92 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.08.232.399 I slot print_timing: id  2 | task 92 |       total time =     199.91 ms /     4 tokens
+3.08.232.400 I slot print_timing: id  2 | task 92 |    graphs reused =         43
+3.08.232.401 I slot print_timing: id  2 | task 92 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.08.232.419 I slot      release: id  2 | task 92 | stop processing: n_tokens = 3, truncated = 0
+3.08.234.759 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.750 (> 0.100 thold), f_keep = 1.000
+3.08.234.804 I slot launch_slot_: id  2 | task 94 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=115.77 gpu_ms=114.39 cpu_non_moe_ms=0.38 cpu_moe_exps_ms=0.00 engram_ms=0.18 sync_copy_ms=0.80
+3.08.363.304 I slot print_timing: id  2 | task 94 | prompt eval time =     125.21 ms /     1 tokens (  125.21 ms per token,     7.99 tokens per second)
+3.08.363.310 I slot print_timing: id  2 | task 94 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.08.363.311 I slot print_timing: id  2 | task 94 |       total time =     125.21 ms /     2 tokens
+3.08.363.313 I slot print_timing: id  2 | task 94 |    graphs reused =         43
+3.08.363.314 I slot print_timing: id  2 | task 94 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.08.363.330 I slot      release: id  2 | task 94 | stop processing: n_tokens = 4, truncated = 0
+3.08.365.223 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.800 (> 0.100 thold), f_keep = 1.000
+3.08.365.259 I slot launch_slot_: id  2 | task 96 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=78.44 gpu_ms=77.08 cpu_non_moe_ms=0.40 cpu_moe_exps_ms=0.00 engram_ms=0.20 sync_copy_ms=0.75
+3.08.447.544 I slot print_timing: id  2 | task 96 | prompt eval time =      80.23 ms /     1 tokens (   80.23 ms per token,    12.46 tokens per second)
+3.08.447.551 I slot print_timing: id  2 | task 96 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.08.447.552 I slot print_timing: id  2 | task 96 |       total time =      80.23 ms /     2 tokens
+3.08.447.554 I slot print_timing: id  2 | task 96 |    graphs reused =         44
+3.08.447.555 I slot print_timing: id  2 | task 96 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.08.447.582 I slot      release: id  2 | task 96 | stop processing: n_tokens = 5, truncated = 0
+3.08.449.737 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.833 (> 0.100 thold), f_keep = 1.000
+3.08.449.786 I slot launch_slot_: id  2 | task 98 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=39.71 gpu_ms=38.40 cpu_non_moe_ms=0.38 cpu_moe_exps_ms=0.00 engram_ms=0.20 sync_copy_ms=0.72
+3.08.493.212 I slot print_timing: id  2 | task 98 | prompt eval time =      41.52 ms /     1 tokens (   41.52 ms per token,    24.09 tokens per second)
+3.08.493.219 I slot print_timing: id  2 | task 98 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.08.493.220 I slot print_timing: id  2 | task 98 |       total time =      41.52 ms /     2 tokens
+3.08.493.221 I slot print_timing: id  2 | task 98 |    graphs reused =         45
+3.08.493.222 I slot print_timing: id  2 | task 98 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.08.493.241 I slot      release: id  2 | task 98 | stop processing: n_tokens = 6, truncated = 0
+3.08.495.267 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.857 (> 0.100 thold), f_keep = 1.000
+3.08.495.305 I slot launch_slot_: id  2 | task 100 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=44.56 gpu_ms=43.35 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.47 sync_copy_ms=0.72
+3.08.543.931 I slot print_timing: id  2 | task 100 | prompt eval time =      46.24 ms /     1 tokens (   46.24 ms per token,    21.63 tokens per second)
+3.08.543.937 I slot print_timing: id  2 | task 100 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.08.543.938 I slot print_timing: id  2 | task 100 |       total time =      46.24 ms /     2 tokens
+3.08.543.939 I slot print_timing: id  2 | task 100 |    graphs reused =         46
+3.08.543.940 I slot print_timing: id  2 | task 100 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.08.543.960 I slot      release: id  2 | task 100 | stop processing: n_tokens = 7, truncated = 0
+3.08.546.056 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.875 (> 0.100 thold), f_keep = 1.000
+3.08.546.094 I slot launch_slot_: id  2 | task 102 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=59.49 gpu_ms=58.14 cpu_non_moe_ms=0.44 cpu_moe_exps_ms=0.00 engram_ms=0.20 sync_copy_ms=0.70
+3.08.609.451 I slot print_timing: id  2 | task 102 | prompt eval time =      61.24 ms /     1 tokens (   61.24 ms per token,    16.33 tokens per second)
+3.08.609.461 I slot print_timing: id  2 | task 102 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.08.609.462 I slot print_timing: id  2 | task 102 |       total time =      61.24 ms /     2 tokens
+3.08.609.463 I slot print_timing: id  2 | task 102 |    graphs reused =         47
+3.08.609.464 I slot print_timing: id  2 | task 102 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.08.609.486 I slot      release: id  2 | task 102 | stop processing: n_tokens = 8, truncated = 0
+3.08.611.573 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.889 (> 0.100 thold), f_keep = 1.000
+3.08.611.930 I slot launch_slot_: id  2 | task 104 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=47.68 gpu_ms=46.49 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.50 sync_copy_ms=0.66
+3.08.663.163 I slot print_timing: id  2 | task 104 | prompt eval time =      49.36 ms /     1 tokens (   49.36 ms per token,    20.26 tokens per second)
+3.08.663.169 I slot print_timing: id  2 | task 104 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.08.663.170 I slot print_timing: id  2 | task 104 |       total time =      49.36 ms /     2 tokens
+3.08.663.171 I slot print_timing: id  2 | task 104 |    graphs reused =         48
+3.08.663.172 I slot print_timing: id  2 | task 104 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.08.663.201 I slot      release: id  2 | task 104 | stop processing: n_tokens = 9, truncated = 0
+3.08.665.417 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.900 (> 0.100 thold), f_keep = 1.000
+3.08.665.454 I slot launch_slot_: id  2 | task 106 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=38.60 gpu_ms=37.43 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.47 sync_copy_ms=0.68
+3.08.708.274 I slot print_timing: id  2 | task 106 | prompt eval time =      40.32 ms /     1 tokens (   40.32 ms per token,    24.80 tokens per second)
+3.08.708.283 I slot print_timing: id  2 | task 106 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.08.708.284 I slot print_timing: id  2 | task 106 |       total time =      40.32 ms /     2 tokens
+3.08.708.285 I slot print_timing: id  2 | task 106 |    graphs reused =         49
+3.08.708.286 I slot print_timing: id  2 | task 106 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.08.708.307 I slot      release: id  2 | task 106 | stop processing: n_tokens = 10, truncated = 0
+3.08.710.168 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.909 (> 0.100 thold), f_keep = 1.000
+3.08.710.201 I slot launch_slot_: id  2 | task 108 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=36.99 gpu_ms=35.41 cpu_non_moe_ms=0.59 cpu_moe_exps_ms=0.00 engram_ms=0.19 sync_copy_ms=0.80
+3.08.751.290 I slot print_timing: id  2 | task 108 | prompt eval time =      38.63 ms /     1 tokens (   38.63 ms per token,    25.89 tokens per second)
+3.08.751.297 I slot print_timing: id  2 | task 108 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.08.751.298 I slot print_timing: id  2 | task 108 |       total time =      38.63 ms /     2 tokens
+3.08.751.300 I slot print_timing: id  2 | task 108 |    graphs reused =         50
+3.08.751.301 I slot print_timing: id  2 | task 108 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.08.751.326 I slot      release: id  2 | task 108 | stop processing: n_tokens = 11, truncated = 0
+3.08.753.229 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.917 (> 0.100 thold), f_keep = 1.000
+3.08.753.263 I slot launch_slot_: id  2 | task 110 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=68.08 gpu_ms=66.74 cpu_non_moe_ms=0.37 cpu_moe_exps_ms=0.00 engram_ms=0.20 sync_copy_ms=0.77
+3.08.825.566 I slot print_timing: id  2 | task 110 | prompt eval time =      69.83 ms /     1 tokens (   69.83 ms per token,    14.32 tokens per second)
+3.08.825.574 I slot print_timing: id  2 | task 110 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.08.825.575 I slot print_timing: id  2 | task 110 |       total time =      69.83 ms /     2 tokens
+3.08.825.577 I slot print_timing: id  2 | task 110 |    graphs reused =         51
+3.08.825.578 I slot print_timing: id  2 | task 110 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.08.825.597 I slot      release: id  2 | task 110 | stop processing: n_tokens = 12, truncated = 0
+3.08.827.306 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.923 (> 0.100 thold), f_keep = 1.000
+3.08.827.336 I slot launch_slot_: id  2 | task 112 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=61.48 gpu_ms=60.41 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.31 sync_copy_ms=0.74
+3.08.893.277 I slot print_timing: id  2 | task 112 | prompt eval time =      63.15 ms /     1 tokens (   63.15 ms per token,    15.84 tokens per second)
+3.08.893.283 I slot print_timing: id  2 | task 112 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.08.893.284 I slot print_timing: id  2 | task 112 |       total time =      63.15 ms /     2 tokens
+3.08.893.286 I slot print_timing: id  2 | task 112 |    graphs reused =         52
+3.08.893.286 I slot print_timing: id  2 | task 112 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.08.893.307 I slot      release: id  2 | task 112 | stop processing: n_tokens = 13, truncated = 0
+3.08.894.967 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.929 (> 0.100 thold), f_keep = 1.000
+3.08.894.997 I slot launch_slot_: id  2 | task 114 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=58.93 gpu_ms=57.56 cpu_non_moe_ms=0.43 cpu_moe_exps_ms=0.00 engram_ms=0.24 sync_copy_ms=0.69
+3.08.958.293 I slot print_timing: id  2 | task 114 | prompt eval time =      60.64 ms /     1 tokens (   60.64 ms per token,    16.49 tokens per second)
+3.08.958.299 I slot print_timing: id  2 | task 114 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.08.958.300 I slot print_timing: id  2 | task 114 |       total time =      60.64 ms /     2 tokens
+3.08.958.302 I slot print_timing: id  2 | task 114 |    graphs reused =         53
+3.08.958.399 I slot print_timing: id  2 | task 114 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.08.958.421 I slot      release: id  2 | task 114 | stop processing: n_tokens = 14, truncated = 0
+3.08.960.141 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.933 (> 0.100 thold), f_keep = 1.000
+3.08.960.172 I slot launch_slot_: id  2 | task 116 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=68.37 gpu_ms=67.06 cpu_non_moe_ms=0.34 cpu_moe_exps_ms=0.00 engram_ms=0.19 sync_copy_ms=0.76
+3.09.032.797 I slot print_timing: id  2 | task 116 | prompt eval time =      70.06 ms /     1 tokens (   70.06 ms per token,    14.27 tokens per second)
+3.09.032.805 I slot print_timing: id  2 | task 116 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.09.032.806 I slot print_timing: id  2 | task 116 |       total time =      70.06 ms /     2 tokens
+3.09.032.807 I slot print_timing: id  2 | task 116 |    graphs reused =         54
+3.09.032.808 I slot print_timing: id  2 | task 116 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.09.032.831 I slot      release: id  2 | task 116 | stop processing: n_tokens = 15, truncated = 0
+3.09.035.176 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.938 (> 0.100 thold), f_keep = 1.000
+3.09.035.208 I slot launch_slot_: id  2 | task 118 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=41.70 gpu_ms=40.73 cpu_non_moe_ms=0.02 cpu_moe_exps_ms=0.00 engram_ms=0.24 sync_copy_ms=0.71
+3.09.081.502 I slot print_timing: id  2 | task 118 | prompt eval time =      43.56 ms /     1 tokens (   43.56 ms per token,    22.96 tokens per second)
+3.09.081.508 I slot print_timing: id  2 | task 118 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.09.081.509 I slot print_timing: id  2 | task 118 |       total time =      43.56 ms /     2 tokens
+3.09.081.605 I slot print_timing: id  2 | task 118 |    graphs reused =         55
+3.09.081.609 I slot print_timing: id  2 | task 118 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.09.081.631 I slot      release: id  2 | task 118 | stop processing: n_tokens = 16, truncated = 0
+3.09.083.672 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.941 (> 0.100 thold), f_keep = 1.000
+3.09.083.712 I slot launch_slot_: id  2 | task 120 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=68.17 gpu_ms=66.90 cpu_non_moe_ms=0.34 cpu_moe_exps_ms=0.00 engram_ms=0.19 sync_copy_ms=0.73
+3.09.156.297 I slot print_timing: id  2 | task 120 | prompt eval time =      69.96 ms /     1 tokens (   69.96 ms per token,    14.29 tokens per second)
+3.09.156.304 I slot print_timing: id  2 | task 120 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.09.156.305 I slot print_timing: id  2 | task 120 |       total time =      69.97 ms /     2 tokens
+3.09.156.307 I slot print_timing: id  2 | task 120 |    graphs reused =         56
+3.09.156.308 I slot print_timing: id  2 | task 120 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.09.156.333 I slot      release: id  2 | task 120 | stop processing: n_tokens = 17, truncated = 0
+3.09.158.818 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.944 (> 0.100 thold), f_keep = 1.000
+3.09.158.851 I slot launch_slot_: id  2 | task 122 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=49.85 gpu_ms=48.37 cpu_non_moe_ms=0.35 cpu_moe_exps_ms=0.00 engram_ms=0.19 sync_copy_ms=0.92
+3.09.213.034 I slot print_timing: id  2 | task 122 | prompt eval time =      51.61 ms /     1 tokens (   51.61 ms per token,    19.37 tokens per second)
+3.09.213.038 I slot print_timing: id  2 | task 122 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.09.213.039 I slot print_timing: id  2 | task 122 |       total time =      51.61 ms /     2 tokens
+3.09.213.041 I slot print_timing: id  2 | task 122 |    graphs reused =         57
+3.09.213.041 I slot print_timing: id  2 | task 122 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.09.213.062 I slot      release: id  2 | task 122 | stop processing: n_tokens = 18, truncated = 0
+3.09.215.786 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.947 (> 0.100 thold), f_keep = 1.000
+3.09.215.820 I slot launch_slot_: id  2 | task 124 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=54.24 gpu_ms=52.97 cpu_non_moe_ms=0.02 cpu_moe_exps_ms=0.00 engram_ms=0.51 sync_copy_ms=0.73
+3.09.274.532 I slot print_timing: id  2 | task 124 | prompt eval time =      55.98 ms /     1 tokens (   55.98 ms per token,    17.86 tokens per second)
+3.09.274.539 I slot print_timing: id  2 | task 124 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.09.274.540 I slot print_timing: id  2 | task 124 |       total time =      55.98 ms /     2 tokens
+3.09.274.541 I slot print_timing: id  2 | task 124 |    graphs reused =         58
+3.09.274.542 I slot print_timing: id  2 | task 124 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.09.274.562 I slot      release: id  2 | task 124 | stop processing: n_tokens = 19, truncated = 0
+3.09.276.894 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.950 (> 0.100 thold), f_keep = 1.000
+3.09.276.933 I slot launch_slot_: id  2 | task 126 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=34.55 gpu_ms=33.39 cpu_non_moe_ms=0.32 cpu_moe_exps_ms=0.00 engram_ms=0.20 sync_copy_ms=0.63
+3.09.315.963 I slot print_timing: id  2 | task 126 | prompt eval time =      36.29 ms /     1 tokens (   36.29 ms per token,    27.55 tokens per second)
+3.09.315.970 I slot print_timing: id  2 | task 126 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.09.315.971 I slot print_timing: id  2 | task 126 |       total time =      36.29 ms /     2 tokens
+3.09.315.972 I slot print_timing: id  2 | task 126 |    graphs reused =         59
+3.09.315.973 I slot print_timing: id  2 | task 126 |   graph reallocs =          1    /     0        (same size) / (changed size)
+3.09.315.996 I slot      release: id  2 | task 126 | stop processing: n_tokens = 20, truncated = 0
+3.09.335.673 I slot       select: id  3 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+3.09.335.751 I slot launch_slot_: id  3 | task 128 | processing task, is_child = 0
+[DS41_PROFILE] splits=8 total_ms=1147.72 gpu_ms=1138.06 cpu_non_moe_ms=3.60 cpu_moe_exps_ms=0.00 engram_ms=4.27 sync_copy_ms=1.79
+[DS41_PROFILE] splits=8 total_ms=310.02 gpu_ms=304.20 cpu_non_moe_ms=2.71 cpu_moe_exps_ms=0.00 engram_ms=2.07 sync_copy_ms=1.04
+[DS41_PROFILE] splits=8 total_ms=92.68 gpu_ms=90.43 cpu_non_moe_ms=0.65 cpu_moe_exps_ms=0.00 engram_ms=0.70 sync_copy_ms=0.88
+[DS41_PROFILE] splits=8 total_ms=62.82 gpu_ms=61.53 cpu_non_moe_ms=0.30 cpu_moe_exps_ms=0.00 engram_ms=0.20 sync_copy_ms=0.77
+[DS41_PROFILE] splits=8 total_ms=55.60 gpu_ms=54.33 cpu_non_moe_ms=0.34 cpu_moe_exps_ms=0.00 engram_ms=0.20 sync_copy_ms=0.73
+[DS41_PROFILE] splits=8 total_ms=36.50 gpu_ms=35.35 cpu_non_moe_ms=0.28 cpu_moe_exps_ms=0.00 engram_ms=0.19 sync_copy_ms=0.67
+[DS41_PROFILE] splits=8 total_ms=44.54 gpu_ms=43.53 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.30 sync_copy_ms=0.69
+[DS41_PROFILE] splits=8 total_ms=34.20 gpu_ms=33.02 cpu_non_moe_ms=0.30 cpu_moe_exps_ms=0.00 engram_ms=0.18 sync_copy_ms=0.68
+[DS41_PROFILE] splits=8 total_ms=34.38 gpu_ms=33.17 cpu_non_moe_ms=0.32 cpu_moe_exps_ms=0.00 engram_ms=0.18 sync_copy_ms=0.70
+[DS41_PROFILE] splits=8 total_ms=38.80 gpu_ms=37.84 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.25 sync_copy_ms=0.68
+[DS41_PROFILE] splits=8 total_ms=30.34 gpu_ms=29.30 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.35 sync_copy_ms=0.67
+[DS41_PROFILE] splits=8 total_ms=31.02 gpu_ms=30.17 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.17 sync_copy_ms=0.67
+[DS41_PROFILE] splits=8 total_ms=44.15 gpu_ms=43.17 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.26 sync_copy_ms=0.70
+[DS41_PROFILE] splits=8 total_ms=33.62 gpu_ms=32.66 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.27 sync_copy_ms=0.68
+[DS41_PROFILE] splits=8 total_ms=36.42 gpu_ms=35.38 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.33 sync_copy_ms=0.69
+[DS41_PROFILE] splits=8 total_ms=40.88 gpu_ms=39.64 cpu_non_moe_ms=0.35 cpu_moe_exps_ms=0.00 engram_ms=0.18 sync_copy_ms=0.70
+[DS41_PROFILE] splits=8 total_ms=28.95 gpu_ms=27.97 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.22 sync_copy_ms=0.75
+[DS41_PROFILE] splits=8 total_ms=35.78 gpu_ms=34.82 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.26 sync_copy_ms=0.68
+[DS41_PROFILE] splits=8 total_ms=48.88 gpu_ms=47.60 cpu_non_moe_ms=0.37 cpu_moe_exps_ms=0.00 engram_ms=0.18 sync_copy_ms=0.73
+[DS41_PROFILE] splits=8 total_ms=35.91 gpu_ms=34.66 cpu_non_moe_ms=0.37 cpu_moe_exps_ms=0.00 engram_ms=0.18 sync_copy_ms=0.70
+[DS41_PROFILE] splits=8 total_ms=30.46 gpu_ms=29.35 cpu_non_moe_ms=0.27 cpu_moe_exps_ms=0.00 engram_ms=0.18 sync_copy_ms=0.65
+[DS41_PROFILE] splits=8 total_ms=25.45 gpu_ms=24.56 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.25 sync_copy_ms=0.62
+[DS41_PROFILE] splits=8 total_ms=38.82 gpu_ms=37.89 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.25 sync_copy_ms=0.66
+[DS41_PROFILE] splits=8 total_ms=37.92 gpu_ms=36.71 cpu_non_moe_ms=0.31 cpu_moe_exps_ms=0.00 engram_ms=0.18 sync_copy_ms=0.71
+[DS41_PROFILE] splits=8 total_ms=36.79 gpu_ms=35.59 cpu_non_moe_ms=0.28 cpu_moe_exps_ms=0.00 engram_ms=0.19 sync_copy_ms=0.72
+[DS41_PROFILE] splits=8 total_ms=34.04 gpu_ms=32.77 cpu_non_moe_ms=0.38 cpu_moe_exps_ms=0.00 engram_ms=0.18 sync_copy_ms=0.69
+[DS41_PROFILE] splits=8 total_ms=43.38 gpu_ms=42.45 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.24 sync_copy_ms=0.68
+[DS41_PROFILE] splits=8 total_ms=47.85 gpu_ms=46.56 cpu_non_moe_ms=0.33 cpu_moe_exps_ms=0.00 engram_ms=0.18 sync_copy_ms=0.78
+[DS41_PROFILE] splits=8 total_ms=58.78 gpu_ms=56.83 cpu_non_moe_ms=0.70 cpu_moe_exps_ms=0.00 engram_ms=0.50 sync_copy_ms=0.73
+[DS41-HYBRID-CPU] tok=50 cpu_ms=16.99 gpu_wait_ms=14.67 cpu_experts=34
+[DS41_PROFILE] splits=8 total_ms=37.24 gpu_ms=36.06 cpu_non_moe_ms=0.29 cpu_moe_exps_ms=0.00 engram_ms=0.19 sync_copy_ms=0.70
+[DS41_PROFILE] splits=8 total_ms=30.15 gpu_ms=28.87 cpu_non_moe_ms=0.43 cpu_moe_exps_ms=0.00 engram_ms=0.19 sync_copy_ms=0.66
+[DS41_PROFILE] splits=8 total_ms=41.04 gpu_ms=40.08 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.28 sync_copy_ms=0.66
+[DS41_PROFILE] splits=8 total_ms=40.37 gpu_ms=39.44 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.23 sync_copy_ms=0.69
+[DS41_PROFILE] splits=8 total_ms=31.87 gpu_ms=30.74 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.40 sync_copy_ms=0.71
+[DS41_PROFILE] splits=8 total_ms=32.11 gpu_ms=30.93 cpu_non_moe_ms=0.34 cpu_moe_exps_ms=0.00 engram_ms=0.20 sync_copy_ms=0.64
+[DS41_PROFILE] splits=8 total_ms=27.86 gpu_ms=26.91 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.31 sync_copy_ms=0.62
+[DS41_PROFILE] splits=8 total_ms=40.57 gpu_ms=39.41 cpu_non_moe_ms=0.31 cpu_moe_exps_ms=0.00 engram_ms=0.18 sync_copy_ms=0.65
+[DS41_PROFILE] splits=8 total_ms=37.12 gpu_ms=35.27 cpu_non_moe_ms=0.32 cpu_moe_exps_ms=0.00 engram_ms=0.78 sync_copy_ms=0.73
+[DS41_PROFILE] splits=8 total_ms=31.75 gpu_ms=30.87 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.23 sync_copy_ms=0.63
+[DS41_PROFILE] splits=8 total_ms=32.56 gpu_ms=31.30 cpu_non_moe_ms=0.31 cpu_moe_exps_ms=0.00 engram_ms=0.33 sync_copy_ms=0.61
+[DS41_PROFILE] splits=8 total_ms=31.49 gpu_ms=30.46 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.34 sync_copy_ms=0.67
+[DS41_PROFILE] splits=8 total_ms=35.45 gpu_ms=34.20 cpu_non_moe_ms=0.36 cpu_moe_exps_ms=0.00 engram_ms=0.21 sync_copy_ms=0.68
+[DS41_PROFILE] splits=8 total_ms=31.37 gpu_ms=30.50 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.24 sync_copy_ms=0.61
+[DS41_PROFILE] splits=8 total_ms=31.13 gpu_ms=30.18 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.23 sync_copy_ms=0.69
+[DS41_PROFILE] splits=8 total_ms=37.78 gpu_ms=36.82 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.30 sync_copy_ms=0.64
+[DS41_PROFILE] splits=8 total_ms=35.60 gpu_ms=34.75 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.20 sync_copy_ms=0.63
+[DS41_PROFILE] splits=8 total_ms=42.77 gpu_ms=41.88 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.23 sync_copy_ms=0.65
+[DS41_PROFILE] splits=8 total_ms=38.66 gpu_ms=37.72 cpu_non_moe_ms=0.09 cpu_moe_exps_ms=0.00 engram_ms=0.19 sync_copy_ms=0.65
+[DS41_PROFILE] splits=8 total_ms=27.61 gpu_ms=26.52 cpu_non_moe_ms=0.28 cpu_moe_exps_ms=0.00 engram_ms=0.20 sync_copy_ms=0.61
+[DS41_PROFILE] splits=8 total_ms=34.41 gpu_ms=33.54 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.21 sync_copy_ms=0.64
+[DS41_PROFILE] splits=8 total_ms=32.73 gpu_ms=31.52 cpu_non_moe_ms=0.37 cpu_moe_exps_ms=0.00 engram_ms=0.20 sync_copy_ms=0.64
+[DS41_PROFILE] splits=8 total_ms=35.77 gpu_ms=34.58 cpu_non_moe_ms=0.36 cpu_moe_exps_ms=0.00 engram_ms=0.19 sync_copy_ms=0.64
+[DS41_PROFILE] splits=8 total_ms=36.92 gpu_ms=35.97 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.27 sync_copy_ms=0.67
+[DS41_PROFILE] splits=8 total_ms=49.09 gpu_ms=47.90 cpu_non_moe_ms=0.23 cpu_moe_exps_ms=0.00 engram_ms=0.21 sync_copy_ms=0.74
+[DS41_PROFILE] splits=8 total_ms=33.74 gpu_ms=32.55 cpu_non_moe_ms=0.34 cpu_moe_exps_ms=0.00 engram_ms=0.20 sync_copy_ms=0.64
+[DS41_PROFILE] splits=8 total_ms=36.82 gpu_ms=35.67 cpu_non_moe_ms=0.31 cpu_moe_exps_ms=0.00 engram_ms=0.18 sync_copy_ms=0.65
+[DS41_PROFILE] splits=8 total_ms=35.43 gpu_ms=34.45 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.30 sync_copy_ms=0.65
+[DS41_PROFILE] splits=8 total_ms=50.92 gpu_ms=49.74 cpu_non_moe_ms=0.29 cpu_moe_exps_ms=0.00 engram_ms=0.18 sync_copy_ms=0.70
+[DS41_PROFILE] splits=8 total_ms=37.71 gpu_ms=36.83 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.21 sync_copy_ms=0.65
+[DS41_PROFILE] splits=8 total_ms=26.99 gpu_ms=26.19 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.18 sync_copy_ms=0.59
+[DS41_PROFILE] splits=8 total_ms=30.90 gpu_ms=30.05 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.23 sync_copy_ms=0.60
+[DS41_PROFILE] splits=8 total_ms=33.55 gpu_ms=32.69 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.20 sync_copy_ms=0.64
+[DS41_PROFILE] splits=8 total_ms=33.47 gpu_ms=32.31 cpu_non_moe_ms=0.27 cpu_moe_exps_ms=0.00 engram_ms=0.22 sync_copy_ms=0.66
+[DS41_PROFILE] splits=8 total_ms=29.11 gpu_ms=27.96 cpu_non_moe_ms=0.33 cpu_moe_exps_ms=0.00 engram_ms=0.19 sync_copy_ms=0.63
+[DS41_PROFILE] splits=8 total_ms=29.21 gpu_ms=27.98 cpu_non_moe_ms=0.39 cpu_moe_exps_ms=0.00 engram_ms=0.20 sync_copy_ms=0.63
+[DS41_PROFILE] splits=8 total_ms=32.85 gpu_ms=31.86 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.33 sync_copy_ms=0.63
+[DS41_PROFILE] splits=8 total_ms=31.02 gpu_ms=29.74 cpu_non_moe_ms=0.44 cpu_moe_exps_ms=0.00 engram_ms=0.18 sync_copy_ms=0.65
+[DS41_PROFILE] splits=8 total_ms=29.64 gpu_ms=28.54 cpu_non_moe_ms=0.31 cpu_moe_exps_ms=0.00 engram_ms=0.19 sync_copy_ms=0.60
+[DS41_PROFILE] splits=8 total_ms=29.95 gpu_ms=29.05 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.27 sync_copy_ms=0.61
+[DS41_PROFILE] splits=8 total_ms=30.49 gpu_ms=29.40 cpu_non_moe_ms=0.32 cpu_moe_exps_ms=0.00 engram_ms=0.19 sync_copy_ms=0.58
+[DS41_PROFILE] splits=8 total_ms=31.39 gpu_ms=30.34 cpu_non_moe_ms=0.25 cpu_moe_exps_ms=0.00 engram_ms=0.19 sync_copy_ms=0.60
+[DS41_PROFILE] splits=8 total_ms=39.21 gpu_ms=38.10 cpu_non_moe_ms=0.33 cpu_moe_exps_ms=0.00 engram_ms=0.19 sync_copy_ms=0.59
+[DS41_PROFILE] splits=8 total_ms=39.20 gpu_ms=38.05 cpu_non_moe_ms=0.32 cpu_moe_exps_ms=0.00 engram_ms=0.18 sync_copy_ms=0.64
+[DS41_PROFILE] splits=8 total_ms=36.09 gpu_ms=34.92 cpu_non_moe_ms=0.31 cpu_moe_exps_ms=0.00 engram_ms=0.18 sync_copy_ms=0.69
+[DS41_PROFILE] splits=8 total_ms=27.65 gpu_ms=26.67 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.29 sync_copy_ms=0.67
+[DS41_PROFILE] splits=8 total_ms=36.89 gpu_ms=35.94 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.27 sync_copy_ms=0.67
+[DS41_PROFILE] splits=8 total_ms=35.42 gpu_ms=34.48 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.22 sync_copy_ms=0.70
+[DS41_PROFILE] splits=8 total_ms=30.02 gpu_ms=29.13 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.20 sync_copy_ms=0.67
+[DS41_PROFILE] splits=8 total_ms=28.66 gpu_ms=27.77 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.20 sync_copy_ms=0.67
+[DS41_PROFILE] splits=8 total_ms=40.89 gpu_ms=39.94 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.24 sync_copy_ms=0.70
+[DS41_PROFILE] splits=8 total_ms=29.39 gpu_ms=28.36 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.33 sync_copy_ms=0.67
+[DS41_PROFILE] splits=8 total_ms=39.89 gpu_ms=38.95 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.20 sync_copy_ms=0.72
+[DS41_PROFILE] splits=8 total_ms=37.49 gpu_ms=36.51 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.25 sync_copy_ms=0.70
+[DS41_PROFILE] splits=8 total_ms=40.04 gpu_ms=38.81 cpu_non_moe_ms=0.30 cpu_moe_exps_ms=0.00 engram_ms=0.22 sync_copy_ms=0.70
+[DS41_PROFILE] splits=8 total_ms=30.84 gpu_ms=29.88 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.27 sync_copy_ms=0.67
+[DS41_PROFILE] splits=8 total_ms=35.79 gpu_ms=34.54 cpu_non_moe_ms=0.38 cpu_moe_exps_ms=0.00 engram_ms=0.19 sync_copy_ms=0.67
+[DS41_PROFILE] splits=8 total_ms=39.98 gpu_ms=38.73 cpu_non_moe_ms=0.31 cpu_moe_exps_ms=0.00 engram_ms=0.18 sync_copy_ms=0.75
+[DS41_PROFILE] splits=8 total_ms=32.30 gpu_ms=31.12 cpu_non_moe_ms=0.29 cpu_moe_exps_ms=0.00 engram_ms=0.20 sync_copy_ms=0.68
+[DS41_PROFILE] splits=8 total_ms=26.98 gpu_ms=26.11 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.21 sync_copy_ms=0.64
+[DS41_PROFILE] splits=8 total_ms=29.55 gpu_ms=28.43 cpu_non_moe_ms=0.32 cpu_moe_exps_ms=0.00 engram_ms=0.15 sync_copy_ms=0.64
+[DS41_PROFILE] splits=8 total_ms=50.32 gpu_ms=49.30 cpu_non_moe_ms=0.09 cpu_moe_exps_ms=0.00 engram_ms=0.20 sync_copy_ms=0.73
+[DS41_PROFILE] splits=8 total_ms=38.12 gpu_ms=36.77 cpu_non_moe_ms=0.38 cpu_moe_exps_ms=0.00 engram_ms=0.23 sync_copy_ms=0.73
+[DS41_PROFILE] splits=8 total_ms=34.49 gpu_ms=33.51 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.30 sync_copy_ms=0.67
+[DS41_PROFILE] splits=8 total_ms=29.63 gpu_ms=28.38 cpu_non_moe_ms=0.42 cpu_moe_exps_ms=0.00 engram_ms=0.18 sync_copy_ms=0.64
+[DS41_PROFILE] splits=8 total_ms=29.88 gpu_ms=28.99 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.20 sync_copy_ms=0.67
+[DS41_PROFILE] splits=8 total_ms=31.49 gpu_ms=30.59 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.21 sync_copy_ms=0.67
+[DS41_PROFILE] splits=8 total_ms=30.85 gpu_ms=29.92 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.25 sync_copy_ms=0.66
+[DS41_PROFILE] splits=8 total_ms=26.15 gpu_ms=25.15 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.30 sync_copy_ms=0.68
+[DS41_PROFILE] splits=8 total_ms=32.45 gpu_ms=31.25 cpu_non_moe_ms=0.30 cpu_moe_exps_ms=0.00 engram_ms=0.20 sync_copy_ms=0.68
+[DS41_PROFILE] splits=8 total_ms=34.88 gpu_ms=33.92 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.25 sync_copy_ms=0.69
+[DS41-HYBRID-CPU] tok=50 cpu_ms=8.39 gpu_wait_ms=6.78 cpu_experts=23
+[DS41_PROFILE] splits=8 total_ms=29.34 gpu_ms=28.39 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.26 sync_copy_ms=0.67
+[DS41_PROFILE] splits=8 total_ms=26.63 gpu_ms=25.68 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.27 sync_copy_ms=0.67
+3.14.570.030 I slot print_timing: id  3 | task 128 | n_gen =    100, tg =  27.21 t/s, tg_3s =  27.49 t/s
+[DS41_PROFILE] splits=8 total_ms=27.26 gpu_ms=26.37 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.23 sync_copy_ms=0.63
+[DS41_PROFILE] splits=8 total_ms=27.33 gpu_ms=26.44 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.22 sync_copy_ms=0.65
+[DS41_PROFILE] splits=8 total_ms=34.94 gpu_ms=34.01 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.23 sync_copy_ms=0.69
+[DS41_PROFILE] splits=8 total_ms=31.01 gpu_ms=30.11 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.21 sync_copy_ms=0.66
+[DS41_PROFILE] splits=8 total_ms=34.23 gpu_ms=33.20 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.33 sync_copy_ms=0.67
+[DS41_PROFILE] splits=8 total_ms=33.57 gpu_ms=32.38 cpu_non_moe_ms=0.33 cpu_moe_exps_ms=0.00 engram_ms=0.19 sync_copy_ms=0.67
+[DS41_PROFILE] splits=8 total_ms=29.72 gpu_ms=28.59 cpu_non_moe_ms=0.28 cpu_moe_exps_ms=0.00 engram_ms=0.19 sync_copy_ms=0.65
+[DS41_PROFILE] splits=8 total_ms=30.34 gpu_ms=29.29 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.34 sync_copy_ms=0.70
+[DS41_PROFILE] splits=8 total_ms=33.87 gpu_ms=32.92 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.23 sync_copy_ms=0.69
+[DS41_PROFILE] splits=8 total_ms=32.98 gpu_ms=31.98 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.21 sync_copy_ms=0.77
+[DS41_PROFILE] splits=8 total_ms=31.50 gpu_ms=30.58 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.24 sync_copy_ms=0.66
+[DS41_PROFILE] splits=8 total_ms=32.38 gpu_ms=31.46 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.20 sync_copy_ms=0.70
+[DS41_PROFILE] splits=8 total_ms=43.34 gpu_ms=42.35 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.30 sync_copy_ms=0.67
+[DS41_PROFILE] splits=8 total_ms=31.00 gpu_ms=30.20 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.18 sync_copy_ms=0.60
+[DS41_PROFILE] splits=8 total_ms=32.34 gpu_ms=31.19 cpu_non_moe_ms=0.38 cpu_moe_exps_ms=0.00 engram_ms=0.14 sync_copy_ms=0.62
+[DS41_PROFILE] splits=8 total_ms=30.86 gpu_ms=29.91 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.30 sync_copy_ms=0.63
+[DS41_PROFILE] splits=8 total_ms=30.99 gpu_ms=30.13 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.23 sync_copy_ms=0.61
+[DS41_PROFILE] splits=8 total_ms=34.76 gpu_ms=33.84 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.27 sync_copy_ms=0.64
+[DS41_PROFILE] splits=8 total_ms=43.66 gpu_ms=42.50 cpu_non_moe_ms=0.32 cpu_moe_exps_ms=0.00 engram_ms=0.19 sync_copy_ms=0.65
+[DS41_PROFILE] splits=8 total_ms=44.70 gpu_ms=43.54 cpu_non_moe_ms=0.31 cpu_moe_exps_ms=0.00 engram_ms=0.20 sync_copy_ms=0.64
+[DS41_PROFILE] splits=8 total_ms=35.73 gpu_ms=34.74 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.30 sync_copy_ms=0.68
+[DS41_PROFILE] splits=8 total_ms=35.53 gpu_ms=34.66 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.23 sync_copy_ms=0.62
+[DS41_PROFILE] splits=8 total_ms=35.81 gpu_ms=34.94 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.23 sync_copy_ms=0.62
+[DS41_PROFILE] splits=8 total_ms=30.86 gpu_ms=30.06 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.17 sync_copy_ms=0.62
+[DS41_PROFILE] splits=8 total_ms=29.01 gpu_ms=28.31 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.05 sync_copy_ms=0.63
+[DS41_PROFILE] splits=8 total_ms=25.44 gpu_ms=24.74 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.05 sync_copy_ms=0.63
+[DS41_PROFILE] splits=8 total_ms=34.06 gpu_ms=33.20 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.24 sync_copy_ms=0.60
+[DS41_PROFILE] splits=8 total_ms=28.83 gpu_ms=27.96 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.25 sync_copy_ms=0.60
+3.15.525.216 I slot print_timing: id  3 | task 128 | prompt eval time =    1594.98 ms /    43 tokens (   37.09 ms per token,    26.96 tokens per second)
+3.15.525.225 I slot print_timing: id  3 | task 128 |        eval time =    4593.16 ms /   128 tokens (   36.17 ms per token,    27.65 tokens per second)
+3.15.525.226 I slot print_timing: id  3 | task 128 |       total time =    6188.14 ms /   171 tokens
+3.15.525.227 I slot print_timing: id  3 | task 128 |    graphs reused =        185
+3.15.525.228 I slot print_timing: id  3 | task 128 |   graph reallocs =          2    /     0        (same size) / (changed size)
+3.15.525.519 I slot      release: id  3 | task 128 | stop processing: n_tokens = 170, truncated = 0
+3.15.548.493 I srv    operator(): operator(): cleaning up before exit...

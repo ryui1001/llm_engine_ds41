@@ -1,0 +1,127 @@
+0.00.614.186 I srv  llama_server: initializing ...
+0.00.614.204 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.616.412 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.624.320 I srv    load_model: loading model 'models/UD-IQ1_M/DeepSeek-V4.1-Flash-1017-UD-IQ1_M-00001-of-00005.gguf'
+0.00.624.503 W common_fit_params: failed to fit params to free device memory: llama_params_fit is not implemented for SPLIT_MODE_TENSOR, abort
+0.01.167.643 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.01.167.720 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.09.617.107 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+[DS41-HYBRID-MOE] Initialized: layers=40, gpu_experts=256/384, threads=32, mailbox=0x7ed41e600000
+[DS41-RAM-GUARD] CPU MoE plan: n_cpu=128/layer, qtype=iq1_s, estimated=32.96 GiB (limit=95.00 GiB)
+[DS41-HYBRID-MOE] Prefaulting 41.04 GiB (15360 chunks) of CPU MoE weights into RAM...
+[DS41-HYBRID-MOE] Prefault complete: 41.04 GiB in 19.03s (2.32 GB/s). All SSD page faults eliminated.
+1.08.382.265 W NCCL not compiled in; falling back to internal AllReduce.  Recompile with -DGGML_CUDA_NCCL=ON for best multi-GPU performance.
+1.08.614.449 I cmn          init: llama threadpool init, n_threads = 8
+[CPU-WORKER-RECV] s=0 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=1 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=2 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=3 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=4 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=5 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=6 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=7 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=8 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=9 req=1 done=0 n_tokens=2
+1.09.084.549 I srv    load_model: initializing, n_slots = 2, n_ctx_slot = 4096, kv_unified = 'false'
+1.09.100.969 W srv          init: chat template supports preserving reasoning, it is enabled by default (may use more tokens, disable via --no-reasoning-preserve)
+1.09.101.033 I srv  server_run_i: model loaded
+1.09.101.238 I srv  server_on_li: listening on http://127.0.0.1:8099
+1.09.948.497 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+1.09.948.556 I slot launch_slot_: id  0 | task 0 | processing task, is_child = 0
+[DS41-CUSTOM] 40-layer TP=2 custom forward engine initialized (skip_cpu=0, output_split=1, mailbox=0x7ed41e600000, hc_fn_type=f32, gate_type=iq1_s, down_type=iq1_s)
+[DS41-KV-OFFS step=1] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-KV-OFFS step=2] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-KV-OFFS step=3] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-KV-OFFS step=4] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-KV-OFFS step=5] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-KV-OFFS step=6] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-KV-OFFS step=7] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-KV-OFFS step=8] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-KV-OFFS step=9] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-KV-OFFS step=10] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-KV-OFFS step=11] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-KV-OFFS step=12] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-KV-OFFS step=13] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-KV-OFFS step=14] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-KV-OFFS step=15] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+1.12.170.376 I slot print_timing: id  0 | task 0 | prompt eval time =    1730.15 ms /    35 tokens (   49.43 ms per token,    20.23 tokens per second)
+1.12.170.384 I slot print_timing: id  0 | task 0 |        eval time =     491.63 ms /    16 tokens (   32.78 ms per token,    30.51 tokens per second)
+1.12.170.385 I slot print_timing: id  0 | task 0 |       total time =    2221.78 ms /    51 tokens
+1.12.170.391 I slot print_timing: id  0 | task 0 |    graphs reused =          1
+1.12.170.391 I slot print_timing: id  0 | task 0 |   graph reallocs =          2    /     0        (same size) / (changed size)
+1.12.170.432 I slot      release: id  0 | task 0 | stop processing: n_tokens = 50, truncated = 0
+1.12.174.932 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 1.000 (> 0.100 thold), f_keep = 0.700
+1.12.174.970 I slot launch_slot_: id  0 | task 19 | processing task, is_child = 0
+[CUDA-TIMEOUT] il=0 waiting for cpu_done_seq >= 20, got 19
+[CUDA-TIMEOUT] il=0 waiting for cpu_done_seq >= 20, got 19
+[DS41-KV-OFFS step=16] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-KV-OFFS step=17] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-KV-OFFS step=18] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-KV-OFFS step=19] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-KV-OFFS step=20] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-KV-OFFS step=21] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-KV-OFFS step=22] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-KV-OFFS step=23] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-KV-OFFS step=24] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-KV-OFFS step=25] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-KV-OFFS step=26] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-KV-OFFS step=27] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-KV-OFFS step=28] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-KV-OFFS step=29] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-KV-OFFS step=30] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+1.16.926.124 I slot print_timing: id  0 | task 19 | prompt eval time =    4377.59 ms /     4 tokens ( 1094.40 ms per token,     0.91 tokens per second)
+1.16.926.128 I slot print_timing: id  0 | task 19 |        eval time =     373.53 ms /    16 tokens (   24.90 ms per token,    40.16 tokens per second)
+1.16.926.129 I slot print_timing: id  0 | task 19 |       total time =    4751.12 ms /    20 tokens
+1.16.926.131 I slot print_timing: id  0 | task 19 |    graphs reused =          2
+1.16.926.132 I slot print_timing: id  0 | task 19 |   graph reallocs =          2    /     0        (same size) / (changed size)
+1.16.926.151 I slot      release: id  0 | task 19 | stop processing: n_tokens = 50, truncated = 0
+1.17.933.165 I slot       select: id  1 | task -1 | selected slot by id (1)
+1.17.933.201 I slot launch_slot_: id  1 | task 36 | processing task, is_child = 0
+1.17.936.109 I slot       select: id  0 | task -1 | selected slot by id (0)
+1.17.936.146 I slot launch_slot_: id  0 | task 37 | processing task, is_child = 0
+[DS41-KV-OFFS step=40] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-KV-OFFS step=60] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-KV-OFFS step=80] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-KV-OFFS step=100] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-KV-OFFS step=120] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+1.23.882.053 I slot print_timing: id  0 | task 37 | n_gen =    105, tg =  34.50 t/s, tg_3s =  34.83 t/s
+1.23.882.266 I slot print_timing: id  1 | task 36 | n_gen =    105, tg =  34.51 t/s, tg_3s =  34.84 t/s
+[DS41-KV-OFFS step=140] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+1.24.522.166 I slot print_timing: id  0 | task 37 | prompt eval time =    2931.21 ms /   100 tokens (   29.31 ms per token,    34.12 tokens per second)
+1.24.522.170 I slot print_timing: id  0 | task 37 |        eval time =    3654.79 ms /   128 tokens (   28.78 ms per token,    34.75 tokens per second)
+1.24.522.171 I slot print_timing: id  0 | task 37 |       total time =    6586.00 ms /   228 tokens
+1.24.522.173 I slot print_timing: id  0 | task 37 |    graphs reused =          2
+1.24.522.173 I slot print_timing: id  0 | task 37 |   graph reallocs =          3    /     0        (same size) / (changed size)
+1.24.522.206 I slot      release: id  0 | task 37 | stop processing: n_tokens = 254, truncated = 0
+1.24.522.478 I slot print_timing: id  1 | task 36 | prompt eval time =    2930.68 ms /   127 tokens (   23.08 ms per token,    43.33 tokens per second)
+1.24.522.482 I slot print_timing: id  1 | task 36 |        eval time =    3653.80 ms /   128 tokens (   28.77 ms per token,    34.76 tokens per second)
+1.24.522.483 I slot print_timing: id  1 | task 36 |       total time =    6584.48 ms /   255 tokens
+1.24.522.484 I slot print_timing: id  1 | task 36 |    graphs reused =          2
+1.24.522.485 I slot print_timing: id  1 | task 36 |   graph reallocs =          3    /     0        (same size) / (changed size)
+1.24.522.501 I slot      release: id  1 | task 36 | stop processing: n_tokens = 254, truncated = 0
+1.25.029.821 I slot       select: id  1 | task -1 | selected slot by id (1)
+1.25.035.692 I slot launch_slot_: id  1 | task 168 | processing task, is_child = 0
+1.25.035.759 I slot       select: id  0 | task -1 | selected slot by id (0)
+1.25.035.830 I slot launch_slot_: id  0 | task 169 | processing task, is_child = 0
+[DS41-KV-OFFS step=160] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-KV-OFFS step=180] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-KV-OFFS step=200] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-KV-OFFS step=220] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-KV-OFFS step=240] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+1.30.334.109 I slot print_timing: id  0 | task 169 | n_gen =    100, tg =  32.42 t/s, tg_3s =  32.75 t/s
+1.30.334.332 I slot print_timing: id  1 | task 168 | n_gen =    100, tg =  32.43 t/s, tg_3s =  32.76 t/s
+[DS41-KV-OFFS step=260] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-KV-OFFS step=280] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+1.31.100.644 I slot print_timing: id  0 | task 169 | prompt eval time =    2244.88 ms /    92 tokens (   24.40 ms per token,    40.98 tokens per second)
+1.31.100.649 I slot print_timing: id  0 | task 169 |        eval time =    3819.91 ms /   128 tokens (   30.08 ms per token,    33.25 tokens per second)
+1.31.100.650 I slot print_timing: id  0 | task 169 |       total time =    6064.79 ms /   220 tokens
+1.31.100.652 I slot print_timing: id  0 | task 169 |    graphs reused =          2
+1.31.100.652 I slot print_timing: id  0 | task 169 |   graph reallocs =          5    /     0        (same size) / (changed size)
+1.31.100.686 I slot      release: id  0 | task 169 | stop processing: n_tokens = 259, truncated = 0
+1.31.100.990 I slot print_timing: id  1 | task 168 | prompt eval time =    2243.30 ms /    92 tokens (   24.38 ms per token,    41.01 tokens per second)
+1.31.100.996 I slot print_timing: id  1 | task 168 |        eval time =    3818.95 ms /   128 tokens (   30.07 ms per token,    33.26 tokens per second)
+1.31.100.998 I slot print_timing: id  1 | task 168 |       total time =    6062.25 ms /   220 tokens
+1.31.100.998 I slot print_timing: id  1 | task 168 |    graphs reused =          2
+1.31.100.999 I slot print_timing: id  1 | task 168 |   graph reallocs =          5    /     0        (same size) / (changed size)
+1.31.101.014 I slot      release: id  1 | task 168 | stop processing: n_tokens = 259, truncated = 0
+1.31.601.997 I srv    operator(): operator(): cleaning up before exit...

@@ -1,0 +1,91 @@
+/home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/ggml/src/ggml-cuda/ggml-cuda.cu:116: CUDA error
+3.40.694.006 E CUDA error: out of memory
+3.40.694.014 E   current device: 1, in function ggml_cuda_kernel_can_use_pdl at /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/ggml/src/ggml-cuda/ggml-cuda.cu:969
+3.40.694.014 E   cudaFuncGetAttributes(&attr, kernel)
+⚠️ warning: The current terminal doesn't support styling.  Styled output might not appear as expected.
+[New LWP 2085905]
+[New LWP 2085904]
+[New LWP 2085903]
+[New LWP 2085902]
+[New LWP 2085901]
+[New LWP 2085899]
+[New LWP 2085898]
+[New LWP 2085897]
+[New LWP 2085896]
+[New LWP 2085895]
+[New LWP 2085894]
+[New LWP 2085893]
+[New LWP 2085892]
+[New LWP 2085891]
+[New LWP 2085890]
+[New LWP 2085889]
+[New LWP 2085888]
+[New LWP 2085887]
+[New LWP 2085886]
+[New LWP 2085885]
+[New LWP 2085884]
+[New LWP 2085883]
+[New LWP 2085882]
+[New LWP 2085881]
+[New LWP 2085880]
+[New LWP 2085879]
+[New LWP 2085878]
+[New LWP 2085877]
+[New LWP 2085876]
+[New LWP 2085875]
+[New LWP 2085874]
+[New LWP 2085873]
+[New LWP 2085872]
+[New LWP 2085871]
+[New LWP 2085870]
+[New LWP 2085869]
+[New LWP 2085868]
+[New LWP 2085867]
+[New LWP 2085866]
+[New LWP 2085865]
+[New LWP 2085864]
+[New LWP 2085863]
+[New LWP 2085862]
+[New LWP 2085861]
+[New LWP 2085860]
+[New LWP 2085859]
+[New LWP 2085858]
+[New LWP 2085857]
+[New LWP 2085856]
+[New LWP 2085855]
+[New LWP 2085854]
+[New LWP 2085853]
+[New LWP 2085852]
+[New LWP 2085851]
+[New LWP 2085850]
+[New LWP 2085849]
+[New LWP 2085848]
+[New LWP 2085847]
+[New LWP 2085836]
+
+This GDB supports auto-downloading debuginfo from the following URLs:
+  <https://debuginfod.ubuntu.com>
+Enable debuginfod for this session? (y or [n]) [answered N; input not from terminal]
+Debuginfod has been disabled.
+To make this setting permanent, add 'set debuginfod enabled off' to .gdbinit.
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/usr/lib/x86_64-linux-gnu/libthread_db.so.1".
+__syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+⚠️ warning: 56	../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S: そのようなファイルやディレクトリはありません
+#0  __syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+56	in ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S
+#1  0x000072b631ca02cc in __internal_syscall_cancel (a1=a1@entry=0, a2=a2@entry=0, a3=<optimized out>, a4=<optimized out>, a5=a5@entry=0, a6=a6@entry=0, nr=230) at ./nptl/cancellation.c:49
+⚠️ warning: 49	./nptl/cancellation.c: そのようなファイルやディレクトリはありません
+#2  0x000072b631cf5ab2 in __GI___clock_nanosleep (clock_id=<optimized out>, clock_id@entry=0, flags=flags@entry=0, req=<optimized out>, rem=<optimized out>) at ../sysdeps/unix/sysv/linux/clock_nanosleep.c:48
+⚠️ warning: 48	../sysdeps/unix/sysv/linux/clock_nanosleep.c: そのようなファイルやディレクトリはありません
+#3  0x000072b631d036c7 in __GI___nanosleep (req=<optimized out>, rem=<optimized out>) at ../sysdeps/unix/sysv/linux/nanosleep.c:25
+⚠️ warning: 25	../sysdeps/unix/sysv/linux/nanosleep.c: そのようなファイルやディレクトリはありません
+#4  0x000072b632345829 in cli_server::wait_ready(std::function<bool ()>) () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libllama-cli-impl.so
+#5  0x000072b6323424bb in cli_context::init() () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libllama-cli-impl.so
+#6  0x000072b632329440 in llama_cli(int, char**) () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libllama-cli-impl.so
+#7  0x000072b631c2a601 in __libc_start_call_main (main=main@entry=0x5f7a5f487a90 <main>, argc=argc@entry=21, argv=argv@entry=0x7ffe7c13f798) at ../sysdeps/nptl/libc_start_call_main.h:59
+⚠️ warning: 59	../sysdeps/nptl/libc_start_call_main.h: そのようなファイルやディレクトリはありません
+#8  0x000072b631c2a718 in __libc_start_main_impl (main=0x5f7a5f487a90 <main>, argc=21, argv=0x7ffe7c13f798, init=<optimized out>, fini=<optimized out>, rtld_fini=<optimized out>, stack_end=0x7ffe7c13f788) at ../csu/libc-start.c:360
+⚠️ warning: 360	../csu/libc-start.c: そのようなファイルやディレクトリはありません
+#9  0x00005f7a5f487ac5 in _start ()
+[Inferior 1 (process 2085831) detached]

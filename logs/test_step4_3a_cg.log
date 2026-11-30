@@ -1,0 +1,28 @@
+0.00.627.781 I srv  llama_server: initializing ...
+0.00.627.798 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.629.981 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.637.834 I srv    load_model: loading model 'models/UD-IQ1_M/DeepSeek-V4.1-Flash-1017-UD-IQ1_M-00001-of-00005.gguf'
+0.00.638.007 W common_fit_params: failed to fit params to free device memory: llama_params_fit is not implemented for SPLIT_MODE_TENSOR, abort
+0.01.167.992 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.01.168.131 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.10.781.739 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+[DS41-HYBRID-MOE] Initialized: layers=40, gpu_experts=248/384, threads=32, mailbox=0x718552600000
+[DS41-RAM-GUARD] CPU MoE plan: n_cpu=136/layer, qtype=iq1_s, estimated=35.02 GiB (limit=95.00 GiB)
+3.13.730.755 W NCCL not compiled in; falling back to internal AllReduce.  Recompile with -DGGML_CUDA_NCCL=ON for best multi-GPU performance.
+3.13.936.775 I cmn          init: llama threadpool init, n_threads = 8
+[DS41-CUSTOM] 40-layer TP=2 custom forward engine initialized (skip_cpu=0, output_split=0, mailbox=0x718552600000)
+3.14.322.813 I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 4096, kv_unified = 'false'
+3.14.373.484 W srv          init: chat template supports preserving reasoning, it is enabled by default (may use more tokens, disable via --no-reasoning-preserve)
+3.14.373.937 I srv  server_run_i: model loaded
+3.14.375.037 I srv  server_on_li: listening on http://127.0.0.1:8083
+3.15.355.950 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+3.15.356.017 I slot launch_slot_: id  0 | task 0 | processing task, is_child = 0
+[DS41_PROFILE] splits=2 total_ms=1037.17 gpu_ms=1027.38 cpu_non_moe_ms=5.87 cpu_moe_exps_ms=0.00 engram_ms=2.82 sync_copy_ms=1.10
+[DS41-HYBRID-CPU] tok=50 cpu_ms=21.72 gpu_wait_ms=20.23 cpu_experts=25
+3.19.550.575 I slot print_timing: id  0 | task 0 | prompt eval time =    1315.30 ms /    21 tokens (   62.63 ms per token,    15.97 tokens per second)
+3.19.550.580 I slot print_timing: id  0 | task 0 |        eval time =    2878.97 ms /    90 tokens (   32.35 ms per token,    30.91 tokens per second)
+3.19.550.581 I slot print_timing: id  0 | task 0 |       total time =    4194.27 ms /   111 tokens
+3.19.550.588 I slot print_timing: id  0 | task 0 |    graphs reused =          0
+3.19.550.589 I slot print_timing: id  0 | task 0 |   graph reallocs =          0    /     0        (same size) / (changed size)
+3.19.550.979 I slot      release: id  0 | task 0 | stop processing: n_tokens = 110, truncated = 0
+3.19.564.493 I srv    operator(): operator(): cleaning up before exit...

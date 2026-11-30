@@ -1,0 +1,8 @@
+=== Step 2-3 Quality Evaluation (Teacher-Forced CE-PPL, N=64) ===
+Teacher-Forced Top-1 Match : 95.31% (61/64)
+CE-PPL Ref : 2.7641 | CE-PPL Cand : 2.7775 (Diff: +0.482%)
+Avg Top-10 KLD             : 0.076954 (limit <= 0.02)
+Long-gen Word Greedy Match : 3/81 (3.70%)
+Decode Speed               : 31.55 tok/s
+Prompt Speed               : 13.02 tok/s
+Quality Gate Result: FAIL -> benchmarks/results/milestone4_20261129T164315Z/eval_gate.json

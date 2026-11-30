@@ -1,0 +1,70 @@
+0.00.552.530 I srv  llama_server: initializing ...
+0.00.552.548 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.554.685 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.562.072 I srv    load_model: loading model 'models/UD-IQ1_M/DeepSeek-V4.1-Flash-1017-UD-IQ1_M-00001-of-00005.gguf'
+0.00.562.253 W common_fit_params: failed to fit params to free device memory: llama_params_fit is not implemented for SPLIT_MODE_TENSOR, abort
+0.01.091.998 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.01.092.129 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.02.401.733 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+[DS41-HYBRID-MOE] Initialized: layers=40, gpu_experts=248/384, threads=32, mailbox=0x7b2a9e600000
+[DS41-RAM-GUARD] CPU MoE plan: n_cpu=136/layer, qtype=iq1_s, estimated=35.02 GiB (limit=95.00 GiB)
+0.21.371.702 W NCCL not compiled in; falling back to internal AllReduce.  Recompile with -DGGML_CUDA_NCCL=ON for best multi-GPU performance.
+0.21.523.374 I cmn          init: llama threadpool init, n_threads = 8
+[DS41-CUSTOM] 40-layer TP=2 custom forward engine initialized (skip_cpu=1, output_split=1, mailbox=0x7b2a9e600000)
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(1,2) hw=(2,1) ghit=0 caches=1 h2d=0.14ms run=172.44ms
+[DS41-STEP] nt=2 mask1=0.02ms mask2=0.01ms eng=1.92ms fwd=172.71ms tot=174.66ms
+0.21.712.758 I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 4096, kv_unified = 'false'
+0.21.723.816 W srv          init: chat template supports preserving reasoning, it is enabled by default (may use more tokens, disable via --no-reasoning-preserve)
+0.21.723.880 I srv  server_run_i: model loaded
+0.21.724.080 I srv  server_on_li: listening on http://127.0.0.1:8084
+0.22.333.528 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+0.22.333.583 I slot launch_slot_: id  0 | task 0 | processing task, is_child = 0
+[DS41-PROF] nt=3 kv=(256,256,256) cw=(2,2) hw=(3,1) ghit=0 caches=2 h2d=0.19ms run=82.41ms
+[DS41-STEP] nt=3 mask1=0.01ms mask2=0.01ms eng=1.13ms fwd=82.69ms tot=83.84ms
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(2,2) hw=(4,1) ghit=0 caches=3 h2d=0.19ms run=159.41ms
+[DS41-STEP] nt=4 mask1=0.01ms mask2=0.01ms eng=2.25ms fwd=159.67ms tot=161.94ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=0 caches=4 h2d=0.13ms run=69.45ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.81ms fwd=69.65ms tot=70.48ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=4 h2d=0.13ms run=15.98ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.75ms fwd=16.15ms tot=16.91ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=4 h2d=0.12ms run=15.92ms
+[DS41-STEP] nt=1 mask1=0.00ms mask2=0.00ms eng=0.75ms fwd=16.08ms tot=16.83ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=4 h2d=0.12ms run=15.52ms
+[DS41-STEP] nt=1 mask1=0.00ms mask2=0.00ms eng=0.75ms fwd=15.68ms tot=16.44ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=4 h2d=0.12ms run=15.63ms
+[DS41-STEP] nt=1 mask1=0.00ms mask2=0.00ms eng=0.69ms fwd=15.79ms tot=16.48ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=4 h2d=0.13ms run=15.27ms
+[DS41-STEP] nt=1 mask1=0.00ms mask2=0.00ms eng=0.68ms fwd=15.43ms tot=16.12ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=4 h2d=0.12ms run=15.44ms
+[DS41-STEP] nt=1 mask1=0.00ms mask2=0.00ms eng=0.71ms fwd=15.59ms tot=16.31ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=4 h2d=0.12ms run=15.28ms
+[DS41-STEP] nt=1 mask1=0.00ms mask2=0.00ms eng=0.71ms fwd=15.45ms tot=16.16ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=4 h2d=0.11ms run=15.12ms
+[DS41-STEP] nt=1 mask1=0.00ms mask2=0.00ms eng=0.67ms fwd=15.38ms tot=16.05ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=4 h2d=0.24ms run=15.31ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.79ms fwd=15.58ms tot=16.38ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=4 h2d=0.13ms run=15.49ms
+[DS41-STEP] nt=1 mask1=0.00ms mask2=0.00ms eng=0.69ms fwd=15.66ms tot=16.35ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=4 h2d=0.14ms run=15.87ms
+[DS41-STEP] nt=1 mask1=0.00ms mask2=0.00ms eng=0.70ms fwd=16.05ms tot=16.76ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=4 h2d=0.13ms run=14.99ms
+[DS41-STEP] nt=1 mask1=0.00ms mask2=0.00ms eng=0.67ms fwd=15.16ms tot=15.83ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=4 h2d=0.12ms run=15.12ms
+[DS41-STEP] nt=1 mask1=0.00ms mask2=0.00ms eng=0.65ms fwd=15.28ms tot=15.94ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=4 h2d=0.12ms run=15.19ms
+[DS41-STEP] nt=1 mask1=0.00ms mask2=0.00ms eng=0.76ms fwd=15.34ms tot=16.11ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=4 h2d=0.15ms run=15.42ms
+[DS41-STEP] nt=1 mask1=0.00ms mask2=0.00ms eng=0.68ms fwd=15.61ms tot=16.29ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=4 h2d=0.12ms run=15.33ms
+[DS41-STEP] nt=1 mask1=0.00ms mask2=0.00ms eng=0.69ms fwd=15.48ms tot=16.18ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=4 h2d=0.12ms run=14.91ms
+[DS41-STEP] nt=1 mask1=0.00ms mask2=0.00ms eng=0.70ms fwd=15.07ms tot=15.77ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=4 h2d=0.12ms run=15.40ms
+[DS41-STEP] nt=1 mask1=0.00ms mask2=0.00ms eng=0.67ms fwd=15.56ms tot=16.24ms
+0.22.954.534 I slot print_timing: id  0 | task 0 | prompt eval time =     250.38 ms /     7 tokens (   35.77 ms per token,    27.96 tokens per second)
+0.22.954.539 I slot print_timing: id  0 | task 0 |        eval time =     370.53 ms /    20 tokens (   19.50 ms per token,    51.28 tokens per second)
+0.22.954.540 I slot print_timing: id  0 | task 0 |       total time =     620.91 ms /    27 tokens
+0.22.954.546 I slot print_timing: id  0 | task 0 |    graphs reused =          0
+0.22.954.547 I slot print_timing: id  0 | task 0 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.22.954.583 I slot      release: id  0 | task 0 | stop processing: n_tokens = 26, truncated = 0
+0.22.966.121 I srv    operator(): operator(): cleaning up before exit...

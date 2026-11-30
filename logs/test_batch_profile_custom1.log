@@ -1,0 +1,402 @@
+0.00.664.688 I srv  llama_server: initializing ...
+0.00.664.707 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.666.915 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.674.735 I srv    load_model: loading model 'models/UD-IQ1_M/DeepSeek-V4.1-Flash-1017-UD-IQ1_M-00001-of-00005.gguf'
+0.00.674.939 W common_fit_params: failed to fit params to free device memory: llama_params_fit is not implemented for SPLIT_MODE_TENSOR, abort
+0.01.213.043 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.01.213.123 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.04.956.742 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+[DS41-HYBRID-MOE] Initialized: layers=40, gpu_experts=256/384, threads=32, mailbox=0x7fab0a600000
+[DS41-RAM-GUARD] CPU MoE plan: n_cpu=128/layer, qtype=iq1_s, estimated=32.96 GiB (limit=95.00 GiB)
+[DS41-HYBRID-MOE] Prefaulting 41.04 GiB (15360 chunks) of CPU MoE weights into RAM...
+[DS41-HYBRID-MOE] Prefault complete: 41.04 GiB in 21.64s (2.04 GB/s). All SSD page faults eliminated.
+0.56.988.772 W NCCL not compiled in; falling back to internal AllReduce.  Recompile with -DGGML_CUDA_NCCL=ON for best multi-GPU performance.
+0.57.236.530 I cmn          init: llama threadpool init, n_threads = 8
+[CPU-WORKER-RECV] s=0 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=1 req=1 done=0 n_tokens=2
+[CUDA-TIMEOUT] il=0 waiting for cpu_done_seq >= 1, got 0
+[CUDA-TIMEOUT] il=0 waiting for cpu_done_seq >= 1, got 0
+[CPU-WORKER-RECV] s=2 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=3 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=4 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=5 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=6 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=7 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=8 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=9 req=1 done=0 n_tokens=2
+[CUDA-TIMEOUT] il=0 waiting for cpu_done_seq >= 1, got 0
+[CUDA-TIMEOUT] il=0 waiting for cpu_done_seq >= 1, got 0
+[CUDA-TIMEOUT] il=0 waiting for cpu_done_seq >= 1, got 0
+[CUDA-TIMEOUT] il=0 waiting for cpu_done_seq >= 1, got 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6577.93 gpu_wait_ms=6559.36 cpu_experts=111
+[DS41_PROFILE] splits=2 total_ms=6857.35 gpu_ms=6854.48 cpu_non_moe_ms=1.26 cpu_moe_exps_ms=0.00 engram_ms=0.43 sync_copy_ms=1.17
+[DS41-HYBRID-CPU] tok=1 cpu_ms=117.81 gpu_wait_ms=88.18 cpu_experts=99
+[DS41_PROFILE] splits=2 total_ms=230.86 gpu_ms=227.74 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=2.25 sync_copy_ms=0.85
+1.04.432.403 I srv    load_model: initializing, n_slots = 4, n_ctx_slot = 1024, kv_unified = 'false'
+1.04.474.507 W srv          init: chat template supports preserving reasoning, it is enabled by default (may use more tokens, disable via --no-reasoning-preserve)
+1.04.474.864 I srv  server_run_i: model loaded
+1.04.475.575 I srv  server_on_li: listening on http://127.0.0.1:8089
+1.05.787.944 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+1.05.788.054 I slot launch_slot_: id  0 | task 0 | processing task, is_child = 0
+[DS41_PROFILE] splits=2 total_ms=978.53 gpu_ms=966.32 cpu_non_moe_ms=5.57 cpu_moe_exps_ms=0.00 engram_ms=5.40 sync_copy_ms=1.23
+[DS41_PROFILE] splits=2 total_ms=305.78 gpu_ms=301.24 cpu_non_moe_ms=1.78 cpu_moe_exps_ms=0.00 engram_ms=1.59 sync_copy_ms=1.15
+[DS41-HYBRID-CPU] tok=1 cpu_ms=56.43 gpu_wait_ms=45.07 cpu_experts=102
+[DS41_PROFILE] splits=2 total_ms=120.19 gpu_ms=118.27 cpu_non_moe_ms=0.08 cpu_moe_exps_ms=0.00 engram_ms=0.85 sync_copy_ms=0.99
+[DS41-CUSTOM] 40-layer TP=2 custom forward engine initialized (skip_cpu=0, output_split=1, mailbox=0x7fab0a600000, hc_fn_type=f32, gate_type=iq1_s, down_type=iq1_s)
+[DS41-KV-OFFS step=1] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=16.39 gpu_wait_ms=15.83 cpu_experts=26
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=0 caches=1 h2d=0.15ms run=91.08ms
+[DS41-STEP] nt=1 mask1=0.02ms mask2=0.00ms eng=4.26ms fwd=91.51ms tot=95.79ms
+[DS41-KV-OFFS step=2] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=22.49 gpu_wait_ms=22.19 cpu_experts=36
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=1 h2d=0.17ms run=39.10ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.67ms fwd=39.34ms tot=40.03ms
+[DS41-KV-OFFS step=3] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=20.80 gpu_wait_ms=18.44 cpu_experts=41
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=1 h2d=0.16ms run=34.81ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.75ms fwd=35.06ms tot=35.83ms
+1.07.519.576 I slot print_timing: id  0 | task 0 | prompt eval time =    1540.10 ms /    40 tokens (   38.50 ms per token,    25.97 tokens per second)
+1.07.519.585 I slot print_timing: id  0 | task 0 |        eval time =     191.25 ms /     4 tokens (   63.75 ms per token,    15.69 tokens per second)
+1.07.519.587 I slot print_timing: id  0 | task 0 |       total time =    1731.36 ms /    44 tokens
+1.07.519.594 I slot print_timing: id  0 | task 0 |    graphs reused =          1
+1.07.519.595 I slot print_timing: id  0 | task 0 |   graph reallocs =          2    /     0        (same size) / (changed size)
+1.07.520.877 I slot      release: id  0 | task 0 | stop processing: n_tokens = 43, truncated = 0
+1.08.535.619 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 1.000 (> 0.100 thold), f_keep = 0.930
+1.08.535.666 I slot launch_slot_: id  0 | task 7 | processing task, is_child = 0
+[CUDA-TIMEOUT] il=0 waiting for cpu_done_seq >= 7, got 6
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2183.93 gpu_wait_ms=2160.16 cpu_experts=100
+[DS41_PROFILE] splits=2 total_ms=2317.75 gpu_ms=2312.16 cpu_non_moe_ms=0.02 cpu_moe_exps_ms=0.00 engram_ms=0.19 sync_copy_ms=5.39
+1.10.860.419 I slot       select: id  1 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+1.10.860.488 I slot launch_slot_: id  1 | task 9 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=149.30 gpu_wait_ms=138.89 cpu_experts=81
+[DS41_PROFILE] splits=2 total_ms=203.17 gpu_ms=202.07 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.10 sync_copy_ms=0.98
+[DS41_PROFILE] splits=2 total_ms=330.69 gpu_ms=328.12 cpu_non_moe_ms=0.07 cpu_moe_exps_ms=0.00 engram_ms=1.29 sync_copy_ms=1.21
+[CUDA-TIMEOUT] il=0 waiting for cpu_done_seq >= 9, got 8
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2276.99 gpu_wait_ms=2262.21 cpu_experts=94
+[DS41_PROFILE] splits=2 total_ms=2335.84 gpu_ms=2334.75 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.10 sync_copy_ms=0.96
+[DS41-HYBRID-CPU] tok=1 cpu_ms=402.60 gpu_wait_ms=383.72 cpu_experts=302
+[DS41_PROFILE] splits=2 total_ms=475.63 gpu_ms=458.24 cpu_non_moe_ms=15.20 cpu_moe_exps_ms=0.00 engram_ms=1.35 sync_copy_ms=0.83
+1.14.383.759 I slot print_timing: id  1 | task 9 | prompt processing, n_tokens =     36, progress = 0.90, t =   3.52 s / 10.22 tokens per second
+[DS41-HYBRID-CPU] tok=1 cpu_ms=30.81 gpu_wait_ms=25.46 cpu_experts=81
+[DS41_PROFILE] splits=2 total_ms=68.72 gpu_ms=67.13 cpu_non_moe_ms=0.43 cpu_moe_exps_ms=0.00 engram_ms=0.29 sync_copy_ms=0.87
+[CUDA-TIMEOUT] il=0 waiting for cpu_done_seq >= 12, got 11
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2167.85 gpu_wait_ms=2159.74 cpu_experts=87
+[DS41_PROFILE] splits=2 total_ms=2219.09 gpu_ms=2217.67 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.43 sync_copy_ms=0.96
+[DS41-KV-OFFS step=4] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=27.99 gpu_wait_ms=22.96 cpu_experts=65
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(2,2) hw=(2,2) ghit=0 caches=2 h2d=0.16ms run=87.29ms
+[DS41-STEP] nt=2 mask1=0.03ms mask2=0.01ms eng=3.94ms fwd=87.57ms tot=91.55ms
+[DS41-KV-OFFS step=5] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=25.66 gpu_wait_ms=21.86 cpu_experts=60
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(2,2) hw=(2,2) ghit=1 caches=2 h2d=0.18ms run=40.10ms
+[DS41-STEP] nt=2 mask1=0.03ms mask2=0.01ms eng=1.22ms fwd=40.40ms tot=41.65ms
+[DS41-KV-OFFS step=6] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=34.68 gpu_wait_ms=29.47 cpu_experts=78
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(2,2) hw=(2,2) ghit=1 caches=2 h2d=0.17ms run=48.51ms
+[DS41-STEP] nt=2 mask1=0.02ms mask2=0.01ms eng=1.01ms fwd=48.77ms tot=49.80ms
+[DS41-KV-OFFS step=7] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=30.95 gpu_wait_ms=27.65 cpu_experts=75
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(2,2) hw=(2,2) ghit=1 caches=2 h2d=0.17ms run=45.08ms
+[DS41-STEP] nt=2 mask1=0.03ms mask2=0.01ms eng=1.17ms fwd=45.35ms tot=46.54ms
+[DS41-KV-OFFS step=8] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=38.05 gpu_wait_ms=33.54 cpu_experts=80
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(2,2) hw=(2,2) ghit=1 caches=2 h2d=0.17ms run=52.10ms
+[DS41-STEP] nt=2 mask1=0.02ms mask2=0.01ms eng=0.80ms fwd=52.36ms tot=53.19ms
+[DS41-KV-OFFS step=9] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=32.89 gpu_wait_ms=28.28 cpu_experts=70
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(2,2) hw=(2,2) ghit=1 caches=2 h2d=0.17ms run=46.87ms
+[DS41-STEP] nt=2 mask1=0.03ms mask2=0.01ms eng=1.37ms fwd=47.15ms tot=48.55ms
+[DS41-KV-OFFS step=10] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=21.15 gpu_wait_ms=18.24 cpu_experts=58
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(2,2) hw=(2,2) ghit=1 caches=2 h2d=0.18ms run=35.52ms
+[DS41-STEP] nt=2 mask1=0.02ms mask2=0.01ms eng=0.77ms fwd=35.80ms tot=36.59ms
+[DS41-KV-OFFS step=11] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=19.78 gpu_wait_ms=15.47 cpu_experts=62
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(2,2) hw=(2,2) ghit=1 caches=2 h2d=0.19ms run=33.90ms
+[DS41-STEP] nt=2 mask1=0.02ms mask2=0.01ms eng=0.72ms fwd=34.19ms tot=34.93ms
+[DS41-KV-OFFS step=12] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=21.05 gpu_wait_ms=15.39 cpu_experts=61
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(2,2) hw=(2,2) ghit=1 caches=2 h2d=0.17ms run=34.62ms
+[DS41-STEP] nt=2 mask1=0.02ms mask2=0.01ms eng=0.50ms fwd=34.88ms tot=35.40ms
+[DS41-KV-OFFS step=13] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=32.51 gpu_wait_ms=29.87 cpu_experts=70
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(2,2) hw=(2,2) ghit=1 caches=2 h2d=0.17ms run=46.41ms
+[DS41-STEP] nt=2 mask1=0.03ms mask2=0.01ms eng=1.54ms fwd=46.68ms tot=48.24ms
+[DS41-KV-OFFS step=14] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=24.30 gpu_wait_ms=23.68 cpu_experts=62
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(2,2) hw=(2,2) ghit=1 caches=2 h2d=0.17ms run=41.48ms
+[DS41-STEP] nt=2 mask1=0.03ms mask2=0.01ms eng=0.78ms fwd=41.75ms tot=42.56ms
+[DS41-KV-OFFS step=15] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=16.13 gpu_wait_ms=17.18 cpu_experts=51
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(2,2) hw=(2,2) ghit=1 caches=2 h2d=0.17ms run=35.94ms
+[DS41-STEP] nt=2 mask1=0.03ms mask2=0.01ms eng=1.05ms fwd=36.22ms tot=37.31ms
+1.17.335.972 I slot print_timing: id  0 | task 7 | prompt eval time =    2324.72 ms /     4 tokens (  581.18 ms per token,     1.72 tokens per second)
+1.17.335.978 I slot print_timing: id  0 | task 7 |        eval time =    6475.55 ms /    16 tokens (  431.70 ms per token,     2.32 tokens per second)
+1.17.335.979 I slot print_timing: id  0 | task 7 |       total time =    8800.27 ms /    20 tokens
+1.17.335.980 I slot print_timing: id  0 | task 7 |    graphs reused =          2
+1.17.335.981 I slot print_timing: id  0 | task 7 |   graph reallocs =          2    /     0        (same size) / (changed size)
+1.17.336.018 I slot      release: id  0 | task 7 | stop processing: n_tokens = 55, truncated = 0
+[DS41-KV-OFFS step=16] stream=1 raw_offs=786432 csa_offs=655360 hca_offs=1310720 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=17.99 gpu_wait_ms=20.20 cpu_experts=44
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=0 caches=3 h2d=0.17ms run=78.99ms
+[DS41-STEP] nt=1 mask1=0.02ms mask2=0.00ms eng=0.89ms fwd=79.27ms tot=80.18ms
+[DS41-KV-OFFS step=17] stream=1 raw_offs=786432 csa_offs=655360 hca_offs=1310720 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=21.40 gpu_wait_ms=21.68 cpu_experts=45
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.17ms run=41.28ms
+[DS41-STEP] nt=1 mask1=0.02ms mask2=0.00ms eng=0.76ms fwd=41.55ms tot=42.34ms
+[DS41-KV-OFFS step=18] stream=1 raw_offs=786432 csa_offs=655360 hca_offs=1310720 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.48 gpu_wait_ms=9.18 cpu_experts=26
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.17ms run=24.53ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=1.22ms fwd=24.78ms tot=26.02ms
+1.17.486.578 I slot print_timing: id  1 | task 9 | prompt eval time =    5898.59 ms /    40 tokens (  147.46 ms per token,     6.78 tokens per second)
+1.17.486.583 I slot print_timing: id  1 | task 9 |        eval time =     727.47 ms /    16 tokens (   48.50 ms per token,    20.62 tokens per second)
+1.17.486.584 I slot print_timing: id  1 | task 9 |       total time =    6626.06 ms /    56 tokens
+1.17.486.586 I slot print_timing: id  1 | task 9 |    graphs reused =          2
+1.17.486.587 I slot print_timing: id  1 | task 9 |   graph reallocs =          2    /     0        (same size) / (changed size)
+1.17.486.745 I slot      release: id  1 | task 9 | stop processing: n_tokens = 55, truncated = 0
+1.18.497.464 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 1.000 (> 0.100 thold), f_keep = 0.727
+1.18.497.541 I slot launch_slot_: id  0 | task 28 | processing task, is_child = 0
+1.18.500.836 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 1.000 (> 0.100 thold), f_keep = 0.727
+1.18.500.881 I slot launch_slot_: id  1 | task 29 | processing task, is_child = 0
+[CUDA-TIMEOUT] il=0 waiting for cpu_done_seq >= 28, got 27
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2209.71 gpu_wait_ms=2190.92 cpu_experts=195
+[DS41_PROFILE] splits=2 total_ms=2275.63 gpu_ms=2274.61 cpu_non_moe_ms=0.03 cpu_moe_exps_ms=0.00 engram_ms=0.35 sync_copy_ms=0.65
+[DS41-KV-OFFS step=19] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=22.84 gpu_wait_ms=21.06 cpu_experts=76
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(2,2) hw=(2,2) ghit=1 caches=3 h2d=0.16ms run=39.76ms
+[DS41-STEP] nt=2 mask1=0.02ms mask2=0.01ms eng=0.89ms fwd=40.03ms tot=40.95ms
+[DS41-KV-OFFS step=20] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=72.49 gpu_wait_ms=71.80 cpu_experts=80
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(2,2) hw=(2,2) ghit=1 caches=3 h2d=0.16ms run=88.79ms
+[DS41-STEP] nt=2 mask1=0.01ms mask2=0.01ms eng=0.25ms fwd=89.06ms tot=89.34ms
+[DS41-KV-OFFS step=21] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=21.69 gpu_wait_ms=21.16 cpu_experts=42
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(2,2) hw=(2,2) ghit=1 caches=3 h2d=0.17ms run=39.01ms
+[DS41-STEP] nt=2 mask1=0.02ms mask2=0.01ms eng=4.51ms fwd=39.26ms tot=43.80ms
+[DS41-KV-OFFS step=22] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=51.06 gpu_wait_ms=52.35 cpu_experts=48
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(2,2) hw=(2,2) ghit=1 caches=3 h2d=0.16ms run=69.66ms
+[DS41-STEP] nt=2 mask1=0.02ms mask2=0.01ms eng=3.80ms fwd=69.92ms tot=73.75ms
+[DS41-KV-OFFS step=23] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=18.33 gpu_wait_ms=19.75 cpu_experts=56
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(2,2) hw=(2,2) ghit=1 caches=3 h2d=0.17ms run=37.67ms
+[DS41-STEP] nt=2 mask1=0.02ms mask2=0.01ms eng=0.94ms fwd=37.95ms tot=38.92ms
+[DS41-KV-OFFS step=24] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=15.25 gpu_wait_ms=14.85 cpu_experts=46
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(2,2) hw=(2,2) ghit=1 caches=3 h2d=0.17ms run=32.83ms
+[DS41-STEP] nt=2 mask1=0.01ms mask2=0.01ms eng=1.21ms fwd=33.10ms tot=34.33ms
+[DS41-KV-OFFS step=25] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=20.44 gpu_wait_ms=20.33 cpu_experts=56
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(2,2) hw=(2,2) ghit=1 caches=3 h2d=0.17ms run=38.26ms
+[DS41-STEP] nt=2 mask1=0.01ms mask2=0.01ms eng=1.09ms fwd=38.51ms tot=39.62ms
+[DS41-KV-OFFS step=26] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=22.51 gpu_wait_ms=21.79 cpu_experts=66
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(2,2) hw=(2,2) ghit=1 caches=3 h2d=0.15ms run=40.94ms
+[DS41-STEP] nt=2 mask1=0.02ms mask2=0.00ms eng=1.59ms fwd=41.19ms tot=42.81ms
+[DS41-KV-OFFS step=27] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=28.28 gpu_wait_ms=28.32 cpu_experts=72
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(2,2) hw=(2,2) ghit=1 caches=3 h2d=0.18ms run=45.73ms
+[DS41-STEP] nt=2 mask1=0.02ms mask2=0.00ms eng=1.91ms fwd=46.03ms tot=47.96ms
+[DS41-KV-OFFS step=28] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=18.33 gpu_wait_ms=21.14 cpu_experts=48
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(2,2) hw=(2,2) ghit=1 caches=3 h2d=0.17ms run=37.86ms
+[DS41-STEP] nt=2 mask1=0.01ms mask2=0.01ms eng=1.14ms fwd=38.13ms tot=39.29ms
+[DS41-KV-OFFS step=29] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=15.27 gpu_wait_ms=13.52 cpu_experts=38
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(2,2) hw=(2,2) ghit=1 caches=3 h2d=0.17ms run=31.94ms
+[DS41-STEP] nt=2 mask1=0.02ms mask2=0.01ms eng=1.03ms fwd=32.20ms tot=33.26ms
+[DS41-KV-OFFS step=30] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=29.76 gpu_wait_ms=29.04 cpu_experts=88
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(2,2) hw=(2,2) ghit=1 caches=3 h2d=0.17ms run=47.76ms
+[DS41-STEP] nt=2 mask1=0.02ms mask2=0.01ms eng=0.86ms fwd=48.03ms tot=48.92ms
+[DS41-HYBRID-CPU] tok=1 cpu_ms=32.08 gpu_wait_ms=33.14 cpu_experts=76
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(2,2) hw=(2,2) ghit=1 caches=3 h2d=0.17ms run=50.90ms
+[DS41-STEP] nt=2 mask1=0.01ms mask2=0.01ms eng=2.40ms fwd=51.18ms tot=53.59ms
+[DS41-HYBRID-CPU] tok=1 cpu_ms=26.37 gpu_wait_ms=26.34 cpu_experts=68
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(2,2) hw=(2,2) ghit=1 caches=3 h2d=0.17ms run=45.68ms
+[DS41-STEP] nt=2 mask1=0.01ms mask2=0.01ms eng=0.81ms fwd=45.95ms tot=46.78ms
+[DS41-HYBRID-CPU] tok=1 cpu_ms=19.50 gpu_wait_ms=18.22 cpu_experts=64
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(2,2) hw=(2,2) ghit=1 caches=3 h2d=0.17ms run=34.30ms
+[DS41-STEP] nt=2 mask1=0.01ms mask2=0.01ms eng=0.81ms fwd=34.57ms tot=35.40ms
+1.21.558.216 I slot print_timing: id  0 | task 28 | prompt eval time =    2334.87 ms /     4 tokens (  583.72 ms per token,     1.71 tokens per second)
+1.21.558.223 I slot print_timing: id  0 | task 28 |        eval time =     722.24 ms /    16 tokens (   48.15 ms per token,    20.77 tokens per second)
+1.21.558.224 I slot print_timing: id  0 | task 28 |       total time =    3057.11 ms /    20 tokens
+1.21.558.226 I slot print_timing: id  0 | task 28 |    graphs reused =          2
+1.21.558.227 I slot print_timing: id  0 | task 28 |   graph reallocs =          2    /     0        (same size) / (changed size)
+1.21.558.254 I slot      release: id  0 | task 28 | stop processing: n_tokens = 55, truncated = 0
+1.21.558.558 I slot print_timing: id  1 | task 29 | prompt eval time =    2334.06 ms /     4 tokens (  583.51 ms per token,     1.71 tokens per second)
+1.21.558.564 I slot print_timing: id  1 | task 29 |        eval time =     721.33 ms /    16 tokens (   48.09 ms per token,    20.79 tokens per second)
+1.21.558.565 I slot print_timing: id  1 | task 29 |       total time =    3055.39 ms /    20 tokens
+1.21.558.566 I slot print_timing: id  1 | task 29 |    graphs reused =          2
+1.21.558.566 I slot print_timing: id  1 | task 29 |   graph reallocs =          2    /     0        (same size) / (changed size)
+1.21.558.579 I slot      release: id  1 | task 29 | stop processing: n_tokens = 55, truncated = 0
+1.22.565.646 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 1.000 (> 0.100 thold), f_keep = 0.727
+1.22.565.731 I slot launch_slot_: id  0 | task 46 | processing task, is_child = 0
+1.22.569.104 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 1.000 (> 0.100 thold), f_keep = 0.727
+1.22.569.141 I slot launch_slot_: id  1 | task 47 | processing task, is_child = 0
+[CUDA-TIMEOUT] il=0 waiting for cpu_done_seq >= 44, got 43
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2205.29 gpu_wait_ms=2185.04 cpu_experts=186
+[DS41_PROFILE] splits=2 total_ms=2245.68 gpu_ms=2244.84 cpu_non_moe_ms=0.02 cpu_moe_exps_ms=0.00 engram_ms=0.35 sync_copy_ms=0.47
+1.24.822.941 I slot       select: id  2 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+1.24.825.125 I slot launch_slot_: id  2 | task 49 | processing task, is_child = 0
+1.24.825.132 I slot       select: id  3 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+1.24.827.136 I slot launch_slot_: id  3 | task 50 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=34.57 gpu_wait_ms=24.96 cpu_experts=116
+[DS41_PROFILE] splits=2 total_ms=87.76 gpu_ms=86.69 cpu_non_moe_ms=0.02 cpu_moe_exps_ms=0.00 engram_ms=0.16 sync_copy_ms=0.89
+[DS41_PROFILE] splits=2 total_ms=318.80 gpu_ms=300.38 cpu_non_moe_ms=15.97 cpu_moe_exps_ms=0.00 engram_ms=1.85 sync_copy_ms=0.58
+[DS41-HYBRID-CPU] tok=1 cpu_ms=30.51 gpu_wait_ms=24.65 cpu_experts=53
+[DS41_PROFILE] splits=2 total_ms=82.06 gpu_ms=79.95 cpu_non_moe_ms=0.66 cpu_moe_exps_ms=0.00 engram_ms=0.56 sync_copy_ms=0.87
+[DS41-HYBRID-CPU] tok=1 cpu_ms=72.03 gpu_wait_ms=61.54 cpu_experts=156
+[DS41_PROFILE] splits=2 total_ms=117.75 gpu_ms=115.96 cpu_non_moe_ms=0.43 cpu_moe_exps_ms=0.00 engram_ms=0.45 sync_copy_ms=0.90
+[DS41-HYBRID-CPU] tok=1 cpu_ms=50.51 gpu_wait_ms=35.65 cpu_experts=151
+[DS41_PROFILE] splits=2 total_ms=109.47 gpu_ms=107.89 cpu_non_moe_ms=0.12 cpu_moe_exps_ms=0.00 engram_ms=0.89 sync_copy_ms=0.56
+[DS41-HYBRID-CPU] tok=1 cpu_ms=48.94 gpu_wait_ms=44.08 cpu_experts=155
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(4,4) hw=(4,4) ghit=0 caches=4 h2d=0.17ms run=115.65ms
+[DS41-STEP] nt=4 mask1=0.01ms mask2=0.01ms eng=2.16ms fwd=115.89ms tot=118.08ms
+[DS41-HYBRID-CPU] tok=1 cpu_ms=49.79 gpu_wait_ms=48.29 cpu_experts=154
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(4,4) hw=(4,4) ghit=1 caches=4 h2d=0.16ms run=71.87ms
+[DS41-STEP] nt=4 mask1=0.01ms mask2=0.01ms eng=1.03ms fwd=72.09ms tot=73.14ms
+[DS41-HYBRID-CPU] tok=1 cpu_ms=48.67 gpu_wait_ms=45.92 cpu_experts=146
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(4,4) hw=(4,4) ghit=1 caches=4 h2d=0.17ms run=71.11ms
+[DS41-STEP] nt=4 mask1=0.01ms mask2=0.01ms eng=1.56ms fwd=71.39ms tot=72.97ms
+[DS41-HYBRID-CPU] tok=1 cpu_ms=52.39 gpu_wait_ms=53.32 cpu_experts=141
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(4,4) hw=(4,4) ghit=1 caches=4 h2d=0.17ms run=76.50ms
+[DS41-STEP] nt=4 mask1=0.01ms mask2=0.01ms eng=1.57ms fwd=76.73ms tot=78.32ms
+[DS41-HYBRID-CPU] tok=1 cpu_ms=58.27 gpu_wait_ms=52.46 cpu_experts=156
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(4,4) hw=(4,4) ghit=1 caches=4 h2d=0.18ms run=77.81ms
+[DS41-STEP] nt=4 mask1=0.01ms mask2=0.01ms eng=1.59ms fwd=78.09ms tot=79.70ms
+[DS41-HYBRID-CPU] tok=1 cpu_ms=50.88 gpu_wait_ms=48.83 cpu_experts=157
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(4,4) hw=(4,4) ghit=1 caches=4 h2d=0.16ms run=72.62ms
+[DS41-STEP] nt=4 mask1=0.01ms mask2=0.01ms eng=1.12ms fwd=72.87ms tot=74.01ms
+[DS41-KV-OFFS step=40] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=4 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=56.20 gpu_wait_ms=53.17 cpu_experts=132
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(4,4) hw=(4,4) ghit=1 caches=4 h2d=0.16ms run=77.16ms
+[DS41-STEP] nt=4 mask1=0.02ms mask2=0.01ms eng=0.89ms fwd=77.43ms tot=78.35ms
+[DS41-HYBRID-CPU] tok=1 cpu_ms=37.31 gpu_wait_ms=36.29 cpu_experts=123
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(4,4) hw=(4,4) ghit=1 caches=4 h2d=0.19ms run=56.84ms
+[DS41-STEP] nt=4 mask1=0.01ms mask2=0.01ms eng=1.46ms fwd=57.10ms tot=58.59ms
+[DS41-HYBRID-CPU] tok=1 cpu_ms=35.55 gpu_wait_ms=28.59 cpu_experts=116
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(4,4) hw=(4,4) ghit=1 caches=4 h2d=0.20ms run=54.40ms
+[DS41-STEP] nt=4 mask1=0.01ms mask2=0.01ms eng=0.88ms fwd=54.67ms tot=55.57ms
+[DS41-HYBRID-CPU] tok=1 cpu_ms=35.05 gpu_wait_ms=33.57 cpu_experts=123
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(4,4) hw=(4,4) ghit=1 caches=4 h2d=0.17ms run=56.11ms
+[DS41-STEP] nt=4 mask1=0.01ms mask2=0.01ms eng=0.47ms fwd=56.35ms tot=56.84ms
+[DS41-HYBRID-CPU] tok=1 cpu_ms=56.80 gpu_wait_ms=53.63 cpu_experts=162
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(4,4) hw=(4,4) ghit=1 caches=4 h2d=0.17ms run=78.43ms
+[DS41-STEP] nt=4 mask1=0.01ms mask2=0.01ms eng=1.07ms fwd=78.67ms tot=79.77ms
+[DS41-HYBRID-CPU] tok=1 cpu_ms=38.38 gpu_wait_ms=31.79 cpu_experts=125
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(4,4) hw=(4,4) ghit=1 caches=4 h2d=0.18ms run=57.11ms
+[DS41-STEP] nt=4 mask1=0.01ms mask2=0.01ms eng=1.13ms fwd=57.35ms tot=58.51ms
+[DS41-HYBRID-CPU] tok=1 cpu_ms=38.96 gpu_wait_ms=39.21 cpu_experts=125
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(4,4) hw=(4,4) ghit=1 caches=4 h2d=0.18ms run=61.34ms
+[DS41-STEP] nt=4 mask1=0.01ms mask2=0.01ms eng=1.04ms fwd=61.58ms tot=62.64ms
+1.26.746.646 I slot print_timing: id  0 | task 46 | prompt eval time =    2252.31 ms /     4 tokens (  563.08 ms per token,     1.78 tokens per second)
+1.26.746.657 I slot print_timing: id  0 | task 46 |        eval time =    1925.17 ms /    16 tokens (  128.34 ms per token,     7.79 tokens per second)
+1.26.746.658 I slot print_timing: id  0 | task 46 |       total time =    4177.48 ms /    20 tokens
+1.26.746.660 I slot print_timing: id  0 | task 46 |    graphs reused =          3
+1.26.746.661 I slot print_timing: id  0 | task 46 |   graph reallocs =          2    /     0        (same size) / (changed size)
+1.26.746.691 I slot      release: id  0 | task 46 | stop processing: n_tokens = 55, truncated = 0
+1.26.747.306 I slot print_timing: id  1 | task 47 | prompt eval time =    2251.47 ms /     4 tokens (  562.87 ms per token,     1.78 tokens per second)
+1.26.747.310 I slot print_timing: id  1 | task 47 |        eval time =    1924.09 ms /    16 tokens (  128.27 ms per token,     7.80 tokens per second)
+1.26.747.312 I slot print_timing: id  1 | task 47 |       total time =    4175.56 ms /    20 tokens
+1.26.747.317 I slot print_timing: id  1 | task 47 |    graphs reused =          3
+1.26.747.318 I slot print_timing: id  1 | task 47 |   graph reallocs =          2    /     0        (same size) / (changed size)
+1.26.747.336 I slot      release: id  1 | task 47 | stop processing: n_tokens = 55, truncated = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=23.41 gpu_wait_ms=23.43 cpu_experts=69
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(2,2) hw=(2,2) ghit=0 caches=5 h2d=0.17ms run=90.45ms
+[DS41-STEP] nt=2 mask1=0.01ms mask2=0.01ms eng=0.29ms fwd=90.69ms tot=91.00ms
+[DS41-HYBRID-CPU] tok=1 cpu_ms=17.42 gpu_wait_ms=16.50 cpu_experts=52
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(2,2) hw=(2,2) ghit=1 caches=5 h2d=0.17ms run=34.71ms
+[DS41-STEP] nt=2 mask1=0.01ms mask2=0.01ms eng=0.30ms fwd=34.95ms tot=35.26ms
+1.26.875.731 I slot print_timing: id  2 | task 49 | prompt eval time =     952.24 ms /    10 tokens (   95.22 ms per token,    10.50 tokens per second)
+1.26.875.736 I slot print_timing: id  2 | task 49 |        eval time =    1096.32 ms /    16 tokens (   73.09 ms per token,    13.68 tokens per second)
+1.26.875.737 I slot print_timing: id  2 | task 49 |       total time =    2048.56 ms /    26 tokens
+1.26.875.739 I slot print_timing: id  2 | task 49 |    graphs reused =          3
+1.26.875.740 I slot print_timing: id  2 | task 49 |   graph reallocs =          2    /     0        (same size) / (changed size)
+1.26.876.170 I slot      release: id  2 | task 49 | stop processing: n_tokens = 52, truncated = 0
+1.26.876.521 I slot print_timing: id  3 | task 50 | prompt eval time =     951.90 ms /    13 tokens (   73.22 ms per token,    13.66 tokens per second)
+1.26.876.526 I slot print_timing: id  3 | task 50 |        eval time =    1095.60 ms /    16 tokens (   73.04 ms per token,    13.69 tokens per second)
+1.26.876.527 I slot print_timing: id  3 | task 50 |       total time =    2047.50 ms /    29 tokens
+1.26.876.528 I slot print_timing: id  3 | task 50 |    graphs reused =          3
+1.26.876.529 I slot print_timing: id  3 | task 50 |   graph reallocs =          2    /     0        (same size) / (changed size)
+1.26.876.664 I slot      release: id  3 | task 50 | stop processing: n_tokens = 55, truncated = 0
+1.27.883.642 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 1.000 (> 0.100 thold), f_keep = 0.727
+1.27.883.728 I slot launch_slot_: id  1 | task 68 | processing task, is_child = 0
+1.27.893.196 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 1.000 (> 0.100 thold), f_keep = 0.727
+1.27.893.239 I slot launch_slot_: id  0 | task 69 | processing task, is_child = 0
+1.27.893.326 I slot       select: id  3 | task -1 | selected slot by LCP similarity, f_sim_best = 1.000 (> 0.100 thold), f_keep = 0.727
+1.27.893.358 I slot launch_slot_: id  3 | task 71 | processing task, is_child = 0
+1.27.893.401 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 1.000 (> 0.100 thold), f_keep = 0.712
+1.27.893.432 I slot launch_slot_: id  2 | task 70 | processing task, is_child = 0
+[DS41_PROFILE] splits=2 total_ms=204.40 gpu_ms=202.91 cpu_non_moe_ms=0.05 cpu_moe_exps_ms=0.00 engram_ms=0.77 sync_copy_ms=0.67
+[DS41-HYBRID-CPU] tok=1 cpu_ms=41.92 gpu_wait_ms=34.18 cpu_experts=146
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(4,4) hw=(4,4) ghit=1 caches=5 h2d=0.17ms run=59.63ms
+[DS41-STEP] nt=4 mask1=0.01ms mask2=0.01ms eng=0.80ms fwd=59.86ms tot=60.69ms
+[DS41-HYBRID-CPU] tok=1 cpu_ms=43.34 gpu_wait_ms=40.75 cpu_experts=144
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(4,4) hw=(4,4) ghit=1 caches=5 h2d=0.18ms run=67.36ms
+[DS41-STEP] nt=4 mask1=0.01ms mask2=0.01ms eng=0.39ms fwd=67.61ms tot=68.02ms
+[DS41-HYBRID-CPU] tok=1 cpu_ms=51.88 gpu_wait_ms=51.47 cpu_experts=176
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(4,4) hw=(4,4) ghit=1 caches=5 h2d=0.19ms run=74.45ms
+[DS41-STEP] nt=4 mask1=0.01ms mask2=0.01ms eng=1.00ms fwd=74.71ms tot=75.74ms
+[DS41-HYBRID-CPU] tok=1 cpu_ms=44.80 gpu_wait_ms=45.72 cpu_experts=156
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(4,4) hw=(4,4) ghit=1 caches=5 h2d=0.18ms run=67.99ms
+[DS41-STEP] nt=4 mask1=0.01ms mask2=0.01ms eng=0.87ms fwd=68.25ms tot=69.15ms
+[DS41-HYBRID-CPU] tok=1 cpu_ms=38.94 gpu_wait_ms=35.66 cpu_experts=135
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(4,4) hw=(4,4) ghit=1 caches=5 h2d=0.18ms run=59.51ms
+[DS41-STEP] nt=4 mask1=0.01ms mask2=0.01ms eng=1.07ms fwd=59.75ms tot=60.85ms
+[DS41-HYBRID-CPU] tok=1 cpu_ms=41.51 gpu_wait_ms=39.74 cpu_experts=140
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(4,4) hw=(4,4) ghit=1 caches=5 h2d=0.19ms run=63.49ms
+[DS41-STEP] nt=4 mask1=0.01ms mask2=0.01ms eng=1.54ms fwd=63.76ms tot=65.32ms
+[DS41-HYBRID-CPU] tok=1 cpu_ms=41.27 gpu_wait_ms=39.07 cpu_experts=132
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(4,4) hw=(4,4) ghit=1 caches=5 h2d=0.19ms run=62.86ms
+[DS41-STEP] nt=4 mask1=0.01ms mask2=0.01ms eng=1.49ms fwd=63.12ms tot=64.64ms
+[DS41-HYBRID-CPU] tok=1 cpu_ms=44.75 gpu_wait_ms=42.19 cpu_experts=158
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(4,4) hw=(4,4) ghit=1 caches=5 h2d=0.19ms run=67.79ms
+[DS41-STEP] nt=4 mask1=0.01ms mask2=0.01ms eng=1.29ms fwd=68.05ms tot=69.37ms
+[DS41-HYBRID-CPU] tok=1 cpu_ms=40.35 gpu_wait_ms=39.51 cpu_experts=143
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(4,4) hw=(4,4) ghit=1 caches=5 h2d=0.17ms run=65.98ms
+[DS41-STEP] nt=4 mask1=0.01ms mask2=0.01ms eng=0.69ms fwd=66.22ms tot=66.93ms
+[DS41-HYBRID-CPU] tok=1 cpu_ms=38.17 gpu_wait_ms=38.78 cpu_experts=127
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(4,4) hw=(4,4) ghit=1 caches=5 h2d=0.17ms run=59.36ms
+[DS41-STEP] nt=4 mask1=0.01ms mask2=0.01ms eng=0.46ms fwd=59.63ms tot=60.11ms
+[DS41-HYBRID-CPU] tok=1 cpu_ms=32.44 gpu_wait_ms=34.84 cpu_experts=114
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(4,4) hw=(4,4) ghit=1 caches=5 h2d=0.17ms run=58.04ms
+[DS41-STEP] nt=4 mask1=0.01ms mask2=0.01ms eng=1.21ms fwd=58.28ms tot=59.51ms
+[DS41-KV-OFFS step=60] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=4 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=29.19 gpu_wait_ms=25.18 cpu_experts=102
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(4,4) hw=(4,4) ghit=1 caches=5 h2d=0.17ms run=52.32ms
+[DS41-STEP] nt=4 mask1=0.02ms mask2=0.01ms eng=0.46ms fwd=52.55ms tot=53.05ms
+[DS41-HYBRID-CPU] tok=1 cpu_ms=58.35 gpu_wait_ms=62.24 cpu_experts=154
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(4,4) hw=(4,4) ghit=1 caches=5 h2d=0.19ms run=82.96ms
+[DS41-STEP] nt=4 mask1=0.01ms mask2=0.01ms eng=1.40ms fwd=83.21ms tot=84.64ms
+[DS41-HYBRID-CPU] tok=1 cpu_ms=41.39 gpu_wait_ms=38.66 cpu_experts=139
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(4,4) hw=(4,4) ghit=1 caches=5 h2d=0.17ms run=64.34ms
+[DS41-STEP] nt=4 mask1=0.01ms mask2=0.01ms eng=0.43ms fwd=64.58ms tot=65.03ms
+[DS41-HYBRID-CPU] tok=1 cpu_ms=33.53 gpu_wait_ms=33.06 cpu_experts=115
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(4,4) hw=(4,4) ghit=1 caches=5 h2d=0.19ms run=55.57ms
+[DS41-STEP] nt=4 mask1=0.01ms mask2=0.01ms eng=0.73ms fwd=55.82ms tot=56.58ms
+1.29.157.660 I slot print_timing: id  0 | task 69 | prompt eval time =     256.92 ms /     4 tokens (   64.23 ms per token,    15.57 tokens per second)
+1.29.157.666 I slot print_timing: id  0 | task 69 |        eval time =    1007.27 ms /    16 tokens (   67.15 ms per token,    14.89 tokens per second)
+1.29.157.667 I slot print_timing: id  0 | task 69 |       total time =    1264.20 ms /    20 tokens
+1.29.157.669 I slot print_timing: id  0 | task 69 |    graphs reused =          3
+1.29.157.669 I slot print_timing: id  0 | task 69 |   graph reallocs =          3    /     0        (same size) / (changed size)
+1.29.157.709 I slot      release: id  0 | task 69 | stop processing: n_tokens = 55, truncated = 0
+1.29.158.044 I slot print_timing: id  1 | task 68 | prompt eval time =     256.36 ms /     4 tokens (   64.09 ms per token,    15.60 tokens per second)
+1.29.158.430 I slot print_timing: id  1 | task 68 |        eval time =    1005.95 ms /    16 tokens (   67.06 ms per token,    14.91 tokens per second)
+1.29.158.434 I slot print_timing: id  1 | task 68 |       total time =    1262.31 ms /    20 tokens
+1.29.158.434 I slot print_timing: id  1 | task 68 |    graphs reused =          3
+1.29.158.435 I slot print_timing: id  1 | task 68 |   graph reallocs =          3    /     0        (same size) / (changed size)
+1.29.158.472 I slot      release: id  1 | task 68 | stop processing: n_tokens = 55, truncated = 0
+1.29.158.785 I slot print_timing: id  2 | task 70 | prompt eval time =     255.66 ms /     4 tokens (   63.91 ms per token,    15.65 tokens per second)
+1.29.158.787 I slot print_timing: id  2 | task 70 |        eval time =    1005.13 ms /    16 tokens (   67.01 ms per token,    14.92 tokens per second)
+1.29.158.790 I slot print_timing: id  2 | task 70 |       total time =    1260.79 ms /    20 tokens
+1.29.158.791 I slot print_timing: id  2 | task 70 |    graphs reused =          3
+1.29.158.792 I slot print_timing: id  2 | task 70 |   graph reallocs =          3    /     0        (same size) / (changed size)
+1.29.158.807 I slot      release: id  2 | task 70 | stop processing: n_tokens = 52, truncated = 0
+1.29.159.110 I slot print_timing: id  3 | task 71 | prompt eval time =     255.16 ms /     4 tokens (   63.79 ms per token,    15.68 tokens per second)
+1.29.159.116 I slot print_timing: id  3 | task 71 |        eval time =    1003.91 ms /    16 tokens (   66.93 ms per token,    14.94 tokens per second)
+1.29.159.117 I slot print_timing: id  3 | task 71 |       total time =    1259.07 ms /    20 tokens
+1.29.159.118 I slot print_timing: id  3 | task 71 |    graphs reused =          3
+1.29.159.122 I slot print_timing: id  3 | task 71 |   graph reallocs =          3    /     0        (same size) / (changed size)
+1.29.159.135 I slot      release: id  3 | task 71 | stop processing: n_tokens = 55, truncated = 0
+1.30.170.111 I srv    operator(): operator(): cleaning up before exit...

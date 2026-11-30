@@ -1,0 +1,785 @@
+0.00.618.854 I srv  llama_server: initializing ...
+0.00.618.871 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.621.093 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.628.846 I srv    load_model: loading model 'models/UD-IQ1_M/DeepSeek-V4.1-Flash-1017-UD-IQ1_M-00001-of-00005.gguf'
+0.00.629.030 W common_fit_params: failed to fit params to free device memory: llama_params_fit is not implemented for SPLIT_MODE_TENSOR, abort
+0.01.162.286 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.01.162.372 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.02.479.425 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+[DS41-HYBRID-MOE] Initialized: layers=40, gpu_experts=256/384, threads=32, mailbox=0x7b0de2600000
+[DS41-RAM-GUARD] CPU MoE plan: n_cpu=128/layer, qtype=iq1_s, estimated=32.96 GiB (limit=95.00 GiB)
+[DS41-HYBRID-MOE] Prefaulting 41.04 GiB (15360 chunks) of CPU MoE weights into RAM...
+[DS41-HYBRID-MOE] Prefault complete: 41.04 GiB in 27.11s (1.63 GB/s). All SSD page faults eliminated.
+0.49.016.810 W NCCL not compiled in; falling back to internal AllReduce.  Recompile with -DGGML_CUDA_NCCL=ON for best multi-GPU performance.
+0.49.277.030 I cmn          init: llama threadpool init, n_threads = 8
+[DS41-CUSTOM] 40-layer TP=2 custom forward engine initialized (skip_cpu=0, output_split=1, mailbox=0x7b0de2600000, hc_fn_type=f32, gate_type=iq1_s, down_type=iq1_s)
+[DS41-KV-OFFS step=1] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[CPU-WORKER-RECV] s=0 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=1 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=2 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=3 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=4 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=5 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=6 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=7 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=8 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=9 req=1 done=0 n_tokens=2
+[DS41-HYBRID-CPU] tok=1 cpu_ms=222.52 gpu_wait_ms=218.87 cpu_experts=106
+[DS41-KV-OFFS step=2] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=2 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=56.11 gpu_wait_ms=53.33 cpu_experts=98
+0.49.857.775 I srv    load_model: initializing, n_slots = 4, n_ctx_slot = 4096, kv_unified = 'true'
+0.49.912.049 W srv          init: chat template supports preserving reasoning, it is enabled by default (may use more tokens, disable via --no-reasoning-preserve)
+0.49.912.460 I srv  server_run_i: model loaded
+0.49.913.416 I srv  server_on_li: listening on http://127.0.0.1:8082
+[DS41-KV-OFFS step=3] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=3 n_kv_raw=256
+0.50.568.004 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+0.50.568.049 I slot launch_slot_: id  0 | task 0 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=209.89 gpu_wait_ms=203.79 cpu_experts=137
+0.50.886.440 I slot print_timing: id  0 | task 0 | prompt eval time =     314.70 ms /     3 tokens (  104.90 ms per token,     9.53 tokens per second)
+0.50.886.446 I slot print_timing: id  0 | task 0 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.50.886.447 I slot print_timing: id  0 | task 0 |       total time =     314.70 ms /     4 tokens
+0.50.886.451 I slot print_timing: id  0 | task 0 |    graphs reused =          0
+0.50.886.451 I slot print_timing: id  0 | task 0 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.50.886.531 I slot      release: id  0 | task 0 | stop processing: n_tokens = 3, truncated = 0
+0.50.889.764 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.750 (> 0.100 thold), f_keep = 1.000
+0.50.889.799 I slot launch_slot_: id  0 | task 2 | processing task, is_child = 0
+[DS41-KV-OFFS step=4] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=42.73 gpu_wait_ms=39.87 cpu_experts=43
+0.51.016.443 I slot print_timing: id  0 | task 2 | prompt eval time =     123.13 ms /     1 tokens (  123.13 ms per token,     8.12 tokens per second)
+0.51.016.453 I slot print_timing: id  0 | task 2 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.51.016.454 I slot print_timing: id  0 | task 2 |       total time =     123.13 ms /     2 tokens
+0.51.016.456 I slot print_timing: id  0 | task 2 |    graphs reused =          0
+0.51.016.457 I slot print_timing: id  0 | task 2 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.51.016.478 I slot      release: id  0 | task 2 | stop processing: n_tokens = 4, truncated = 0
+0.51.019.134 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.800 (> 0.100 thold), f_keep = 1.000
+0.51.019.165 I slot launch_slot_: id  0 | task 4 | processing task, is_child = 0
+[DS41-KV-OFFS step=5] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=36.31 gpu_wait_ms=34.01 cpu_experts=39
+0.51.074.499 I slot print_timing: id  0 | task 4 | prompt eval time =      52.37 ms /     1 tokens (   52.37 ms per token,    19.10 tokens per second)
+0.51.074.505 I slot print_timing: id  0 | task 4 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.51.074.506 I slot print_timing: id  0 | task 4 |       total time =      52.37 ms /     2 tokens
+0.51.074.508 I slot print_timing: id  0 | task 4 |    graphs reused =          0
+0.51.074.509 I slot print_timing: id  0 | task 4 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.51.074.529 I slot      release: id  0 | task 4 | stop processing: n_tokens = 5, truncated = 0
+0.51.077.016 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.833 (> 0.100 thold), f_keep = 1.000
+0.51.077.046 I slot launch_slot_: id  0 | task 6 | processing task, is_child = 0
+[DS41-KV-OFFS step=6] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=38.64 gpu_wait_ms=35.94 cpu_experts=39
+0.51.133.333 I slot print_timing: id  0 | task 6 | prompt eval time =      53.89 ms /     1 tokens (   53.89 ms per token,    18.56 tokens per second)
+0.51.133.433 I slot print_timing: id  0 | task 6 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.51.133.437 I slot print_timing: id  0 | task 6 |       total time =      53.89 ms /     2 tokens
+0.51.133.438 I slot print_timing: id  0 | task 6 |    graphs reused =          0
+0.51.133.439 I slot print_timing: id  0 | task 6 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.51.133.457 I slot      release: id  0 | task 6 | stop processing: n_tokens = 6, truncated = 0
+0.51.136.679 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.857 (> 0.100 thold), f_keep = 1.000
+0.51.136.722 I slot launch_slot_: id  0 | task 8 | processing task, is_child = 0
+[DS41-KV-OFFS step=7] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=39.53 gpu_wait_ms=36.95 cpu_experts=45
+0.51.194.252 I slot print_timing: id  0 | task 8 | prompt eval time =      55.43 ms /     1 tokens (   55.43 ms per token,    18.04 tokens per second)
+0.51.194.258 I slot print_timing: id  0 | task 8 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.51.194.259 I slot print_timing: id  0 | task 8 |       total time =      55.43 ms /     2 tokens
+0.51.194.261 I slot print_timing: id  0 | task 8 |    graphs reused =          0
+0.51.194.262 I slot print_timing: id  0 | task 8 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.51.194.281 I slot      release: id  0 | task 8 | stop processing: n_tokens = 7, truncated = 0
+0.51.196.787 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.875 (> 0.100 thold), f_keep = 1.000
+0.51.196.812 I slot launch_slot_: id  0 | task 10 | processing task, is_child = 0
+[DS41-KV-OFFS step=8] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=54.97 gpu_wait_ms=54.89 cpu_experts=48
+0.51.272.115 I slot print_timing: id  0 | task 10 | prompt eval time =      73.42 ms /     1 tokens (   73.42 ms per token,    13.62 tokens per second)
+0.51.272.121 I slot print_timing: id  0 | task 10 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.51.272.122 I slot print_timing: id  0 | task 10 |       total time =      73.43 ms /     2 tokens
+0.51.272.124 I slot print_timing: id  0 | task 10 |    graphs reused =          0
+0.51.272.125 I slot print_timing: id  0 | task 10 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.51.272.145 I slot      release: id  0 | task 10 | stop processing: n_tokens = 8, truncated = 0
+0.51.275.007 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.889 (> 0.100 thold), f_keep = 1.000
+0.51.275.039 I slot launch_slot_: id  0 | task 12 | processing task, is_child = 0
+[DS41-KV-OFFS step=9] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=15.18 gpu_wait_ms=16.26 cpu_experts=32
+0.51.311.692 I slot print_timing: id  0 | task 12 | prompt eval time =      34.58 ms /     1 tokens (   34.58 ms per token,    28.92 tokens per second)
+0.51.311.699 I slot print_timing: id  0 | task 12 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.51.311.700 I slot print_timing: id  0 | task 12 |       total time =      34.58 ms /     2 tokens
+0.51.311.701 I slot print_timing: id  0 | task 12 |    graphs reused =          0
+0.51.311.701 I slot print_timing: id  0 | task 12 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.51.311.807 I slot      release: id  0 | task 12 | stop processing: n_tokens = 9, truncated = 0
+0.51.314.482 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.900 (> 0.100 thold), f_keep = 1.000
+0.51.314.508 I slot launch_slot_: id  0 | task 14 | processing task, is_child = 0
+[DS41-KV-OFFS step=10] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=29.75 gpu_wait_ms=30.43 cpu_experts=36
+0.51.365.945 I slot print_timing: id  0 | task 14 | prompt eval time =      49.10 ms /     1 tokens (   49.10 ms per token,    20.37 tokens per second)
+0.51.365.951 I slot print_timing: id  0 | task 14 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.51.365.953 I slot print_timing: id  0 | task 14 |       total time =      49.10 ms /     2 tokens
+0.51.365.954 I slot print_timing: id  0 | task 14 |    graphs reused =          0
+0.51.365.955 I slot print_timing: id  0 | task 14 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.51.365.977 I slot      release: id  0 | task 14 | stop processing: n_tokens = 10, truncated = 0
+0.51.368.554 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.909 (> 0.100 thold), f_keep = 1.000
+0.51.368.585 I slot launch_slot_: id  0 | task 16 | processing task, is_child = 0
+[DS41-KV-OFFS step=11] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=33.93 gpu_wait_ms=34.15 cpu_experts=39
+0.51.423.593 I slot print_timing: id  0 | task 16 | prompt eval time =      52.51 ms /     1 tokens (   52.51 ms per token,    19.04 tokens per second)
+0.51.423.599 I slot print_timing: id  0 | task 16 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.51.423.600 I slot print_timing: id  0 | task 16 |       total time =      52.52 ms /     2 tokens
+0.51.423.602 I slot print_timing: id  0 | task 16 |    graphs reused =          0
+0.51.423.603 I slot print_timing: id  0 | task 16 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.51.423.622 I slot      release: id  0 | task 16 | stop processing: n_tokens = 11, truncated = 0
+0.51.426.237 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.917 (> 0.100 thold), f_keep = 1.000
+0.51.426.266 I slot launch_slot_: id  0 | task 18 | processing task, is_child = 0
+[DS41-KV-OFFS step=12] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=35.33 gpu_wait_ms=35.65 cpu_experts=41
+0.51.482.708 I slot print_timing: id  0 | task 18 | prompt eval time =      53.99 ms /     1 tokens (   53.99 ms per token,    18.52 tokens per second)
+0.51.482.714 I slot print_timing: id  0 | task 18 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.51.482.715 I slot print_timing: id  0 | task 18 |       total time =      53.99 ms /     2 tokens
+0.51.482.717 I slot print_timing: id  0 | task 18 |    graphs reused =          0
+0.51.482.718 I slot print_timing: id  0 | task 18 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.51.482.740 I slot      release: id  0 | task 18 | stop processing: n_tokens = 12, truncated = 0
+0.51.485.266 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.923 (> 0.100 thold), f_keep = 1.000
+0.51.485.299 I slot launch_slot_: id  0 | task 20 | processing task, is_child = 0
+[DS41-KV-OFFS step=13] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=38.82 gpu_wait_ms=38.02 cpu_experts=47
+0.51.544.001 I slot print_timing: id  0 | task 20 | prompt eval time =      56.52 ms /     1 tokens (   56.52 ms per token,    17.69 tokens per second)
+0.51.544.007 I slot print_timing: id  0 | task 20 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.51.544.008 I slot print_timing: id  0 | task 20 |       total time =      56.52 ms /     2 tokens
+0.51.544.009 I slot print_timing: id  0 | task 20 |    graphs reused =          0
+0.51.544.010 I slot print_timing: id  0 | task 20 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.51.544.025 I slot      release: id  0 | task 20 | stop processing: n_tokens = 13, truncated = 0
+0.51.547.215 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.929 (> 0.100 thold), f_keep = 1.000
+0.51.547.246 I slot launch_slot_: id  0 | task 22 | processing task, is_child = 0
+[DS41-KV-OFFS step=14] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=17.33 gpu_wait_ms=18.39 cpu_experts=33
+0.51.586.508 I slot print_timing: id  0 | task 22 | prompt eval time =      36.90 ms /     1 tokens (   36.90 ms per token,    27.10 tokens per second)
+0.51.586.513 I slot print_timing: id  0 | task 22 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.51.586.514 I slot print_timing: id  0 | task 22 |       total time =      36.90 ms /     2 tokens
+0.51.586.515 I slot print_timing: id  0 | task 22 |    graphs reused =          0
+0.51.586.515 I slot print_timing: id  0 | task 22 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.51.586.532 I slot      release: id  0 | task 22 | stop processing: n_tokens = 14, truncated = 0
+0.51.589.783 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.933 (> 0.100 thold), f_keep = 1.000
+0.51.589.810 I slot launch_slot_: id  0 | task 24 | processing task, is_child = 0
+[DS41-KV-OFFS step=15] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=30.33 gpu_wait_ms=31.52 cpu_experts=36
+0.51.641.878 I slot print_timing: id  0 | task 24 | prompt eval time =      49.21 ms /     1 tokens (   49.21 ms per token,    20.32 tokens per second)
+0.51.641.883 I slot print_timing: id  0 | task 24 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.51.641.884 I slot print_timing: id  0 | task 24 |       total time =      49.21 ms /     2 tokens
+0.51.641.885 I slot print_timing: id  0 | task 24 |    graphs reused =          0
+0.51.641.886 I slot print_timing: id  0 | task 24 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.51.641.903 I slot      release: id  0 | task 24 | stop processing: n_tokens = 15, truncated = 0
+0.51.645.230 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.938 (> 0.100 thold), f_keep = 1.000
+0.51.645.258 I slot launch_slot_: id  0 | task 26 | processing task, is_child = 0
+[DS41-KV-OFFS step=16] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=12.48 gpu_wait_ms=12.79 cpu_experts=24
+0.51.678.036 I slot print_timing: id  0 | task 26 | prompt eval time =      30.54 ms /     1 tokens (   30.54 ms per token,    32.74 tokens per second)
+0.51.678.040 I slot print_timing: id  0 | task 26 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.51.678.041 I slot print_timing: id  0 | task 26 |       total time =      30.54 ms /     2 tokens
+0.51.678.042 I slot print_timing: id  0 | task 26 |    graphs reused =          0
+0.51.678.043 I slot print_timing: id  0 | task 26 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.51.678.058 I slot      release: id  0 | task 26 | stop processing: n_tokens = 16, truncated = 0
+0.51.680.859 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.941 (> 0.100 thold), f_keep = 1.000
+0.51.680.884 I slot launch_slot_: id  0 | task 28 | processing task, is_child = 0
+[DS41-KV-OFFS step=17] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=22.95 gpu_wait_ms=24.58 cpu_experts=38
+0.51.725.404 I slot print_timing: id  0 | task 28 | prompt eval time =      42.22 ms /     1 tokens (   42.22 ms per token,    23.69 tokens per second)
+0.51.725.408 I slot print_timing: id  0 | task 28 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.51.725.409 I slot print_timing: id  0 | task 28 |       total time =      42.22 ms /     2 tokens
+0.51.725.410 I slot print_timing: id  0 | task 28 |    graphs reused =          0
+0.51.725.411 I slot print_timing: id  0 | task 28 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.51.725.427 I slot      release: id  0 | task 28 | stop processing: n_tokens = 17, truncated = 0
+0.51.728.184 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.944 (> 0.100 thold), f_keep = 1.000
+0.51.728.209 I slot launch_slot_: id  0 | task 30 | processing task, is_child = 0
+[DS41-KV-OFFS step=18] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=20.53 gpu_wait_ms=21.77 cpu_experts=34
+0.51.770.493 I slot print_timing: id  0 | task 30 | prompt eval time =      39.88 ms /     1 tokens (   39.88 ms per token,    25.08 tokens per second)
+0.51.770.498 I slot print_timing: id  0 | task 30 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.51.770.499 I slot print_timing: id  0 | task 30 |       total time =      39.88 ms /     2 tokens
+0.51.770.500 I slot print_timing: id  0 | task 30 |    graphs reused =          0
+0.51.770.501 I slot print_timing: id  0 | task 30 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.51.770.517 I slot      release: id  0 | task 30 | stop processing: n_tokens = 18, truncated = 0
+0.51.773.448 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.947 (> 0.100 thold), f_keep = 1.000
+0.51.773.475 I slot launch_slot_: id  0 | task 32 | processing task, is_child = 0
+[DS41-KV-OFFS step=19] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=25.47 gpu_wait_ms=24.60 cpu_experts=35
+0.51.818.502 I slot print_timing: id  0 | task 32 | prompt eval time =      42.70 ms /     1 tokens (   42.70 ms per token,    23.42 tokens per second)
+0.51.818.507 I slot print_timing: id  0 | task 32 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.51.818.508 I slot print_timing: id  0 | task 32 |       total time =      42.70 ms /     2 tokens
+0.51.818.510 I slot print_timing: id  0 | task 32 |    graphs reused =          0
+0.51.818.510 I slot print_timing: id  0 | task 32 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.51.818.529 I slot      release: id  0 | task 32 | stop processing: n_tokens = 19, truncated = 0
+0.51.821.326 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.950 (> 0.100 thold), f_keep = 1.000
+0.51.821.353 I slot launch_slot_: id  0 | task 34 | processing task, is_child = 0
+[DS41-KV-OFFS step=20] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=19.95 gpu_wait_ms=19.57 cpu_experts=25
+0.51.862.169 I slot print_timing: id  0 | task 34 | prompt eval time =      38.21 ms /     1 tokens (   38.21 ms per token,    26.17 tokens per second)
+0.51.862.174 I slot print_timing: id  0 | task 34 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.51.862.176 I slot print_timing: id  0 | task 34 |       total time =      38.21 ms /     2 tokens
+0.51.862.177 I slot print_timing: id  0 | task 34 |    graphs reused =          0
+0.51.862.178 I slot print_timing: id  0 | task 34 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.51.862.193 I slot      release: id  0 | task 34 | stop processing: n_tokens = 20, truncated = 0
+0.51.864.317 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.952 (> 0.100 thold), f_keep = 1.000
+0.51.864.346 I slot launch_slot_: id  0 | task 36 | processing task, is_child = 0
+[DS41-KV-OFFS step=21] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=27.90 gpu_wait_ms=30.42 cpu_experts=43
+0.51.914.979 I slot print_timing: id  0 | task 36 | prompt eval time =      48.00 ms /     1 tokens (   48.00 ms per token,    20.83 tokens per second)
+0.51.914.985 I slot print_timing: id  0 | task 36 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.51.915.087 I slot print_timing: id  0 | task 36 |       total time =      48.00 ms /     2 tokens
+0.51.915.092 I slot print_timing: id  0 | task 36 |    graphs reused =          0
+0.51.915.093 I slot print_timing: id  0 | task 36 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.51.915.116 I slot      release: id  0 | task 36 | stop processing: n_tokens = 21, truncated = 0
+0.51.918.020 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.955 (> 0.100 thold), f_keep = 1.000
+0.51.918.048 I slot launch_slot_: id  0 | task 38 | processing task, is_child = 0
+[DS41-KV-OFFS step=22] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=18.62 gpu_wait_ms=19.95 cpu_experts=33
+0.51.958.633 I slot print_timing: id  0 | task 38 | prompt eval time =      38.10 ms /     1 tokens (   38.10 ms per token,    26.25 tokens per second)
+0.51.958.639 I slot print_timing: id  0 | task 38 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.51.958.639 I slot print_timing: id  0 | task 38 |       total time =      38.10 ms /     2 tokens
+0.51.958.640 I slot print_timing: id  0 | task 38 |    graphs reused =          0
+0.51.958.641 I slot print_timing: id  0 | task 38 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.51.958.656 I slot      release: id  0 | task 38 | stop processing: n_tokens = 22, truncated = 0
+0.51.961.319 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.957 (> 0.100 thold), f_keep = 1.000
+0.51.961.343 I slot launch_slot_: id  0 | task 40 | processing task, is_child = 0
+[DS41-KV-OFFS step=23] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=21.27 gpu_wait_ms=20.92 cpu_experts=35
+0.52.002.651 I slot print_timing: id  0 | task 40 | prompt eval time =      38.81 ms /     1 tokens (   38.81 ms per token,    25.76 tokens per second)
+0.52.002.657 I slot print_timing: id  0 | task 40 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.52.002.657 I slot print_timing: id  0 | task 40 |       total time =      38.82 ms /     2 tokens
+0.52.002.658 I slot print_timing: id  0 | task 40 |    graphs reused =          0
+0.52.002.659 I slot print_timing: id  0 | task 40 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.52.002.676 I slot      release: id  0 | task 40 | stop processing: n_tokens = 23, truncated = 0
+0.52.004.799 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.958 (> 0.100 thold), f_keep = 1.000
+0.52.004.825 I slot launch_slot_: id  0 | task 42 | processing task, is_child = 0
+[DS41-KV-OFFS step=24] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=16.40 gpu_wait_ms=16.93 cpu_experts=33
+0.52.042.230 I slot print_timing: id  0 | task 42 | prompt eval time =      35.02 ms /     1 tokens (   35.02 ms per token,    28.56 tokens per second)
+0.52.042.234 I slot print_timing: id  0 | task 42 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.52.042.235 I slot print_timing: id  0 | task 42 |       total time =      35.02 ms /     2 tokens
+0.52.042.236 I slot print_timing: id  0 | task 42 |    graphs reused =          0
+0.52.042.236 I slot print_timing: id  0 | task 42 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.52.042.252 I slot      release: id  0 | task 42 | stop processing: n_tokens = 24, truncated = 0
+0.52.044.839 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.960 (> 0.100 thold), f_keep = 1.000
+0.52.044.864 I slot launch_slot_: id  0 | task 44 | processing task, is_child = 0
+[DS41-KV-OFFS step=25] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=36.36 gpu_wait_ms=35.26 cpu_experts=41
+0.52.101.119 I slot print_timing: id  0 | task 44 | prompt eval time =      53.67 ms /     1 tokens (   53.67 ms per token,    18.63 tokens per second)
+0.52.101.125 I slot print_timing: id  0 | task 44 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.52.101.126 I slot print_timing: id  0 | task 44 |       total time =      53.67 ms /     2 tokens
+0.52.101.127 I slot print_timing: id  0 | task 44 |    graphs reused =          0
+0.52.101.128 I slot print_timing: id  0 | task 44 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.52.101.146 I slot      release: id  0 | task 44 | stop processing: n_tokens = 25, truncated = 0
+0.52.113.723 I slot       select: id  1 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+0.52.113.745 I slot launch_slot_: id  1 | task 46 | processing task, is_child = 0
+[DS41-KV-OFFS step=26] stream=1 raw_offs=786432 csa_offs=2621440 hca_offs=5242880 nt=3 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=145.20 gpu_wait_ms=139.33 cpu_experts=114
+0.52.337.155 I slot print_timing: id  1 | task 46 | prompt eval time =     219.73 ms /     3 tokens (   73.24 ms per token,    13.65 tokens per second)
+0.52.337.161 I slot print_timing: id  1 | task 46 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.52.337.162 I slot print_timing: id  1 | task 46 |       total time =     219.73 ms /     4 tokens
+0.52.337.163 I slot print_timing: id  1 | task 46 |    graphs reused =          0
+0.52.337.164 I slot print_timing: id  1 | task 46 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.52.337.178 I slot      release: id  1 | task 46 | stop processing: n_tokens = 3, truncated = 0
+0.52.339.324 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.750 (> 0.100 thold), f_keep = 1.000
+0.52.339.348 I slot launch_slot_: id  1 | task 48 | processing task, is_child = 0
+[DS41-KV-OFFS step=27] stream=1 raw_offs=786432 csa_offs=2621440 hca_offs=5242880 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=19.90 gpu_wait_ms=19.76 cpu_experts=28
+0.52.417.750 I slot print_timing: id  1 | task 48 | prompt eval time =      75.50 ms /     1 tokens (   75.50 ms per token,    13.25 tokens per second)
+0.52.417.755 I slot print_timing: id  1 | task 48 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.52.417.756 I slot print_timing: id  1 | task 48 |       total time =      75.50 ms /     2 tokens
+0.52.417.757 I slot print_timing: id  1 | task 48 |    graphs reused =          0
+0.52.417.757 I slot print_timing: id  1 | task 48 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.52.417.771 I slot      release: id  1 | task 48 | stop processing: n_tokens = 4, truncated = 0
+0.52.419.308 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.800 (> 0.100 thold), f_keep = 1.000
+0.52.419.331 I slot launch_slot_: id  1 | task 50 | processing task, is_child = 0
+[DS41-KV-OFFS step=28] stream=1 raw_offs=786432 csa_offs=2621440 hca_offs=5242880 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=13.86 gpu_wait_ms=16.31 cpu_experts=31
+0.52.456.170 I slot print_timing: id  1 | task 50 | prompt eval time =      33.97 ms /     1 tokens (   33.97 ms per token,    29.44 tokens per second)
+0.52.456.174 I slot print_timing: id  1 | task 50 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.52.456.175 I slot print_timing: id  1 | task 50 |       total time =      33.97 ms /     2 tokens
+0.52.456.176 I slot print_timing: id  1 | task 50 |    graphs reused =          0
+0.52.456.177 I slot print_timing: id  1 | task 50 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.52.456.189 I slot      release: id  1 | task 50 | stop processing: n_tokens = 5, truncated = 0
+0.52.458.043 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.833 (> 0.100 thold), f_keep = 1.000
+0.52.458.069 I slot launch_slot_: id  1 | task 52 | processing task, is_child = 0
+[DS41-KV-OFFS step=29] stream=1 raw_offs=786432 csa_offs=2621440 hca_offs=5242880 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=13.11 gpu_wait_ms=14.73 cpu_experts=30
+0.52.492.412 I slot print_timing: id  1 | task 52 | prompt eval time =      32.70 ms /     1 tokens (   32.70 ms per token,    30.58 tokens per second)
+0.52.492.416 I slot print_timing: id  1 | task 52 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.52.492.417 I slot print_timing: id  1 | task 52 |       total time =      32.70 ms /     2 tokens
+0.52.492.419 I slot print_timing: id  1 | task 52 |    graphs reused =          0
+0.52.492.420 I slot print_timing: id  1 | task 52 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.52.492.434 I slot      release: id  1 | task 52 | stop processing: n_tokens = 6, truncated = 0
+0.52.494.115 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.857 (> 0.100 thold), f_keep = 1.000
+0.52.494.140 I slot launch_slot_: id  1 | task 54 | processing task, is_child = 0
+[DS41-KV-OFFS step=30] stream=1 raw_offs=786432 csa_offs=2621440 hca_offs=5242880 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=24.10 gpu_wait_ms=23.91 cpu_experts=30
+0.52.537.939 I slot print_timing: id  1 | task 54 | prompt eval time =      42.03 ms /     1 tokens (   42.03 ms per token,    23.79 tokens per second)
+0.52.537.944 I slot print_timing: id  1 | task 54 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.52.537.945 I slot print_timing: id  1 | task 54 |       total time =      42.03 ms /     2 tokens
+0.52.537.946 I slot print_timing: id  1 | task 54 |    graphs reused =          0
+0.52.537.947 I slot print_timing: id  1 | task 54 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.52.537.962 I slot      release: id  1 | task 54 | stop processing: n_tokens = 7, truncated = 0
+0.52.539.971 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.875 (> 0.100 thold), f_keep = 1.000
+0.52.540.015 I slot launch_slot_: id  1 | task 56 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=24.00 gpu_wait_ms=23.61 cpu_experts=34
+0.52.583.627 I slot print_timing: id  1 | task 56 | prompt eval time =      41.58 ms /     1 tokens (   41.58 ms per token,    24.05 tokens per second)
+0.52.583.633 I slot print_timing: id  1 | task 56 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.52.583.634 I slot print_timing: id  1 | task 56 |       total time =      41.59 ms /     2 tokens
+0.52.583.635 I slot print_timing: id  1 | task 56 |    graphs reused =          0
+0.52.583.636 I slot print_timing: id  1 | task 56 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.52.583.651 I slot      release: id  1 | task 56 | stop processing: n_tokens = 8, truncated = 0
+0.52.585.346 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.889 (> 0.100 thold), f_keep = 1.000
+0.52.585.374 I slot launch_slot_: id  1 | task 58 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=15.77 gpu_wait_ms=15.42 cpu_experts=27
+0.52.620.331 I slot print_timing: id  1 | task 58 | prompt eval time =      33.12 ms /     1 tokens (   33.12 ms per token,    30.20 tokens per second)
+0.52.620.336 I slot print_timing: id  1 | task 58 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.52.620.337 I slot print_timing: id  1 | task 58 |       total time =      33.12 ms /     2 tokens
+0.52.620.338 I slot print_timing: id  1 | task 58 |    graphs reused =          0
+0.52.620.431 I slot print_timing: id  1 | task 58 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.52.620.446 I slot      release: id  1 | task 58 | stop processing: n_tokens = 9, truncated = 0
+0.52.621.862 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.900 (> 0.100 thold), f_keep = 1.000
+0.52.621.883 I slot launch_slot_: id  1 | task 60 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.86 gpu_wait_ms=7.25 cpu_experts=32
+0.52.648.721 I slot print_timing: id  1 | task 60 | prompt eval time =      24.91 ms /     1 tokens (   24.91 ms per token,    40.14 tokens per second)
+0.52.648.725 I slot print_timing: id  1 | task 60 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.52.648.726 I slot print_timing: id  1 | task 60 |       total time =      24.92 ms /     2 tokens
+0.52.648.727 I slot print_timing: id  1 | task 60 |    graphs reused =          0
+0.52.648.728 I slot print_timing: id  1 | task 60 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.52.648.742 I slot      release: id  1 | task 60 | stop processing: n_tokens = 10, truncated = 0
+0.52.650.746 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.909 (> 0.100 thold), f_keep = 1.000
+0.52.650.770 I slot launch_slot_: id  1 | task 62 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=21.13 gpu_wait_ms=18.84 cpu_experts=31
+0.52.689.177 I slot print_timing: id  1 | task 62 | prompt eval time =      36.34 ms /     1 tokens (   36.34 ms per token,    27.52 tokens per second)
+0.52.689.182 I slot print_timing: id  1 | task 62 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.52.689.183 I slot print_timing: id  1 | task 62 |       total time =      36.34 ms /     2 tokens
+0.52.689.185 I slot print_timing: id  1 | task 62 |    graphs reused =          0
+0.52.689.186 I slot print_timing: id  1 | task 62 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.52.689.202 I slot      release: id  1 | task 62 | stop processing: n_tokens = 11, truncated = 0
+0.52.690.804 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.917 (> 0.100 thold), f_keep = 1.000
+0.52.690.832 I slot launch_slot_: id  1 | task 64 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=22.11 gpu_wait_ms=20.14 cpu_experts=31
+0.52.730.727 I slot print_timing: id  1 | task 64 | prompt eval time =      37.88 ms /     1 tokens (   37.88 ms per token,    26.40 tokens per second)
+0.52.730.732 I slot print_timing: id  1 | task 64 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.52.730.733 I slot print_timing: id  1 | task 64 |       total time =      37.88 ms /     2 tokens
+0.52.730.734 I slot print_timing: id  1 | task 64 |    graphs reused =          0
+0.52.730.734 I slot print_timing: id  1 | task 64 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.52.730.750 I slot      release: id  1 | task 64 | stop processing: n_tokens = 12, truncated = 0
+0.52.733.115 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.923 (> 0.100 thold), f_keep = 1.000
+0.52.733.140 I slot launch_slot_: id  1 | task 66 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=19.82 gpu_wait_ms=17.49 cpu_experts=35
+0.52.770.703 I slot print_timing: id  1 | task 66 | prompt eval time =      35.54 ms /     1 tokens (   35.54 ms per token,    28.13 tokens per second)
+0.52.770.709 I slot print_timing: id  1 | task 66 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.52.770.710 I slot print_timing: id  1 | task 66 |       total time =      35.54 ms /     2 tokens
+0.52.770.829 I slot print_timing: id  1 | task 66 |    graphs reused =          0
+0.52.770.832 I slot print_timing: id  1 | task 66 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.52.770.851 I slot      release: id  1 | task 66 | stop processing: n_tokens = 13, truncated = 0
+0.52.772.380 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.929 (> 0.100 thold), f_keep = 1.000
+0.52.772.409 I slot launch_slot_: id  1 | task 68 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=20.28 gpu_wait_ms=17.53 cpu_experts=37
+0.52.809.662 I slot print_timing: id  1 | task 68 | prompt eval time =      35.21 ms /     1 tokens (   35.21 ms per token,    28.40 tokens per second)
+0.52.809.668 I slot print_timing: id  1 | task 68 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.52.809.669 I slot print_timing: id  1 | task 68 |       total time =      35.21 ms /     2 tokens
+0.52.809.670 I slot print_timing: id  1 | task 68 |    graphs reused =          0
+0.52.809.671 I slot print_timing: id  1 | task 68 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.52.809.689 I slot      release: id  1 | task 68 | stop processing: n_tokens = 14, truncated = 0
+0.52.811.660 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.933 (> 0.100 thold), f_keep = 1.000
+0.52.811.689 I slot launch_slot_: id  1 | task 70 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=14.12 gpu_wait_ms=12.86 cpu_experts=23
+0.52.843.786 I slot print_timing: id  1 | task 70 | prompt eval time =      29.95 ms /     1 tokens (   29.95 ms per token,    33.39 tokens per second)
+0.52.843.792 I slot print_timing: id  1 | task 70 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.52.843.793 I slot print_timing: id  1 | task 70 |       total time =      29.95 ms /     2 tokens
+0.52.843.794 I slot print_timing: id  1 | task 70 |    graphs reused =          0
+0.52.843.795 I slot print_timing: id  1 | task 70 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.52.843.808 I slot      release: id  1 | task 70 | stop processing: n_tokens = 15, truncated = 0
+0.52.846.211 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.938 (> 0.100 thold), f_keep = 1.000
+0.52.846.241 I slot launch_slot_: id  1 | task 72 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=25.98 gpu_wait_ms=23.82 cpu_experts=31
+0.52.890.588 I slot print_timing: id  1 | task 72 | prompt eval time =      41.47 ms /     1 tokens (   41.47 ms per token,    24.11 tokens per second)
+0.52.890.594 I slot print_timing: id  1 | task 72 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.52.890.596 I slot print_timing: id  1 | task 72 |       total time =      41.47 ms /     2 tokens
+0.52.890.597 I slot print_timing: id  1 | task 72 |    graphs reused =          0
+0.52.890.598 I slot print_timing: id  1 | task 72 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.52.890.622 I slot      release: id  1 | task 72 | stop processing: n_tokens = 16, truncated = 0
+0.52.893.116 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.941 (> 0.100 thold), f_keep = 1.000
+0.52.893.143 I slot launch_slot_: id  1 | task 74 | processing task, is_child = 0
+[DS41-KV-OFFS step=40] stream=1 raw_offs=786432 csa_offs=2621440 hca_offs=5242880 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=36.21 gpu_wait_ms=33.68 cpu_experts=39
+0.52.947.206 I slot print_timing: id  1 | task 74 | prompt eval time =      51.56 ms /     1 tokens (   51.56 ms per token,    19.40 tokens per second)
+0.52.947.300 I slot print_timing: id  1 | task 74 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.52.947.303 I slot print_timing: id  1 | task 74 |       total time =      51.56 ms /     2 tokens
+0.52.947.304 I slot print_timing: id  1 | task 74 |    graphs reused =          0
+0.52.947.305 I slot print_timing: id  1 | task 74 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.52.947.322 I slot      release: id  1 | task 74 | stop processing: n_tokens = 17, truncated = 0
+0.52.949.085 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.944 (> 0.100 thold), f_keep = 1.000
+0.52.949.127 I slot launch_slot_: id  1 | task 76 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=28.12 gpu_wait_ms=25.36 cpu_experts=32
+0.52.995.159 I slot print_timing: id  1 | task 76 | prompt eval time =      43.75 ms /     1 tokens (   43.75 ms per token,    22.86 tokens per second)
+0.52.995.164 I slot print_timing: id  1 | task 76 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.52.995.166 I slot print_timing: id  1 | task 76 |       total time =      43.75 ms /     2 tokens
+0.52.995.167 I slot print_timing: id  1 | task 76 |    graphs reused =          0
+0.52.995.168 I slot print_timing: id  1 | task 76 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.52.995.185 I slot      release: id  1 | task 76 | stop processing: n_tokens = 18, truncated = 0
+0.52.997.465 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.947 (> 0.100 thold), f_keep = 1.000
+0.52.997.491 I slot launch_slot_: id  1 | task 78 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=15.47 gpu_wait_ms=13.21 cpu_experts=30
+0.53.030.658 I slot print_timing: id  1 | task 78 | prompt eval time =      30.79 ms /     1 tokens (   30.79 ms per token,    32.48 tokens per second)
+0.53.030.664 I slot print_timing: id  1 | task 78 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.53.030.665 I slot print_timing: id  1 | task 78 |       total time =      30.79 ms /     2 tokens
+0.53.030.666 I slot print_timing: id  1 | task 78 |    graphs reused =          0
+0.53.030.667 I slot print_timing: id  1 | task 78 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.53.030.683 I slot      release: id  1 | task 78 | stop processing: n_tokens = 19, truncated = 0
+0.53.033.029 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.950 (> 0.100 thold), f_keep = 1.000
+0.53.033.056 I slot launch_slot_: id  1 | task 80 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=26.93 gpu_wait_ms=25.02 cpu_experts=31
+0.53.078.490 I slot print_timing: id  1 | task 80 | prompt eval time =      43.15 ms /     1 tokens (   43.15 ms per token,    23.18 tokens per second)
+0.53.078.496 I slot print_timing: id  1 | task 80 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.53.078.497 I slot print_timing: id  1 | task 80 |       total time =      43.15 ms /     2 tokens
+0.53.078.498 I slot print_timing: id  1 | task 80 |    graphs reused =          0
+0.53.078.499 I slot print_timing: id  1 | task 80 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.53.078.518 I slot      release: id  1 | task 80 | stop processing: n_tokens = 20, truncated = 0
+0.53.080.203 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.952 (> 0.100 thold), f_keep = 1.000
+0.53.080.335 I slot launch_slot_: id  1 | task 82 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=15.02 gpu_wait_ms=13.10 cpu_experts=23
+0.53.113.973 I slot print_timing: id  1 | task 82 | prompt eval time =      31.10 ms /     1 tokens (   31.10 ms per token,    32.15 tokens per second)
+0.53.113.978 I slot print_timing: id  1 | task 82 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.53.113.979 I slot print_timing: id  1 | task 82 |       total time =      31.10 ms /     2 tokens
+0.53.113.980 I slot print_timing: id  1 | task 82 |    graphs reused =          0
+0.53.113.981 I slot print_timing: id  1 | task 82 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.53.113.997 I slot      release: id  1 | task 82 | stop processing: n_tokens = 21, truncated = 0
+0.53.115.977 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.955 (> 0.100 thold), f_keep = 1.000
+0.53.116.005 I slot launch_slot_: id  1 | task 84 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.16 gpu_wait_ms=7.44 cpu_experts=25
+0.53.143.119 I slot print_timing: id  1 | task 84 | prompt eval time =      24.81 ms /     1 tokens (   24.81 ms per token,    40.31 tokens per second)
+0.53.143.124 I slot print_timing: id  1 | task 84 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.53.143.125 I slot print_timing: id  1 | task 84 |       total time =      24.81 ms /     2 tokens
+0.53.143.126 I slot print_timing: id  1 | task 84 |    graphs reused =          0
+0.53.143.127 I slot print_timing: id  1 | task 84 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.53.143.142 I slot      release: id  1 | task 84 | stop processing: n_tokens = 22, truncated = 0
+0.53.145.182 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.957 (> 0.100 thold), f_keep = 1.000
+0.53.145.209 I slot launch_slot_: id  1 | task 86 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=18.71 gpu_wait_ms=16.79 cpu_experts=28
+0.53.181.946 I slot print_timing: id  1 | task 86 | prompt eval time =      34.17 ms /     1 tokens (   34.17 ms per token,    29.26 tokens per second)
+0.53.181.951 I slot print_timing: id  1 | task 86 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.53.181.952 I slot print_timing: id  1 | task 86 |       total time =      34.17 ms /     2 tokens
+0.53.181.953 I slot print_timing: id  1 | task 86 |    graphs reused =          0
+0.53.181.953 I slot print_timing: id  1 | task 86 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.53.181.965 I slot      release: id  1 | task 86 | stop processing: n_tokens = 23, truncated = 0
+0.53.183.635 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.958 (> 0.100 thold), f_keep = 1.000
+0.53.183.657 I slot launch_slot_: id  1 | task 88 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.53 gpu_wait_ms=7.58 cpu_experts=25
+0.53.211.087 I slot print_timing: id  1 | task 88 | prompt eval time =      25.15 ms /     1 tokens (   25.15 ms per token,    39.77 tokens per second)
+0.53.211.092 I slot print_timing: id  1 | task 88 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.53.211.093 I slot print_timing: id  1 | task 88 |       total time =      25.15 ms /     2 tokens
+0.53.211.094 I slot print_timing: id  1 | task 88 |    graphs reused =          0
+0.53.211.095 I slot print_timing: id  1 | task 88 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.53.211.222 I slot      release: id  1 | task 88 | stop processing: n_tokens = 24, truncated = 0
+0.53.212.623 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.960 (> 0.100 thold), f_keep = 1.000
+0.53.212.650 I slot launch_slot_: id  1 | task 90 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=23.18 gpu_wait_ms=20.83 cpu_experts=30
+0.53.253.347 I slot print_timing: id  1 | task 90 | prompt eval time =      38.40 ms /     1 tokens (   38.40 ms per token,    26.04 tokens per second)
+0.53.253.351 I slot print_timing: id  1 | task 90 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.53.253.352 I slot print_timing: id  1 | task 90 |       total time =      38.40 ms /     2 tokens
+0.53.253.354 I slot print_timing: id  1 | task 90 |    graphs reused =          0
+0.53.253.355 I slot print_timing: id  1 | task 90 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.53.253.370 I slot      release: id  1 | task 90 | stop processing: n_tokens = 25, truncated = 0
+0.53.272.452 I slot       select: id  2 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+0.53.272.479 I slot launch_slot_: id  2 | task 92 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=199.88 gpu_wait_ms=192.12 cpu_experts=165
+0.53.535.977 I slot print_timing: id  2 | task 92 | prompt eval time =     259.95 ms /     3 tokens (   86.65 ms per token,    11.54 tokens per second)
+0.53.535.981 I slot print_timing: id  2 | task 92 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.53.535.982 I slot print_timing: id  2 | task 92 |       total time =     259.95 ms /     4 tokens
+0.53.535.984 I slot print_timing: id  2 | task 92 |    graphs reused =          0
+0.53.535.985 I slot print_timing: id  2 | task 92 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.53.536.087 I slot      release: id  2 | task 92 | stop processing: n_tokens = 3, truncated = 0
+0.53.538.309 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.750 (> 0.100 thold), f_keep = 1.000
+0.53.538.332 I slot launch_slot_: id  2 | task 94 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=73.13 gpu_wait_ms=69.65 cpu_experts=74
+0.53.666.137 I slot print_timing: id  2 | task 94 | prompt eval time =     124.78 ms /     1 tokens (  124.78 ms per token,     8.01 tokens per second)
+0.53.666.142 I slot print_timing: id  2 | task 94 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.53.666.143 I slot print_timing: id  2 | task 94 |       total time =     124.78 ms /     2 tokens
+0.53.666.144 I slot print_timing: id  2 | task 94 |    graphs reused =          0
+0.53.666.145 I slot print_timing: id  2 | task 94 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.53.666.159 I slot      release: id  2 | task 94 | stop processing: n_tokens = 4, truncated = 0
+0.53.668.439 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.800 (> 0.100 thold), f_keep = 1.000
+0.53.668.461 I slot launch_slot_: id  2 | task 96 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=70.43 gpu_wait_ms=67.07 cpu_experts=64
+0.53.757.042 I slot print_timing: id  2 | task 96 | prompt eval time =      85.31 ms /     1 tokens (   85.31 ms per token,    11.72 tokens per second)
+0.53.757.048 I slot print_timing: id  2 | task 96 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.53.757.049 I slot print_timing: id  2 | task 96 |       total time =      85.31 ms /     2 tokens
+0.53.757.144 I slot print_timing: id  2 | task 96 |    graphs reused =          0
+0.53.757.147 I slot print_timing: id  2 | task 96 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.53.757.165 I slot      release: id  2 | task 96 | stop processing: n_tokens = 5, truncated = 0
+0.53.759.123 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.833 (> 0.100 thold), f_keep = 1.000
+0.53.759.161 I slot launch_slot_: id  2 | task 98 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=29.45 gpu_wait_ms=27.40 cpu_experts=36
+0.53.807.009 I slot print_timing: id  2 | task 98 | prompt eval time =      45.62 ms /     1 tokens (   45.62 ms per token,    21.92 tokens per second)
+0.53.807.015 I slot print_timing: id  2 | task 98 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.53.807.114 I slot print_timing: id  2 | task 98 |       total time =      45.62 ms /     2 tokens
+0.53.807.118 I slot print_timing: id  2 | task 98 |    graphs reused =          0
+0.53.807.119 I slot print_timing: id  2 | task 98 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.53.807.137 I slot      release: id  2 | task 98 | stop processing: n_tokens = 6, truncated = 0
+0.53.809.394 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.857 (> 0.100 thold), f_keep = 1.000
+0.53.809.427 I slot launch_slot_: id  2 | task 100 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=44.12 gpu_wait_ms=40.81 cpu_experts=49
+0.53.871.039 I slot print_timing: id  2 | task 100 | prompt eval time =      59.23 ms /     1 tokens (   59.23 ms per token,    16.88 tokens per second)
+0.53.871.045 I slot print_timing: id  2 | task 100 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.53.871.047 I slot print_timing: id  2 | task 100 |       total time =      59.23 ms /     2 tokens
+0.53.871.048 I slot print_timing: id  2 | task 100 |    graphs reused =          0
+0.53.871.049 I slot print_timing: id  2 | task 100 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.53.871.068 I slot      release: id  2 | task 100 | stop processing: n_tokens = 7, truncated = 0
+0.53.873.223 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.875 (> 0.100 thold), f_keep = 1.000
+0.53.873.255 I slot launch_slot_: id  2 | task 102 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=41.76 gpu_wait_ms=39.83 cpu_experts=34
+0.53.933.611 I slot print_timing: id  2 | task 102 | prompt eval time =      58.10 ms /     1 tokens (   58.10 ms per token,    17.21 tokens per second)
+0.53.933.618 I slot print_timing: id  2 | task 102 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.53.933.619 I slot print_timing: id  2 | task 102 |       total time =      58.10 ms /     2 tokens
+0.53.933.620 I slot print_timing: id  2 | task 102 |    graphs reused =          0
+0.53.933.621 I slot print_timing: id  2 | task 102 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.53.933.641 I slot      release: id  2 | task 102 | stop processing: n_tokens = 8, truncated = 0
+0.53.935.876 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.889 (> 0.100 thold), f_keep = 1.000
+0.53.935.908 I slot launch_slot_: id  2 | task 104 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=29.73 gpu_wait_ms=27.48 cpu_experts=35
+0.53.983.384 I slot print_timing: id  2 | task 104 | prompt eval time =      45.29 ms /     1 tokens (   45.29 ms per token,    22.08 tokens per second)
+0.53.983.493 I slot print_timing: id  2 | task 104 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.53.983.497 I slot print_timing: id  2 | task 104 |       total time =      45.29 ms /     2 tokens
+0.53.983.499 I slot print_timing: id  2 | task 104 |    graphs reused =          0
+0.53.983.500 I slot print_timing: id  2 | task 104 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.53.983.519 I slot      release: id  2 | task 104 | stop processing: n_tokens = 9, truncated = 0
+0.53.985.585 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.900 (> 0.100 thold), f_keep = 1.000
+0.53.985.617 I slot launch_slot_: id  2 | task 106 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=32.58 gpu_wait_ms=35.21 cpu_experts=44
+0.54.041.844 I slot print_timing: id  2 | task 106 | prompt eval time =      53.67 ms /     1 tokens (   53.67 ms per token,    18.63 tokens per second)
+0.54.041.850 I slot print_timing: id  2 | task 106 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.54.041.851 I slot print_timing: id  2 | task 106 |       total time =      53.67 ms /     2 tokens
+0.54.041.853 I slot print_timing: id  2 | task 106 |    graphs reused =          0
+0.54.041.854 I slot print_timing: id  2 | task 106 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.54.041.875 I slot      release: id  2 | task 106 | stop processing: n_tokens = 10, truncated = 0
+0.54.044.385 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.909 (> 0.100 thold), f_keep = 1.000
+0.54.044.419 I slot launch_slot_: id  2 | task 108 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=18.45 gpu_wait_ms=19.08 cpu_experts=24
+0.54.084.480 I slot print_timing: id  2 | task 108 | prompt eval time =      37.41 ms /     1 tokens (   37.41 ms per token,    26.73 tokens per second)
+0.54.084.487 I slot print_timing: id  2 | task 108 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.54.084.488 I slot print_timing: id  2 | task 108 |       total time =      37.41 ms /     2 tokens
+0.54.084.489 I slot print_timing: id  2 | task 108 |    graphs reused =          0
+0.54.084.490 I slot print_timing: id  2 | task 108 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.54.084.511 I slot      release: id  2 | task 108 | stop processing: n_tokens = 11, truncated = 0
+0.54.086.897 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.917 (> 0.100 thold), f_keep = 1.000
+0.54.086.930 I slot launch_slot_: id  2 | task 110 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=54.25 gpu_wait_ms=51.97 cpu_experts=46
+0.54.160.061 I slot print_timing: id  2 | task 110 | prompt eval time =      70.67 ms /     1 tokens (   70.67 ms per token,    14.15 tokens per second)
+0.54.160.067 I slot print_timing: id  2 | task 110 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.54.160.068 I slot print_timing: id  2 | task 110 |       total time =      70.67 ms /     2 tokens
+0.54.160.069 I slot print_timing: id  2 | task 110 |    graphs reused =          0
+0.54.160.070 I slot print_timing: id  2 | task 110 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.54.160.090 I slot      release: id  2 | task 110 | stop processing: n_tokens = 12, truncated = 0
+0.54.162.617 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.923 (> 0.100 thold), f_keep = 1.000
+0.54.162.787 I slot launch_slot_: id  2 | task 112 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=46.66 gpu_wait_ms=45.54 cpu_experts=46
+0.54.228.702 I slot print_timing: id  2 | task 112 | prompt eval time =      63.38 ms /     1 tokens (   63.38 ms per token,    15.78 tokens per second)
+0.54.228.708 I slot print_timing: id  2 | task 112 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.54.228.709 I slot print_timing: id  2 | task 112 |       total time =      63.39 ms /     2 tokens
+0.54.228.711 I slot print_timing: id  2 | task 112 |    graphs reused =          0
+0.54.228.712 I slot print_timing: id  2 | task 112 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.54.228.731 I slot      release: id  2 | task 112 | stop processing: n_tokens = 13, truncated = 0
+0.54.231.193 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.929 (> 0.100 thold), f_keep = 1.000
+0.54.231.225 I slot launch_slot_: id  2 | task 114 | processing task, is_child = 0
+[DS41-KV-OFFS step=60] stream=2 raw_offs=1572864 csa_offs=5242880 hca_offs=10485760 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=53.22 gpu_wait_ms=52.73 cpu_experts=53
+0.54.305.698 I slot print_timing: id  2 | task 114 | prompt eval time =      71.56 ms /     1 tokens (   71.56 ms per token,    13.97 tokens per second)
+0.54.305.703 I slot print_timing: id  2 | task 114 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.54.305.704 I slot print_timing: id  2 | task 114 |       total time =      71.56 ms /     2 tokens
+0.54.305.706 I slot print_timing: id  2 | task 114 |    graphs reused =          0
+0.54.305.707 I slot print_timing: id  2 | task 114 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.54.305.727 I slot      release: id  2 | task 114 | stop processing: n_tokens = 14, truncated = 0
+0.54.308.235 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.933 (> 0.100 thold), f_keep = 1.000
+0.54.308.267 I slot launch_slot_: id  2 | task 116 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=53.45 gpu_wait_ms=55.03 cpu_experts=48
+0.54.383.910 I slot print_timing: id  2 | task 116 | prompt eval time =      73.14 ms /     1 tokens (   73.14 ms per token,    13.67 tokens per second)
+0.54.383.916 I slot print_timing: id  2 | task 116 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.54.383.917 I slot print_timing: id  2 | task 116 |       total time =      73.14 ms /     2 tokens
+0.54.383.919 I slot print_timing: id  2 | task 116 |    graphs reused =          0
+0.54.383.919 I slot print_timing: id  2 | task 116 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.54.383.939 I slot      release: id  2 | task 116 | stop processing: n_tokens = 15, truncated = 0
+0.54.386.419 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.938 (> 0.100 thold), f_keep = 1.000
+0.54.386.448 I slot launch_slot_: id  2 | task 118 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=23.54 gpu_wait_ms=21.99 cpu_experts=43
+0.54.431.161 I slot print_timing: id  2 | task 118 | prompt eval time =      41.88 ms /     1 tokens (   41.88 ms per token,    23.88 tokens per second)
+0.54.431.167 I slot print_timing: id  2 | task 118 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.54.431.168 I slot print_timing: id  2 | task 118 |       total time =      41.88 ms /     2 tokens
+0.54.431.170 I slot print_timing: id  2 | task 118 |    graphs reused =          0
+0.54.431.171 I slot print_timing: id  2 | task 118 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.54.431.280 I slot      release: id  2 | task 118 | stop processing: n_tokens = 16, truncated = 0
+0.54.433.722 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.941 (> 0.100 thold), f_keep = 1.000
+0.54.433.755 I slot launch_slot_: id  2 | task 120 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=48.58 gpu_wait_ms=51.68 cpu_experts=33
+0.54.505.822 I slot print_timing: id  2 | task 120 | prompt eval time =      68.99 ms /     1 tokens (   68.99 ms per token,    14.50 tokens per second)
+0.54.505.828 I slot print_timing: id  2 | task 120 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.54.505.829 I slot print_timing: id  2 | task 120 |       total time =      68.99 ms /     2 tokens
+0.54.505.830 I slot print_timing: id  2 | task 120 |    graphs reused =          0
+0.54.505.831 I slot print_timing: id  2 | task 120 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.54.505.851 I slot      release: id  2 | task 120 | stop processing: n_tokens = 17, truncated = 0
+0.54.508.462 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.944 (> 0.100 thold), f_keep = 1.000
+0.54.508.495 I slot launch_slot_: id  2 | task 122 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=28.66 gpu_wait_ms=30.61 cpu_experts=50
+0.54.560.614 I slot print_timing: id  2 | task 122 | prompt eval time =      49.57 ms /     1 tokens (   49.57 ms per token,    20.17 tokens per second)
+0.54.560.620 I slot print_timing: id  2 | task 122 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.54.560.622 I slot print_timing: id  2 | task 122 |       total time =      49.57 ms /     2 tokens
+0.54.560.623 I slot print_timing: id  2 | task 122 |    graphs reused =          0
+0.54.560.624 I slot print_timing: id  2 | task 122 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.54.560.647 I slot      release: id  2 | task 122 | stop processing: n_tokens = 18, truncated = 0
+0.54.563.397 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.947 (> 0.100 thold), f_keep = 1.000
+0.54.563.428 I slot launch_slot_: id  2 | task 124 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=46.47 gpu_wait_ms=48.09 cpu_experts=43
+0.54.632.102 I slot print_timing: id  2 | task 124 | prompt eval time =      65.71 ms /     1 tokens (   65.71 ms per token,    15.22 tokens per second)
+0.54.632.109 I slot print_timing: id  2 | task 124 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.54.632.110 I slot print_timing: id  2 | task 124 |       total time =      65.71 ms /     2 tokens
+0.54.632.111 I slot print_timing: id  2 | task 124 |    graphs reused =          0
+0.54.632.112 I slot print_timing: id  2 | task 124 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.54.632.132 I slot      release: id  2 | task 124 | stop processing: n_tokens = 19, truncated = 0
+0.54.634.691 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.950 (> 0.100 thold), f_keep = 1.000
+0.54.634.723 I slot launch_slot_: id  2 | task 126 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.24 gpu_wait_ms=12.03 cpu_experts=16
+0.54.668.090 I slot print_timing: id  2 | task 126 | prompt eval time =      30.54 ms /     1 tokens (   30.54 ms per token,    32.75 tokens per second)
+0.54.668.096 I slot print_timing: id  2 | task 126 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+0.54.668.098 I slot print_timing: id  2 | task 126 |       total time =      30.54 ms /     2 tokens
+0.54.668.099 I slot print_timing: id  2 | task 126 |    graphs reused =          0
+0.54.668.100 I slot print_timing: id  2 | task 126 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.54.668.122 I slot      release: id  2 | task 126 | stop processing: n_tokens = 20, truncated = 0
+0.54.685.789 I slot       select: id  3 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+0.54.685.857 I slot launch_slot_: id  3 | task 128 | processing task, is_child = 0
+[DS41_PROFILE] splits=2 total_ms=1253.00 gpu_ms=1242.50 cpu_non_moe_ms=4.80 cpu_moe_exps_ms=0.00 engram_ms=4.35 sync_copy_ms=1.35
+[DS41_PROFILE] splits=2 total_ms=397.87 gpu_ms=393.09 cpu_non_moe_ms=1.93 cpu_moe_exps_ms=0.00 engram_ms=1.94 sync_copy_ms=0.90
+[DS41-HYBRID-CPU] tok=1 cpu_ms=48.33 gpu_wait_ms=41.59 cpu_experts=78
+[DS41-HYBRID-CPU] tok=1 cpu_ms=31.30 gpu_wait_ms=28.10 cpu_experts=36
+[DS41-HYBRID-CPU] tok=1 cpu_ms=30.86 gpu_wait_ms=28.65 cpu_experts=37
+[DS41-HYBRID-CPU] tok=1 cpu_ms=19.60 gpu_wait_ms=17.93 cpu_experts=21
+[DS41-HYBRID-CPU] tok=1 cpu_ms=18.06 gpu_wait_ms=17.81 cpu_experts=25
+[DS41-HYBRID-CPU] tok=1 cpu_ms=16.13 gpu_wait_ms=17.01 cpu_experts=32
+[DS41-HYBRID-CPU] tok=1 cpu_ms=17.95 gpu_wait_ms=19.34 cpu_experts=26
+[DS41-HYBRID-CPU] tok=1 cpu_ms=22.24 gpu_wait_ms=24.40 cpu_experts=20
+[DS41-HYBRID-CPU] tok=1 cpu_ms=29.77 gpu_wait_ms=31.98 cpu_experts=28
+[DS41-HYBRID-CPU] tok=1 cpu_ms=14.48 gpu_wait_ms=13.53 cpu_experts=21
+[DS41-HYBRID-CPU] tok=1 cpu_ms=21.03 gpu_wait_ms=20.63 cpu_experts=28
+[DS41-HYBRID-CPU] tok=1 cpu_ms=12.94 gpu_wait_ms=13.78 cpu_experts=19
+[DS41-HYBRID-CPU] tok=1 cpu_ms=19.14 gpu_wait_ms=18.56 cpu_experts=32
+[DS41-KV-OFFS step=80] stream=3 raw_offs=2359296 csa_offs=7864320 hca_offs=15728640 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=17.88 gpu_wait_ms=17.93 cpu_experts=20
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.96 gpu_wait_ms=11.22 cpu_experts=21
+[DS41-HYBRID-CPU] tok=1 cpu_ms=17.44 gpu_wait_ms=16.36 cpu_experts=30
+[DS41-HYBRID-CPU] tok=1 cpu_ms=40.14 gpu_wait_ms=40.68 cpu_experts=37
+[DS41-HYBRID-CPU] tok=1 cpu_ms=13.70 gpu_wait_ms=15.94 cpu_experts=20
+[DS41-HYBRID-CPU] tok=1 cpu_ms=7.42 gpu_wait_ms=8.30 cpu_experts=12
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4.10 gpu_wait_ms=6.11 cpu_experts=14
+[DS41-HYBRID-CPU] tok=1 cpu_ms=19.65 gpu_wait_ms=22.31 cpu_experts=18
+[DS41-HYBRID-CPU] tok=1 cpu_ms=21.47 gpu_wait_ms=21.71 cpu_experts=35
+[DS41-HYBRID-CPU] tok=1 cpu_ms=17.92 gpu_wait_ms=17.20 cpu_experts=23
+[DS41-HYBRID-CPU] tok=1 cpu_ms=16.25 gpu_wait_ms=17.33 cpu_experts=26
+[DS41-HYBRID-CPU] tok=1 cpu_ms=22.05 gpu_wait_ms=21.03 cpu_experts=24
+[DS41-HYBRID-CPU] tok=1 cpu_ms=28.24 gpu_wait_ms=29.77 cpu_experts=46
+[DS41-HYBRID-CPU] tok=1 cpu_ms=39.29 gpu_wait_ms=37.42 cpu_experts=47
+[DS41-HYBRID-CPU] tok=1 cpu_ms=17.25 gpu_wait_ms=19.00 cpu_experts=29
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.68 gpu_wait_ms=9.70 cpu_experts=22
+[DS41-HYBRID-CPU] tok=1 cpu_ms=31.39 gpu_wait_ms=31.34 cpu_experts=21
+[DS41-HYBRID-CPU] tok=1 cpu_ms=23.49 gpu_wait_ms=22.89 cpu_experts=28
+[DS41-HYBRID-CPU] tok=1 cpu_ms=11.61 gpu_wait_ms=10.40 cpu_experts=26
+[DS41-HYBRID-CPU] tok=1 cpu_ms=11.34 gpu_wait_ms=12.96 cpu_experts=21
+[DS41-KV-OFFS step=100] stream=3 raw_offs=2359296 csa_offs=7864320 hca_offs=15728640 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=10.67 gpu_wait_ms=12.50 cpu_experts=23
+[DS41-HYBRID-CPU] tok=1 cpu_ms=16.62 gpu_wait_ms=18.53 cpu_experts=42
+[DS41-HYBRID-CPU] tok=1 cpu_ms=12.90 gpu_wait_ms=14.58 cpu_experts=35
+[DS41-HYBRID-CPU] tok=1 cpu_ms=11.38 gpu_wait_ms=11.80 cpu_experts=30
+[DS41-HYBRID-CPU] tok=1 cpu_ms=11.24 gpu_wait_ms=12.30 cpu_experts=19
+[DS41-HYBRID-CPU] tok=1 cpu_ms=11.94 gpu_wait_ms=10.71 cpu_experts=26
+[DS41-HYBRID-CPU] tok=1 cpu_ms=13.83 gpu_wait_ms=15.14 cpu_experts=30
+[DS41-HYBRID-CPU] tok=1 cpu_ms=10.44 gpu_wait_ms=13.09 cpu_experts=35
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.90 gpu_wait_ms=11.62 cpu_experts=34
+[DS41-HYBRID-CPU] tok=1 cpu_ms=18.70 gpu_wait_ms=19.86 cpu_experts=28
+[DS41-HYBRID-CPU] tok=1 cpu_ms=19.44 gpu_wait_ms=19.10 cpu_experts=41
+[DS41-HYBRID-CPU] tok=1 cpu_ms=22.34 gpu_wait_ms=19.86 cpu_experts=37
+[DS41-HYBRID-CPU] tok=1 cpu_ms=25.33 gpu_wait_ms=23.04 cpu_experts=33
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.91 gpu_wait_ms=4.79 cpu_experts=20
+[DS41-HYBRID-CPU] tok=1 cpu_ms=19.12 gpu_wait_ms=16.47 cpu_experts=33
+[DS41-HYBRID-CPU] tok=1 cpu_ms=12.20 gpu_wait_ms=10.71 cpu_experts=37
+[DS41-HYBRID-CPU] tok=1 cpu_ms=15.64 gpu_wait_ms=13.27 cpu_experts=35
+[DS41-HYBRID-CPU] tok=1 cpu_ms=19.30 gpu_wait_ms=16.92 cpu_experts=26
+[DS41-HYBRID-CPU] tok=1 cpu_ms=21.73 gpu_wait_ms=20.08 cpu_experts=34
+[DS41-HYBRID-CPU] tok=1 cpu_ms=14.20 gpu_wait_ms=12.38 cpu_experts=25
+[DS41-KV-OFFS step=120] stream=3 raw_offs=2359296 csa_offs=7864320 hca_offs=15728640 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=16.91 gpu_wait_ms=14.03 cpu_experts=34
+[DS41-HYBRID-CPU] tok=1 cpu_ms=15.72 gpu_wait_ms=13.48 cpu_experts=33
+[DS41-HYBRID-CPU] tok=1 cpu_ms=32.89 gpu_wait_ms=30.53 cpu_experts=29
+[DS41-HYBRID-CPU] tok=1 cpu_ms=18.92 gpu_wait_ms=17.25 cpu_experts=29
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6.65 gpu_wait_ms=4.78 cpu_experts=24
+[DS41-HYBRID-CPU] tok=1 cpu_ms=12.04 gpu_wait_ms=10.02 cpu_experts=26
+[DS41-HYBRID-CPU] tok=1 cpu_ms=21.81 gpu_wait_ms=19.10 cpu_experts=31
+[DS41-HYBRID-CPU] tok=1 cpu_ms=18.85 gpu_wait_ms=16.19 cpu_experts=44
+[DS41-HYBRID-CPU] tok=1 cpu_ms=10.70 gpu_wait_ms=9.26 cpu_experts=17
+[DS41-HYBRID-CPU] tok=1 cpu_ms=17.80 gpu_wait_ms=16.32 cpu_experts=22
+[DS41-HYBRID-CPU] tok=1 cpu_ms=13.66 gpu_wait_ms=11.36 cpu_experts=33
+[DS41-HYBRID-CPU] tok=1 cpu_ms=10.94 gpu_wait_ms=9.24 cpu_experts=26
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.71 gpu_wait_ms=7.08 cpu_experts=21
+[DS41-HYBRID-CPU] tok=1 cpu_ms=15.47 gpu_wait_ms=13.15 cpu_experts=26
+[DS41-HYBRID-CPU] tok=1 cpu_ms=10.72 gpu_wait_ms=8.84 cpu_experts=28
+[DS41-HYBRID-CPU] tok=1 cpu_ms=14.71 gpu_wait_ms=11.74 cpu_experts=45
+[DS41-HYBRID-CPU] tok=1 cpu_ms=34.81 gpu_wait_ms=32.86 cpu_experts=45
+[DS41-HYBRID-CPU] tok=1 cpu_ms=18.05 gpu_wait_ms=15.83 cpu_experts=38
+[DS41-HYBRID-CPU] tok=1 cpu_ms=14.21 gpu_wait_ms=11.88 cpu_experts=30
+[DS41-HYBRID-CPU] tok=1 cpu_ms=30.17 gpu_wait_ms=28.41 cpu_experts=25
+[DS41-KV-OFFS step=140] stream=3 raw_offs=2359296 csa_offs=7864320 hca_offs=15728640 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=14.47 gpu_wait_ms=11.72 cpu_experts=44
+[DS41-HYBRID-CPU] tok=1 cpu_ms=12.38 gpu_wait_ms=10.38 cpu_experts=32
+[DS41-HYBRID-CPU] tok=1 cpu_ms=10.34 gpu_wait_ms=8.95 cpu_experts=17
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.58 gpu_wait_ms=6.48 cpu_experts=29
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.17 gpu_wait_ms=6.70 cpu_experts=19
+[DS41-HYBRID-CPU] tok=1 cpu_ms=14.67 gpu_wait_ms=12.18 cpu_experts=26
+[DS41-HYBRID-CPU] tok=1 cpu_ms=15.71 gpu_wait_ms=14.31 cpu_experts=27
+[DS41-HYBRID-CPU] tok=1 cpu_ms=14.59 gpu_wait_ms=12.74 cpu_experts=22
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.75 gpu_wait_ms=6.95 cpu_experts=24
+[DS41-HYBRID-CPU] tok=1 cpu_ms=21.77 gpu_wait_ms=19.14 cpu_experts=38
+[DS41-HYBRID-CPU] tok=1 cpu_ms=13.99 gpu_wait_ms=12.05 cpu_experts=23
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.87 gpu_wait_ms=7.43 cpu_experts=27
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6.76 gpu_wait_ms=4.87 cpu_experts=24
+[DS41-HYBRID-CPU] tok=1 cpu_ms=10.96 gpu_wait_ms=9.14 cpu_experts=27
+[DS41-HYBRID-CPU] tok=1 cpu_ms=16.78 gpu_wait_ms=14.07 cpu_experts=31
+[DS41-HYBRID-CPU] tok=1 cpu_ms=13.69 gpu_wait_ms=12.34 cpu_experts=22
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.96 gpu_wait_ms=8.74 cpu_experts=18
+[DS41-HYBRID-CPU] tok=1 cpu_ms=17.41 gpu_wait_ms=16.40 cpu_experts=21
+[DS41-HYBRID-CPU] tok=1 cpu_ms=11.35 gpu_wait_ms=12.51 cpu_experts=20
+[DS41-HYBRID-CPU] tok=1 cpu_ms=7.94 gpu_wait_ms=9.35 cpu_experts=15
+[DS41-KV-OFFS step=160] stream=3 raw_offs=2359296 csa_offs=7864320 hca_offs=15728640 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=7.91 gpu_wait_ms=9.50 cpu_experts=18
+[DS41-HYBRID-CPU] tok=1 cpu_ms=7.88 gpu_wait_ms=7.21 cpu_experts=17
+[DS41-HYBRID-CPU] tok=1 cpu_ms=16.95 gpu_wait_ms=18.04 cpu_experts=29
+[DS41-HYBRID-CPU] tok=1 cpu_ms=14.43 gpu_wait_ms=13.29 cpu_experts=21
+[DS41-HYBRID-CPU] tok=1 cpu_ms=12.22 gpu_wait_ms=14.59 cpu_experts=25
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.38 gpu_wait_ms=11.98 cpu_experts=34
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.46 gpu_wait_ms=10.20 cpu_experts=30
+0.59.911.246 I slot print_timing: id  3 | task 128 | n_gen =    100, tg =  30.04 t/s, tg_3s =  30.35 t/s
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.48 gpu_wait_ms=12.84 cpu_experts=25
+[DS41-HYBRID-CPU] tok=1 cpu_ms=12.90 gpu_wait_ms=14.42 cpu_experts=29
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.57 gpu_wait_ms=9.21 cpu_experts=21
+[DS41-HYBRID-CPU] tok=1 cpu_ms=11.12 gpu_wait_ms=10.75 cpu_experts=28
+[DS41-HYBRID-CPU] tok=1 cpu_ms=21.51 gpu_wait_ms=24.58 cpu_experts=52
+[DS41-HYBRID-CPU] tok=1 cpu_ms=19.94 gpu_wait_ms=21.21 cpu_experts=49
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.79 gpu_wait_ms=8.20 cpu_experts=20
+[DS41-HYBRID-CPU] tok=1 cpu_ms=20.86 gpu_wait_ms=22.77 cpu_experts=33
+[DS41-HYBRID-CPU] tok=1 cpu_ms=30.58 gpu_wait_ms=30.71 cpu_experts=52
+[DS41-HYBRID-CPU] tok=1 cpu_ms=18.18 gpu_wait_ms=21.51 cpu_experts=39
+[DS41-HYBRID-CPU] tok=1 cpu_ms=13.63 gpu_wait_ms=13.86 cpu_experts=38
+[DS41-HYBRID-CPU] tok=1 cpu_ms=12.46 gpu_wait_ms=13.25 cpu_experts=32
+[DS41-HYBRID-CPU] tok=1 cpu_ms=15.84 gpu_wait_ms=18.13 cpu_experts=45
+[DS41-KV-OFFS step=180] stream=3 raw_offs=2359296 csa_offs=7864320 hca_offs=15728640 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=7.73 gpu_wait_ms=9.28 cpu_experts=26
+[DS41-HYBRID-CPU] tok=1 cpu_ms=10.26 gpu_wait_ms=12.39 cpu_experts=27
+[DS41-HYBRID-CPU] tok=1 cpu_ms=10.92 gpu_wait_ms=12.19 cpu_experts=23
+[DS41-HYBRID-CPU] tok=1 cpu_ms=12.25 gpu_wait_ms=11.54 cpu_experts=35
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.05 gpu_wait_ms=11.74 cpu_experts=32
+[DS41-HYBRID-CPU] tok=1 cpu_ms=10.91 gpu_wait_ms=11.81 cpu_experts=31
+[DS41-HYBRID-CPU] tok=1 cpu_ms=7.22 gpu_wait_ms=6.21 cpu_experts=25
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.61 gpu_wait_ms=9.31 cpu_experts=21
+[DS41-HYBRID-CPU] tok=1 cpu_ms=13.87 gpu_wait_ms=14.89 cpu_experts=34
+[DS41-HYBRID-CPU] tok=1 cpu_ms=17.03 gpu_wait_ms=16.12 cpu_experts=37
+[DS41-HYBRID-CPU] tok=1 cpu_ms=14.81 gpu_wait_ms=16.97 cpu_experts=43
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6.85 gpu_wait_ms=7.85 cpu_experts=15
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.05 gpu_wait_ms=10.61 cpu_experts=29
+[DS41-HYBRID-CPU] tok=1 cpu_ms=13.46 gpu_wait_ms=13.35 cpu_experts=35
+[DS41-HYBRID-CPU] tok=1 cpu_ms=7.97 gpu_wait_ms=10.06 cpu_experts=22
+1.00.784.897 I slot print_timing: id  3 | task 128 | prompt eval time =    1928.57 ms /    43 tokens (   44.85 ms per token,    22.30 tokens per second)
+1.00.784.903 I slot print_timing: id  3 | task 128 |        eval time =    4168.75 ms /   128 tokens (   32.82 ms per token,    30.46 tokens per second)
+1.00.784.904 I slot print_timing: id  3 | task 128 |       total time =    6097.32 ms /   171 tokens
+1.00.784.906 I slot print_timing: id  3 | task 128 |    graphs reused =          0
+1.00.784.907 I slot print_timing: id  3 | task 128 |   graph reallocs =          0    /     0        (same size) / (changed size)
+1.00.785.053 I slot      release: id  3 | task 128 | stop processing: n_tokens = 170, truncated = 0
+1.00.804.305 I srv    operator(): operator(): cleaning up before exit...
