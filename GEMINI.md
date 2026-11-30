@@ -34,7 +34,7 @@
 ## 4. 目標アーキテクチャ（3GPU 非対称構成・常駐運用仕様）
 汎用エンジンの単純な層分割（PP）では A6000×2 の NVLink 帯域を遊ばせるため、OpenAI 互換 API サーバー常駐運用（OpenCode ＋ Antigravity 同時接続）を前提とした以下を最終目標構成とする（詳細は `docs/roadmap.md` を参照）：
 1. **Tier-1（RTX A6000 × 2 / NVLink 96 GB）**:
-   - Attention・**300K 分の KV キャッシュ（150K × 2 スロット同時常駐）**・Dense層・Router・Shared Expert を **TP=2**（NVLink P2P FP32 決定的 AllReduce）で並列実行。
+   - Attention・**200K 分の Unified KV キャッシュ（`-c 204800 -np 2`、均等時 100K × 2、偏り時 140K＋60K）**・Dense層・Router・Shared Expert を **TP=2**（NVLink P2P FP32 決定的 AllReduce）で並列実行。
    - 高頻度（ホット）な MoE Routed Expert（256 個前後、KV 枠に応じて調整可）を **EP=2**（128 個ずつ、`n_ff_exp = 2304` の `QK_K=256` 境界を割らずに分散常駐）で並列実行する。
 2. **Tier-2（RTX 3090 / PCIe 4.0 24 GB / 936 GB/s）**:
    - **A6000 の TP グループには混ぜないこと**（PCIe 同期律速を防ぐため）。
@@ -64,7 +64,7 @@
 - **Milestone 1（進行中）: Phase 4 カスタムフォワード完成**:
   - Step 4-0/4-1 完了（NVLink P2P AllReduce 0.603ms / 単層一致）。Step 4-2（全 40 層専用ループ＋単一 CUDA Graph 統合）・Step 4-3（CPU Mailbox 統合）を完了し、単独 Decode **80+ tok/s** かつ品質ゲート PASS を達成する。
 - **Milestone 2: 長コンテキスト & 2 並列基盤**:
-  - `n_tokens <= 8` 小バッチ CUDA Graph・バッチ CPU ミス重複排除・**300K KV（150K × 2 スロット）** 常駐により 2 並列 **各 50+ tok/s（合計 100+ tok/s）**・150K 実測合格・KV 追い出しゼロを達成する。
+  - `n_tokens <= 8` 小バッチ CUDA Graph・バッチ CPU ミス重複排除・**200K Unified KV（`-c 204800 -np 2`）** 常駐により 2 並列 **各 50+ tok/s（合計 100+ tok/s）**・100K〜140K 実測合格・KV 追い出しゼロを達成する。
 - **Milestone 3: Prefill 高速化**:
   - CPU 側 MoE ミス計算をエキスパート単位でグルーピング（Grouped GEMM 的実行）し、キャッシュミス時 Prefill **1,000+ tok/s** を達成する。
 - **Milestone 4: DSpark 統合（RTX 3090 専任）**:

@@ -33,7 +33,7 @@
 ### ハードウェア分担（確定）
 | デバイス | 役割・常駐データ | 制約・注意事項 |
 |---|---|---|
-| **RTX A6000 × 2**<br>（NVLink 接続・計 96 GB） | ・DeepSeek-V4.1-Flash（`UD-IQ1_M`）非 MoE 全 40 層（TP=2）<br>・ホット MoE Routed Expert（EP=2, 256 個前後、KV 枠に応じて調整可）<br>・**300K 分の KV キャッシュ（150K × 2 スロット同時常駐）** | ・NVLink P2P FP32 決定的 AllReduce<br>・`n_ff_exp = 2304` の `QK_K=256` 境界を割らない EP=2 配置 |
+| **RTX A6000 × 2**<br>（NVLink 接続・計 96 GB） | ・DeepSeek-V4.1-Flash（`UD-IQ1_M`）非 MoE 全 40 層（TP=2）<br>・ホット MoE Routed Expert（EP=2, 256 個前後、KV 枠に応じて調整可）<br>・**200K 分の Unified KV キャッシュ（`-c 204800 -np 2`、均等時 100K × 2、偏り時 140K＋60K）** | ・NVLink P2P FP32 決定的 AllReduce<br>・`n_ff_exp = 2304` の `QK_K=256` 境界を割らない EP=2 配置 |
 | **RTX 3090**<br>（PCIe 4.0・24 GB） | ・**DSpark ドラフター（`Q8_0` 約 8 GB）のみ常駐** | ・**MoE エキスパート配置禁止**<br>・A6000 の TP グループには混ぜない<br>・**残り 14〜16 GB は通常解析ジョブ用に常時開放** |
 | **EPYC 7402P + 128 GB RAM** | ・コールド MoE エキスパート（`IQ1_M` 非リパック・約 33 GiB）<br>・Engram テーブルの OS ページキャッシュ（余剰 RAM） | ・世代番号同期 CUDA Mailbox 経由で非同期並列計算<br>・アイドル時の CPU ビジーウェイト（スピン待ち）ゼロ |
 | **SSD 1 TB** | ・Engram テーブル（110.6 GB, `IQ4_NL`） | ・必ず `-lzm on`＋`mmap` でオンデマンド参照 |
@@ -46,9 +46,9 @@
 
 1. **単独 Decode（DSpark なし）**: **80+ tok/s**（12.5 ms/tok 以下）
 2. **単独 Decode（DSpark あり / RTX 3090 専任）**: **130〜160+ tok/s**
-3. **2 エージェント同時並列（C=2）**: **各 50+ tok/s（合計 100+ tok/s）**、かつ 150K × 2 スロットで KV 追い出し（スラッシング）ゼロ
+3. **2 エージェント同時並列（C=2）**: **各 50+ tok/s（合計 100+ tok/s）**、かつ 200K Unified KV（均等時 100K × 2、偏り時 140K＋60K）で KV 追い出し（スラッシング）ゼロ
 4. **Prefill（キャッシュミス時）**: **1,000+ tok/s**
-5. **長コンテキスト実測**: 300K KV 枠を確保した構成で、**150K コンテキスト蓄積時点の Decode 速度と VRAM 余裕** を計測・合格すること
+5. **長コンテキスト実測**: 200K Unified KV 枠を確保した構成で、**100K〜140K コンテキスト蓄積時点の Decode 速度と VRAM 余裕** を計測・合格すること
 6. **品質ゲート（`GEMINI.md` ルール 5・絶対厳守）**:
    - `scripts/eval_step2_3.py` にて純 TP=1 基準（`benchmarks/results/ref_teacher_forced_64tok_pure.json`, `CE-PPL = 2.7641`）に対し **Avg Top-10 KLD ≤ 0.02** かつ **CE-PPL 悪化 ≤ +0.5%**
    - MoE Top-6 ルーティング改変の全面禁止
@@ -70,15 +70,15 @@
   - `scripts/eval_step2_3.py` で TP=1 基準に対し `Avg Top-10 KLD <= 0.02` かつ `CE-PPL 悪化 <= +0.5%` PASS。
   - DSpark なし単独 Decode **80+ tok/s** 達成。
 
-### Milestone 2: 長コンテキスト & 2 並列基盤（300K KV 常駐 & 各 50+ tok/s）
-- **背景**: 150K コンテキスト運用では、2 エージェント間で KV が追い出されると 1,000 tok/s の Prefill でも毎回約 150 秒の停止が発生するため、300K（150K × 2 スロット）の同時常駐が必須となる。
+### Milestone 2: 長コンテキスト & 2 並列基盤（200K Unified KV 常駐 & 各 50+ tok/s）
+- **背景**: 100K〜140K コンテキスト運用では、2 エージェント間で KV が追い出されると 1,000 tok/s の Prefill でも毎回数十秒の停止が発生するため、200K Unified KV（`-c 204800 -np 2`、均等時 100K × 2、偏り時 140K＋60K）の常駐が必須となる。
 - **実装内容**:
   - `ds41_custom_forward` の `n_tokens = 2`（および `<= 8`）小バッチ CUDA Graph 実行対応と、バッチ内 CPU MoE ミスの重複排除。
-  - 300K KV 確保時の VRAM 収支検証（FP16 vs `q8_0` KV の品質・速度トレードオフ検証、必要に応じた `N_gpu` 微調整）。
-  - 150K コンテキスト蓄積時点での FlashAttention / Lightning Indexer 速度計測とボトルネック対策。
+  - 200K Unified KV 確保時の VRAM 収支検証（FP16 vs `q8_0` KV の品質・速度トレードオフ検証、`N_gpu=248` / `256` の上限確認を含む）。
+  - 100K〜140K コンテキスト蓄積時点での FlashAttention / Lightning Indexer 速度計測とボトルネック対策。
 - **完了条件**:
-  - 300K KV 確保状態で 2 エージェント同時 **各 50+ tok/s（合計 100+ tok/s）** 達成。
-  - ターン切り替え時の KV 追い出しゼロ、150K 時点実測および品質ゲート PASS。
+  - 200K Unified KV 確保状態で 2 エージェント同時 **各 50+ tok/s（合計 100+ tok/s）** 達成。
+  - ターン切り替え時の KV 追い出しゼロ、100K〜140K 時点実測および品質ゲート PASS。
 
 ### Milestone 3: Prefill 高速化（~540 → 1,000+ tok/s）
 - **背景**: 現行 `ds41-hybrid-moe.cpp` の Prefill 時 CPU ミス計算は 1 トークンずつの GEMV 実行となっており、DDR4 帯域（67.5 GB/s）を非効率に消費している。

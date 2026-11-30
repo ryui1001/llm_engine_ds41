@@ -32,10 +32,11 @@
 - [x] **Step 4-3a**: 既存 Zen 2 AVX2 CPU MoE / 世代番号 Mailbox 統合・`eval_step2_3.py` 品質原因切り分け（`KLD=0.0383` は `-sm tensor` TP=2 分割・Prefill 起因と特定）・13 区間プロファイル取得（`patches/step4_3a_cpu_mailbox_quality.patch`）
 - [x] **Step 4-3b**: GPU カーネル高速化（`hca/hcf` float4化・`permute` スキップ・Pinned Host化・`output_split` 2GPU化）・CPU MoE 真因特定（`IQ1_S` AVX2 デュアルカーネル化・3.5倍高速化）・A6000×2 VRAM 上限 `N_gpu=256` 確定・Word Greedy 一致率 `80.25%` 劇的向上（`patches/step4_3b_speed_80tps.patch`）
 
-### Milestone 2: 長コンテキスト & 2 並列基盤（300K KV 常駐 & 各 50+ tok/s）
+### Milestone 2: 長コンテキスト & 2 並列基盤（200K Unified KV 常駐 & 各 50+ tok/s）
 - [x] `ds41_custom_forward` の `n_tokens = 2`（および `<= 8`）小バッチ CUDA Graph 対応（`ncols_dst > 1` ミススキップ、Prefill 誤突入防止ガード、ヒット率 93〜96%）
 - [x] 小バッチ実行時の CPU MoE ミス重複排除（AVX2 2tok 展開共有カーネル、層内重複排除、Batch-4 で 4.77 ms・2.3倍高速化）
-- [x] 300K KV（150K × 2 スロット同時常駐）VRAM 収支検証（`DS41_GPU_EXPERTS=224` により空き 4.3〜5.0 GB 確保、`-c 307200 -np 2` FP16 / Q8_0 完走、RTX 3090 24.5 GB 完全フリー維持）
+- [x] 300K KV（150K × 2 スロット同時常駐）VRAM 収支検証（`DS41_GPU_EXPERTS=224` により空き 4.3〜5.0 GB 確保、`-c 307200 -np 2` FP16 / Q8_0 完走、RTX 3090 24.5 GB 完全フリー維持。当時の 300K 目標での記録）
+- [x] 本運用 KV 枠を 200K Unified KV（`-c 204800 -np 2`、均等時 100K × 2、偏り時 140K＋60K）へ変更し、200K 時の最大 `N_gpu` を確定（`N_gpu=240` が安定上限。`248` はカスタムエンジン初期化時、`256` はコンテキスト確保時に GPU0 が OOM。240 時の空きは GPU0 1,667 MiB / GPU1 3,583 MiB / GPU2 16,171 MiB）
 - [x] 150K コンテキスト蓄積時点での FlashAttention / Lightning Indexer 境界整合テスト（stream 分離、CSA/HCA オフセット完全動作）
 - [x] 2 並列（C=2）マルチターン対話での KV 追い出しゼロ検証（Turn 2 TTFT 261〜313 ms、キャッシュヒット率 100%）＆ 純粋デコード集約 42.24 tok/s 達成（`patches/milestone2_batch_300k_kv.patch`）
 - [x] 速度退行疑惑（~10 ms）の同一プロンプト A/B 切り分け完了（`coding_512`, `math_512`, `coding_4k`, `math_4k` で `CUSTOM_FORWARD=1` が `main` を一貫して 10〜20% 上回ることを実証、ケース C 確定、コード退行ゼロ証明、`N_gpu=240` 300K KV 最大境界で C=2 60.5〜62.3 tok/s 確定）
@@ -47,7 +48,7 @@
 ### Milestone 4: DSpark 統合（RTX 3090 専任・単独 130〜160+ tok/s）
 - [x] 動的バイパス制御を実装・実機確認（C=1 は DSpark `Q8_0` を ON、C=2 は新規 draft を自動 bypass して既存 M2 バッチ forward へ切替。切替前に開始した in-flight draft 1 件は境界をまたぐ場合あり）
 - [x] RTX 3090 に DSpark のみを配置し、空き VRAM **16,167 MiB** を維持（MoE/KV 配置なし、14 GiB 以上を確保）
-- [ ] 単独 Decode **130〜160+ tok/s** と品質ゲート PASS（初回実機: 22.740 tok/s、KLD 0.061920 > 0.02 のため未達。verifier 接続候補を実装・ビルド済みだが、GPU が見える実行環境での A/B・品質確認待ち。詳細は [`benchmarks/log.md`](benchmarks/log.md) §12–13）
+- [ ] 単独 Decode **130〜160+ tok/s** と品質ゲート PASS（200K / `N_gpu=240` 実機: C=1 **10.696 tok/s**、受理 **7/162（4.32%）**、KLD **0.058875**、CE-PPL **+1.130%**。`coding_512` / `math_512` の A/B は ON **17.299 / 18.481 tok/s** で OFF **37.612 / 40.332 tok/s** より遅く、現状の投機は net loss。カスタム verifier・C=2 バイパス・3090 空き 16 GiB は確認済み。詳細は [`benchmarks/log.md`](benchmarks/log.md) §14）
 
 ### Milestone 5: 常駐サーバー仕上げ（本番移行ゲート）
 - [ ] CPU Mailbox ワーカーのハイブリッド待機化（生成中のみ短時間スピン、無通信数 ms で futex / condvar スリープへ移行しアイドル時 CPU 負荷ゼロ化）
