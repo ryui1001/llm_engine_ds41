@@ -1,4 +1,5 @@
 # Build outputs and binaries
+build_v2/
 *.o
 *.obj
 *.so
