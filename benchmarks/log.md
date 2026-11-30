@@ -788,3 +788,65 @@ custom の FP32 P2P 入力を generic と同じ BF16 に丸める実験スイッ
 - Q5 は「240 が上限、248 は専門家重みで不可」で確定。
 - 最終 A/B は p50 math 41.99 tok/s が最良だが、coding 36.52、KLD 0.0655 で品質ゲート未達。**M4 の 130〜160+ tok/s / KLD ≤ 0.02 は未達成**。
 - Q4 / Q2 は未実装のため、次回の最優先はこの 2 項目と、CPU MoE の検証コスト削減。
+
+---
+
+## 19. Step 4-5: CPU ブースト・Q2 融合・最終 A/B と DSpark Go/No-Go（2026-11-30）
+
+### 19.1 CPU ブースト
+ユーザーが以下を実行し、反映を確認した。
+
+```bash
+echo 1 | sudo tee /sys/devices/system/cpu/cpufreq/boost
+sudo cpupower frequency-set -g performance
+```
+
+| 項目 | 値 |
+| :--- | :--- |
+| `/sys/.../cpufreq/boost` | **1** |
+| `scaling_governor` | **performance** |
+| `scaling_cur_freq` | **3,346,156 kHz（3.35 GHz）** |
+| CPU 温度 | `sensors` の出力なし（取得不可） |
+
+### 19.2 Q2: MoE gate + up + SWIGLU_CLAMP 融合
+- `ds41-forward.cu` に `run_mul_mat_id_glu_fused()` を追加し、`ggml_cuda_mul_mat_vec_q(ctx, w_up, x, ids, dst, &fusion)` を **src0=up / fusion.gate=gate / `GGML_GLU_OP_SWIGLU_CLAMP` / limit=10.0** で呼ぶ。
+- 単層テスト経路と 40 層経路の **Section 6（routed MoE）** の 3 呼び出しを 1 呼び出しへ置換。
+- Shared Expert（Section 7）は `ids=nullptr` かつ `dst->ne[1] > 1` のため、融合 API の assert 条件（`ids || dst->ne[1] == 1`）を満たさず**適用していない**。
+- `test-ds41-layer` は **EXIT=0**。Layer 0 の `l_out-0` は **`max_abs=1.490116e-07`、`cos=1.00000000`** で、Q2 融合による数値悪化はない。
+
+### 19.3 GPU 単体（`DS41_SKIP_CPU=1`）
+`coding_512`、128 tokens、200K / `N_gpu=240`。
+
+| 項目 | 実測 |
+| :--- | ---: |
+| Decode | **57.763 tok/s**（17.31 ms/tok） |
+| Prompt | 104.18 tok/s |
+| RTX 3090 | 空き 23,827 MiB（DSpark OFF） |
+
+- Q2 前の同一条件（`N_gpu=240`・CPU ブースト後・Q2 なし）のデータは取得していない。参考の §9 は `N_gpu=256` で 59.54 tok/s であり、今回の 57.76 tok/s はその水準に近い。
+- Q2 単独の短縮 ms は、同一バイナリの前後比較がないため確定できない。`test-ds41-layer` の数値一致と GPU 単体速度のみを記録する。
+
+### 19.4 128-token A/B（CPU ブースト後、200K / N_gpu=240）
+| 条件 | coding_512 | math_512 | 受理率 | 平均受理長 | 位置別受理 |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| DSpark OFF | 33.050 tok/s | 37.632 tok/s | — | — | — |
+| ON p_min=0.50 | **36.062 tok/s** | **40.079 tok/s** | 67.2% / 66.2% | 2.11 / 2.14 | 0.800/0.257/0.057, 0.791/0.256/0.093 |
+| ON p_min=0.65 | 36.034 tok/s | 40.388 tok/s | 85.0% / 88.6% | 1.94 / 2.48 | 0.889/0.056/0.000, 0.952/0.381/0.143 |
+
+- ドラフト時間: p50 coding 845.0 ms / 193 回 = **4.38 ms/回**、math 1176.5 ms / 271 回 = **4.34 ms/回**。p65 も 4.34〜4.35 ms/回。
+- **Go/No-Go**: p50 は coding **+9.1%**、math **+6.5%**、p65 は coding +9.0%、math +7.3%。いずれも **+20% 未満**。
+  - 判定: **DSpark は一旦保留**。次は **Milestone 3（Prefill 高速化）** へ進む。
+- KLD: OFF 0.063491 / 0.063127、p50 0.063036 / 0.062220、p65 0.063865 / 0.060471。すべて **> 0.02 で FAIL**。
+
+### 19.5 C=2 と品質（M4 スクリプト 1 回）
+- C=1（quantum prompt）: **29.633 tok/s**、受理 41/66（62.1%）。
+- C=2: slot 0 **9.754 tok/s**、slot 1 **17.967 tok/s**、集約 **14.42 tok/s**（wall 8.875 s）。DSpark バイパスは正常。
+- 品質: Top-1 96.88%、CE-PPL -0.891%、**KLD 0.063850**、Long-gen 15/81（18.52%）。FAIL。
+- RTX 3090: DSpark 7,960 MiB、空き **16,167 MiB**。
+
+### 19.6 判定
+- CPU ブーストは 3.35 GHz / performance で反映。
+- Q2 融合は Layer 0 で `max_abs=1.49e-07`、`cos=1.0` と数値一致し、GPU 単体 57.76 tok/s。
+- DSpark は p50/p65 とも OFF 比 +20% 未満で、**Go/No-Go は「保留」**。次は Milestone 3（Prefill 高速化）。
+- Q4（4 トークン AVX2）は今回の指示どおり未実装。
+- M4 の 130〜160+ tok/s / KLD ≤ 0.02 は未達のまま `[ ]` を維持。
