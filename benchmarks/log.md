@@ -368,3 +368,66 @@ Milestone 2 完了後、Step 4-3b 定常計測の一部数値（`28.82 tok/s`, `
     - GPU 1: 47,260 MiB 使用（空き 1,880 MiB）
     - GPU 2 (RTX 3090): 28 MiB 使用（24,548 MiB 完全フリー、通常業務 CUDA ジョブ枠を 100% 遵守）
     - **C=2 デコード集約速度**: **60.50〜62.29 tok/s**（各スロット 30.2〜31.1 tok/s）を安定維持。
+
+
+---
+
+## 12. Milestone 4 初回実機統合検証（2026-11-30）
+
+### 12.1 既存実装・実験の確認
+- Milestone 2 の C=2 計測手順（2 トークン warmup、既存 `/completion` API、実測済み quantum / CFD プロンプト）を再利用し、別の合成ベンチを新設せずに検証した。
+- 既存の M2 カスタムフォワードは `ubatch.n_seq_tokens == 1` のときだけ実行される。DSpark が同一 sequence に複数候補を出す検証 forward はこの条件に入らない。過去にこのガードだけを外した試行では速度 5.1 tok/s、受理 8/159（5.0%）まで悪化しており、単純なガード解除は採用しない。
+- M2 の `output.weight` は `SPLIT_AXIS_1` のまま維持する。旧形式の `SPLIT_AXIS_MIRRORED` に戻すと DSpark は動作するが、カスタム forward が `output_split=0` となり既存の M2 高速経路を変えてしまうことを初回試行で確認した。
+
+### 12.2 実装と実機起動
+- `ggml_backend_meta_buffer_get_tensor` に限定的な部分行取得を追加した。F32・axis-0 split・単一行 view・`offset=0` の条件に絞り、各 shard から論理行を組み立てる。M2 の `output.weight` の split 配置は変更しない。
+- `server-context.cpp` に、実行中の text request 数に応じた DSpark 制御を実装。C=1 では有効、C=2 では新しい投機ドラフトを bypass する。状態遷移直前に開始済みの 1 件は切替をまたぐ可能性がある。
+- `llama-server` を再ビルドし、実機で `-c 307200 -np 2`, `N_gpu=240`, `CUSTOM_FORWARD=1` と DSpark `Q8_0` を RTX 3090（CUDA2）にロードして検証。DFlash は device buffer に配置され、初期化ログは `output_split=1`。起動 assert は再発しなかった。
+- RTX 3090 の DSpark 使用量は **7,602 MiB**、ロード後空きは **16,167 MiB（約 15.8 GiB）**。目標としている通常業務向け 14 GiB 以上の空きは維持した。終了後は GPU 使用量がロード前の状態に戻った。
+
+### 12.3 実測結果
+| 検証 | 実測 | 判定・補足 |
+| :--- | :--- | :--- |
+| C=1 speculative decode | **22.740 tok/s**、64 tokens、draft accept **29/96（30.2%）** | 動作したが、130 tok/s 目標には未達。選択プロンプトでは投機による速度向上を確認できず。 |
+| C=2 slot 0 | **10.814 tok/s**、64 tokens | DSpark bypass 後の既存 M2 バッチ経路で完了。 |
+| C=2 slot 1 | **19.786 tok/s**、64 tokens | DSpark bypass 後の既存 M2 バッチ経路で完了。 |
+| C=2 同時実行 | 約 **6.29 s**、128 tokens、集約約 **20.4 tok/s** | dynamic bypass の切替を確認。遷移直前の in-flight draft 1 件は `0/1` 受理。 |
+| 品質ゲート | Top1 **95.31%**、CE-PPL diff **-0.230%**、KLD **0.061920**、long-gen **11/81（13.58%）** | PPL 条件は通過、KLD（上限 0.02）は不合格。 |
+
+同じ quantum prompt を使った過去の DSpark 無効 C=1 は **25.24 tok/s**。過去 C=2 は **9.26 / 16.79 tok/s**（`N_gpu=224`）だった。今回の `N_gpu=240` 実測とは条件が完全一致しないが、今回の C=1 DSpark で速度向上は見られていない。初期の mirror 形式による試行では C=1 **10.40 tok/s**、C=2 **14.27 / 16.69 tok/s**、KLD **0.076954** だったため、現行の split-view 修正は機能・品質とも改善している。
+
+### 12.4 到達点と次の作業
+- **確認できたこと**: 3090 への DSpark 専用ロード、300K KV を保持した C=1 speculative request、C=2 時の新規 draft bypass、M2 `output_split=1` 維持、14 GiB 以上の VRAM 余裕。
+- **未達**: 単独 130〜160+ tok/s と KLD 品質ゲート。Milestone 4 は未完了で、コミット・プッシュは行っていない。
+- 次は投機 verifier の層別時間と accept-length を測り、遅さがドラフター、候補受理率、または target の多候補検証のどこにあるか分けて調べる。多候補検証を M2 custom forward に接続する場合も、既存の Prefill/Decode ガードと KV 更新意味論を維持して設計する。以前の単純なガード解除は再利用しない。
+
+---
+
+## 13. DSV4 rollback 経路のコード監査と verifier 接続候補（2026-11-30、ビルドのみ）
+
+### 13.1 既存汎用経路との照合
+- `llama-kv-cache-dsv4.cpp` が speculative verifier 用に `state_restore_*` / `state_snapshot_*` を含む既存 `comp_plan` を生成し、`models/deepseek41.cpp` は **restore → 現在 batch の状態計算 → snapshot → persist** の順で適用している。
+- 既存 custom forward は同じ `comp_plan` の write/read/persist を使っていた一方、restore/snapshot を CUDA 側へ渡していなかった。これが過去の単純ガード解除試行（5.1 tok/s、8/159 受理）に影響した可能性があるが、因果関係は実機 A/B 前なので未確定。
+
+### 13.2 最小接続候補
+- `server_batch` から `llama_ubatch` まで投機 verifier のトークン印を伝え、**全行が明示的にマークされた単一系列の verifier batch** だけを custom forward へ通すようにした。通常の短い prefill は従来どおり汎用経路に残し、M2 の `n_seq_tokens == 1` 経路も維持する。
+- 独自の状態 index planner は追加せず、既存 `get_csa_plan()` / `get_hca_plan()` が生成した restore/snapshot/persist index を使用。CUDA 側は既存 graph 内で restore → snapshot → persist を同順に実行する。
+- `cmake --build third_party/llama.cpp/build --target llama-server -j 2` は成功。`llama-server --version` は CUDA runtime library path を設定して起動できた。`git diff --check` も通過。
+- C=1 の実機スクリプトに `[DS41-SPEC-CUSTOM]` の確認を加え、カスタム verifier が成功した実行だけを検出するようにした。ログ印の追加後も `llama-server` の再ビルド、スクリプトの `bash -n`、両リポジトリの `git diff --check` は通過。
+- **このセッションからの実機検証は未実施**。実行環境の `/proc/driver/nvidia/version` と GPU 情報にはドライバー `595.99.02` と A6000×2・RTX 3090 が見える一方、`/dev/nvidia*` が存在せず `nvidia-smi` はドライバーに接続できなかった。ホストのドライバー故障とは断定できず、この実行サンドボックスに CUDA デバイスノードが公開されていない状態とみられる。従って速度・受理率・品質は未判定。接続候補のコードは llama.cpp 側コミット `2e1471d` に記録済み。
+
+### 13.3 次の実機確認
+- `scripts/test_milestone4_dspark.sh` を CUDA デバイスノードが利用できる環境で実行し、C=1 の speculative request が `[DS41-SPEC-CUSTOM]` を出して custom verifier を通ること、C=2 の M2 経路・KV 整合が変化しないことをログで確認する。
+- 同一プロンプト・`N_gpu=240`・同一 KV 構成で DSpark ON/OFF を比較し、速度だけでなく候補 accept-length、Greedy、PPL、KLD を評価する。これらが通るまでは Milestone 4 を未完了のままとする。
+
+### 13.4 GPU 実機に接続する手順（ホストの認識確認済み）
+
+- Codex の管理対象セッションは `struct-neumann` 上で動作しているが、`/dev/nvidia0` などの GPU デバイスノードが見えず、`nvidia-smi -L` はドライバーに接続できなかった。サンドボックス外で同コマンドを実行する要求も `sandbox_approval: false` によって自動拒否された。
+- 2026-11-30、`struct-neumann` の通常の端末で `nvidia-smi -L` が成功した。GPU 0 と 1 は RTX A6000、GPU 2 は RTX 3090。直後に Codex の管理対象セッションで同じコマンドを再実行したが、`/dev/nvidia0`、`/dev/nvidiactl`、`/dev/nvidia-uvm` は引き続き見えなかった。
+- Codex が実機で作業を続ける場合は、そのホスト上で GPU を利用できる権限のローカルセッションを開き、セッション内でも `nvidia-smi -L` を確認する。Codex CLI が導入済みで、実行元の設定で許可されている場合は、リポジトリルートで `codex --sandbox danger-full-access` を使って起動できる。
+- GPU が見えるセッションで `free -h` と `pgrep -a -x llama-server`、`pgrep -a -x llama-cli` を確認する。別のモデル実行がなく、空きメモリを満たせば、リポジトリルートで `bash scripts/test_milestone4_dspark.sh` を実行する。スクリプトはロード前に利用可能 RAM 10 GiB と GPU 2 の空き 22 GiB を確認する。
+- 実行後は起動経路、`llama.cpp` のコミット、`[DS41-SPEC-CUSTOM]` の有無、速度、受理率、品質判定を追記する。ここに記載した手順での GPU 起動は現時点で未確認。
+
+### 13.5 別ハーネスでの実機起動記録との照合
+
+2026-11-30 00:31:32 JST の会話で、別のローカル実行経路から GPU を認識し、`scripts/test_milestone4_dspark.sh` を起動したとの報告がある。時刻・構成・RAM 上限が一致する初回ログは `logs/milestone4_server_20261129T153119Z.log`（00:31:19 JST 開始）。この実行は CPU MoE の Q4_0 再量子化に 106.79 GiB を見積もり、95.00 GiB の上限でモデルロードを停止した。後続の 02:00 JST 開始の実測は §12 に記録。会話および保存済みのサーバーログからは、ホストでシェルを起動したツールの名前までは確認できていない。

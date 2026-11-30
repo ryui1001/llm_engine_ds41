@@ -45,8 +45,9 @@
 - [ ] キャッシュミス時 Prefill **1,000+ tok/s** & 品質ゲート PASS 達成
 
 ### Milestone 4: DSpark 統合（RTX 3090 専任・単独 130〜160+ tok/s）
-- [ ] 動的バイパス制御実装（C=1 時は RTX 3090 上の DSpark `Q8_0` ~8 GB を ON、C=2 時は自動 OFF でバッチ 2 カスタムフォワードへ切替）
-- [ ] RTX 3090 空き VRAM 14 GB 以上維持（MoE 配置禁止）＋ 単独 Decode **130〜160+ tok/s** & 品質ゲート PASS 達成
+- [x] 動的バイパス制御を実装・実機確認（C=1 は DSpark `Q8_0` を ON、C=2 は新規 draft を自動 bypass して既存 M2 バッチ forward へ切替。切替前に開始した in-flight draft 1 件は境界をまたぐ場合あり）
+- [x] RTX 3090 に DSpark のみを配置し、空き VRAM **16,167 MiB** を維持（MoE/KV 配置なし、14 GiB 以上を確保）
+- [ ] 単独 Decode **130〜160+ tok/s** と品質ゲート PASS（初回実機: 22.740 tok/s、KLD 0.061920 > 0.02 のため未達。verifier 接続候補を実装・ビルド済みだが、GPU が見える実行環境での A/B・品質確認待ち。詳細は [`benchmarks/log.md`](benchmarks/log.md) §12–13）
 
 ### Milestone 5: 常駐サーバー仕上げ（本番移行ゲート）
 - [ ] CPU Mailbox ワーカーのハイブリッド待機化（生成中のみ短時間スピン、無通信数 ms で futex / condvar スリープへ移行しアイドル時 CPU 負荷ゼロ化）
