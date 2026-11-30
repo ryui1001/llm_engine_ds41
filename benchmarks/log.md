@@ -414,7 +414,7 @@ Milestone 2 完了後、Step 4-3b 定常計測の一部数値（`28.82 tok/s`, `
 - 独自の状態 index planner は追加せず、既存 `get_csa_plan()` / `get_hca_plan()` が生成した restore/snapshot/persist index を使用。CUDA 側は既存 graph 内で restore → snapshot → persist を同順に実行する。
 - `cmake --build third_party/llama.cpp/build --target llama-server -j 2` は成功。`llama-server --version` は CUDA runtime library path を設定して起動できた。`git diff --check` も通過。
 - C=1 の実機スクリプトに `[DS41-SPEC-CUSTOM]` の確認を加え、カスタム verifier が成功した実行だけを検出するようにした。ログ印の追加後も `llama-server` の再ビルド、スクリプトの `bash -n`、両リポジトリの `git diff --check` は通過。
-- **このセッションからの実機検証は未実施**。実行環境の `/proc/driver/nvidia/version` と GPU 情報にはドライバー `595.99.02` と A6000×2・RTX 3090 が見える一方、`/dev/nvidia*` が存在せず `nvidia-smi` はドライバーに接続できなかった。ホストのドライバー故障とは断定できず、この実行サンドボックスに CUDA デバイスノードが公開されていない状態とみられる。従って速度・受理率・品質は未判定。接続候補のコードは llama.cpp 側コミット `2e1471d` に記録済み。
+- **このセッションからの実機検証は未実施**。実行環境の `/proc/driver/nvidia/version` と GPU 情報にはドライバー `595.99.02` と A6000×2・RTX 3090 が見える一方、`/dev/nvidia*` が存在せず `nvidia-smi` はドライバーに接続できなかった。ホストのドライバー故障とは断定できず、この実行サンドボックスに CUDA デバイスノードが公開されていない状態とみられる。従って速度・受理率・品質は未判定。接続候補のコードは llama.cpp 側コミット `2e1471d` に記録済み。復元用パッチは [`patches/step4_4_dspark_verifier_connection.patch`](../patches/step4_4_dspark_verifier_connection.patch)（`18de324` からの差分）で、`patches/milestone2_batch_300k_kv.patch` の後に適用する。
 
 ### 13.3 次の実機確認
 - `scripts/test_milestone4_dspark.sh` を CUDA デバイスノードが利用できる環境で実行し、C=1 の speculative request が `[DS41-SPEC-CUSTOM]` を出して custom verifier を通ること、C=2 の M2 経路・KV 整合が変化しないことをログで確認する。

@@ -1,0 +1,718 @@
+diff --git a/common/common.cpp b/common/common.cpp
+index b009d46..25a5642 100644
+--- a/common/common.cpp
++++ b/common/common.cpp
+@@ -2342,6 +2342,9 @@ llama_batch_ext * common_batch::get_sub_batch(int32_t off, int32_t n) {
+         if (t.decision_group != 0 && !llama_batch_ext_set_decision_group(res, idx, t.decision_group)) {
+             GGML_ABORT("%s: failed to set the decision group of the entry at index %d\n", __func__, i);
+         }
++        if (t.ds41_speculative && !llama_batch_ext_set_ds41_speculative(res, idx, true)) {
++            GGML_ABORT("%s: failed to mark DS41 speculative entry at index %d\n", __func__, i);
++        }
+     }
+ 
+     return res;
+diff --git a/common/common.h b/common/common.h
+index 22724e8..36e2106 100644
+--- a/common/common.h
++++ b/common/common.h
+@@ -1123,6 +1123,7 @@ struct common_batch {
+         std::vector<llama_seq_id> seq_ids_extra; // see add_seq()
+         int32_t      decision_order = 0; // see llama_batch_ext_set_decision_order()
+         int32_t      decision_group = 0; // see llama_batch_ext_set_decision_group()
++        bool         ds41_speculative = false; // DS41-only DFlash verifier marker
+         int32_t      embd_row = -1; // see add_embd_row(), -1 if none
+         int32_t      state_row = -1; // see set_embd_state_row(), -1 if none
+     };
+diff --git a/ggml/src/ggml-backend-meta.cpp b/ggml/src/ggml-backend-meta.cpp
+index 1f54c53..d668529 100644
+--- a/ggml/src/ggml-backend-meta.cpp
++++ b/ggml/src/ggml-backend-meta.cpp
+@@ -1717,6 +1717,30 @@ static void ggml_backend_meta_buffer_get_tensor(ggml_backend_buffer_t buffer, co
+         case GGML_BACKEND_SPLIT_AXIS_0:
+         case GGML_BACKEND_SPLIT_AXIS_1:
+         case GGML_BACKEND_SPLIT_AXIS_2: {
++            // A one-row view can retain its parent batch stride in nb[1].
++            // DFlash reads one F32 vocabulary row from a batched, axis-0-split
++            // result tensor; gather that logical row from each shard instead
++            // of requiring the read size to equal the parent stride.
++            if (split_state.axis == GGML_BACKEND_SPLIT_AXIS_0 &&
++                    tensor->view_src != nullptr &&
++                    tensor->type == GGML_TYPE_F32 &&
++                    tensor->ne[1] == 1 &&
++                    offset == 0) {
++                const size_t row_size = ggml_row_size(tensor->type, tensor->ne[0]);
++                if (size == row_size && tensor->nb[1] > row_size) {
++                    size_t data_offset = 0;
++                    for (size_t j = 0; j < n_bufs; j++) {
++                        const ggml_tensor * simple_tensor = ggml_backend_meta_buffer_simple_tensor(tensor, j);
++                        GGML_ASSERT(simple_tensor != nullptr && simple_tensor->type == GGML_TYPE_F32);
++                        const size_t simple_row_size = ggml_row_size(simple_tensor->type, simple_tensor->ne[0]);
++                        ggml_backend_tensor_get(simple_tensor, (char *) data + data_offset, 0, simple_row_size);
++                        data_offset += simple_row_size;
++                    }
++                    GGML_ASSERT(data_offset == row_size);
++                    return;
++                }
++            }
++
+             // Exploit that tensors are contiguous to splice it with simple tensors as "chunks".
+             const size_t chunk_size_full = tensor->nb[split_state.axis + 1];
+             GGML_ASSERT(offset % chunk_size_full == 0);
+diff --git a/ggml/src/ggml-cuda/ds41-forward.cu b/ggml/src/ggml-cuda/ds41-forward.cu
+index 86a8e36..42bdf66 100644
+--- a/ggml/src/ggml-cuda/ds41-forward.cu
++++ b/ggml/src/ggml-cuda/ds41-forward.cu
+@@ -1602,8 +1602,71 @@ __global__ void ds41_comp_state_persist_kernel(
+     const int32_t s = psrc[k];
+     const int32_t d = pdst[k];
+     reinterpret_cast<float *>(state_kv_base + (size_t) d * state_kv_nb1)[c] = cur_kv[(size_t) s * 512 + c];
+-    if (cur_sc && state_sc_base) {
+-        reinterpret_cast<float *>(state_sc_base + (size_t) d * state_sc_nb1)[c] = cur_sc[(size_t) s * 512 + c];
++    if (state_sc_base) {
++        reinterpret_cast<float *>(state_sc_base + (size_t) d * state_sc_nb1)[c] = cur_sc ? cur_sc[(size_t) s * 512 + c] : 0.0f;
++    }
++}
++
++__global__ void ds41_comp_state_restore_kernel(
++    const int32_t * __restrict__ src_idxs,
++    const int32_t * __restrict__ dst_idxs,
++    uint8_t * __restrict__ state_kv_base,
++    size_t state_kv_nb1,
++    uint8_t * __restrict__ state_sc_base,
++    size_t state_sc_nb1,
++    int restore_n) {
++    const int idx = blockIdx.x * blockDim.x + threadIdx.x;
++    if (idx >= 512 * restore_n) return;
++    const int row = idx / 512;
++    const int c = idx - row * 512;
++    const int32_t src = src_idxs[row];
++    const int32_t dst = dst_idxs[row];
++    reinterpret_cast<float *>(state_kv_base + (size_t) dst * state_kv_nb1)[c] =
++            reinterpret_cast<const float *>(state_kv_base + (size_t) src * state_kv_nb1)[c];
++    if (state_sc_base) {
++        reinterpret_cast<float *>(state_sc_base + (size_t) dst * state_sc_nb1)[c] =
++                reinterpret_cast<const float *>(state_sc_base + (size_t) src * state_sc_nb1)[c];
++    }
++}
++
++__global__ void ds41_comp_state_snapshot_kernel(
++    const float * __restrict__ cur_kv,
++    const float * __restrict__ cur_sc,
++    const int32_t * __restrict__ src_idxs,
++    const int32_t * __restrict__ dst_idxs,
++    uint8_t * __restrict__ state_kv_base,
++    size_t state_kv_nb1,
++    uint8_t * __restrict__ state_sc_base,
++    size_t state_sc_nb1,
++    int64_t state_total_rows,
++    int nt,
++    int snapshot_n) {
++    const int idx = blockIdx.x * blockDim.x + threadIdx.x;
++    if (idx >= 512 * snapshot_n) return;
++    const int row = idx / 512;
++    const int c = idx - row * 512;
++    const int32_t src = src_idxs[row];
++    const int32_t dst = dst_idxs[row];
++
++    float kv_value;
++    float score_value = 0.0f;
++    if ((int64_t) src < state_total_rows) {
++        kv_value = reinterpret_cast<const float *>(state_kv_base + (size_t) src * state_kv_nb1)[c];
++        if (state_sc_base) {
++            score_value = reinterpret_cast<const float *>(state_sc_base + (size_t) src * state_sc_nb1)[c];
++        }
++    } else {
++        const int32_t cur_row = (int32_t) ((int64_t) src - state_total_rows);
++        if (cur_row >= nt) return;
++        kv_value = cur_kv[(size_t) cur_row * 512 + c];
++        if (cur_sc) {
++            score_value = cur_sc[(size_t) cur_row * 512 + c];
++        }
++    }
++
++    reinterpret_cast<float *>(state_kv_base + (size_t) dst * state_kv_nb1)[c] = kv_value;
++    if (state_sc_base) {
++        reinterpret_cast<float *>(state_sc_base + (size_t) dst * state_sc_nb1)[c] = score_value;
+     }
+ }
+ 
+@@ -1624,7 +1687,8 @@ __global__ void ds41_pack_comp_row_idxs_f16_kernel(
+     dst[c] = __float2half(c < 512 ? comp[(size_t) b * 512 + c] : ik[(size_t) b * 128 + (c - 512)]);
+ }
+ 
+-using graph_key_t = std::tuple<int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, bool, size_t>;
++using graph_key_t = std::tuple<int32_t, int32_t, int32_t, int32_t, int32_t, int32_t,
++                               int32_t, int32_t, int32_t, int32_t, bool, size_t>;
+ 
+ struct cached_graph_pair {
+     cudaGraph_t     g[2]  = { nullptr, nullptr };
+@@ -1663,11 +1727,23 @@ struct ds41_engine_ctx {
+     int32_t * d_csa_ridxs[2]     = { nullptr, nullptr };
+     int32_t * d_csa_psrc[2]      = { nullptr, nullptr };
+     int32_t * d_csa_pdst[2]      = { nullptr, nullptr };
++    int32_t * d_csa_rsrc[2]      = { nullptr, nullptr };
++    int32_t * d_csa_rdst[2]      = { nullptr, nullptr };
++    int32_t * d_csa_ssrc[2]      = { nullptr, nullptr };
++    int32_t * d_csa_sdst[2]      = { nullptr, nullptr };
+     int32_t * d_hca_wpos[2]      = { nullptr, nullptr };
+     int64_t * d_hca_widxs[2]     = { nullptr, nullptr };
+     int32_t * d_hca_ridxs[2]     = { nullptr, nullptr };
+     int32_t * d_hca_psrc[2]      = { nullptr, nullptr };
+     int32_t * d_hca_pdst[2]      = { nullptr, nullptr };
++    int32_t * d_hca_rsrc[2]      = { nullptr, nullptr };
++    int32_t * d_hca_rdst[2]      = { nullptr, nullptr };
++    int32_t * d_hca_ssrc[2]      = { nullptr, nullptr };
++    int32_t * d_hca_sdst[2]      = { nullptr, nullptr };
++    int32_t csa_restore_cap = 0;
++    int32_t csa_snapshot_cap = 0;
++    int32_t hca_restore_cap = 0;
++    int32_t hca_snapshot_cap = 0;
+ 
+     size_t mask_cap_bytes = 32768 * MAX_BATCH * sizeof(half);
+     std::map<graph_key_t, cached_graph_pair> graph_cache;
+@@ -1861,7 +1937,19 @@ static void run_40_layers_rank(
+             const bool is_csa = (w.compress_ratio == 2);
+             const int32_t write_n   = is_csa ? inp.csa_write_n   : inp.hca_write_n;
+             const int32_t persist_n = is_csa ? inp.csa_persist_n : inp.hca_persist_n;
+-            if (write_n > 0 || persist_n > 0) {
++            const int32_t restore_n = is_csa ? inp.csa_restore_n : inp.hca_restore_n;
++            const int32_t snapshot_n = is_csa ? inp.csa_snapshot_n : inp.hca_snapshot_n;
++            if (write_n > 0 || persist_n > 0 || restore_n > 0 || snapshot_n > 0) {
++                int32_t * d_rsrc = is_csa ? eng->d_csa_rsrc[rank] : eng->d_hca_rsrc[rank];
++                int32_t * d_rdst = is_csa ? eng->d_csa_rdst[rank] : eng->d_hca_rdst[rank];
++                if (restore_n > 0) {
++                    ds41_comp_state_restore_kernel<<<(512 * restore_n + 255) / 256, 256, 0, stream>>>(
++                        d_rsrc, d_rdst,
++                        static_cast<uint8_t *>(kv.state_kv), kv.state_kv_nb1,
++                        static_cast<uint8_t *>(kv.state_score), kv.state_score_nb1,
++                        restore_n);
++                }
++
+                 float * d_skv = alloc.alloc<float>(512 * nt);
+                 {
+                     ggml_tensor t_w   = make_from_desc(rank, w.attn_comp_wkv);
+@@ -1932,6 +2020,16 @@ static void run_40_layers_rank(
+                         d_crope, d_ik, d_widxs, static_cast<uint8_t *>(kv.comp_k), kv.comp_k_nb1, write_n);
+                 }
+ 
++                if (snapshot_n > 0) {
++                    const int32_t * snapshot_src = is_csa ? eng->d_csa_ssrc[rank] : eng->d_hca_ssrc[rank];
++                    const int32_t * snapshot_dst = is_csa ? eng->d_csa_sdst[rank] : eng->d_hca_sdst[rank];
++                    ds41_comp_state_snapshot_kernel<<<(512 * snapshot_n + 255) / 256, 256, 0, stream>>>(
++                        d_skv, d_ssc, snapshot_src, snapshot_dst,
++                        static_cast<uint8_t *>(kv.state_kv), kv.state_kv_nb1,
++                        static_cast<uint8_t *>(kv.state_score), kv.state_score_nb1,
++                        kv.state_total_rows, nt, snapshot_n);
++                }
++
+                 if (persist_n > 0) {
+                     int32_t * d_psrc = is_csa ? eng->d_csa_psrc[rank] : eng->d_hca_psrc[rank];
+                     int32_t * d_pdst = is_csa ? eng->d_csa_pdst[rank] : eng->d_hca_pdst[rank];
+@@ -2341,6 +2439,25 @@ struct ds41_engine_ctx * ds41_engine_create(
+         return nullptr;
+     }
+ 
++    for (int il = 0; il < 40; ++il) {
++        for (int r = 0; r < 2; ++r) {
++            const auto & w = eng->desc.layers[il][r];
++            const auto & kv = eng->desc.kv[il][r];
++            if (!w.is_kv_src || kv.state_kv == nullptr || kv.state_n_rows <= 0) {
++                continue;
++            }
++            const int32_t restore_cap = (int32_t) kv.state_n_rows;
++            const int32_t snapshot_cap = (int32_t) std::max<int64_t>(0, kv.state_total_rows - kv.state_n_rows);
++            if (w.compress_ratio == 2) {
++                eng->csa_restore_cap = std::max(eng->csa_restore_cap, restore_cap);
++                eng->csa_snapshot_cap = std::max(eng->csa_snapshot_cap, snapshot_cap);
++            } else if (w.compress_ratio == 1) {
++                eng->hca_restore_cap = std::max(eng->hca_restore_cap, restore_cap);
++                eng->hca_snapshot_cap = std::max(eng->hca_snapshot_cap, snapshot_cap);
++            }
++        }
++    }
++
+     for (int r = 0; r < 2; ++r) {
+         CUDA_CHECK(cudaSetDevice(eng->cuda_ctx[r]->device));
+         CUDA_CHECK(cudaMalloc(&eng->d_inpL[r],         ds41_engine_ctx::MAX_BATCH * DS41_HC_DIM * sizeof(float)));
+@@ -2361,11 +2478,19 @@ struct ds41_engine_ctx * ds41_engine_create(
+         CUDA_CHECK(cudaMalloc(&eng->d_csa_ridxs[r],    64 * sizeof(int32_t)));
+         CUDA_CHECK(cudaMalloc(&eng->d_csa_psrc[r],     32 * sizeof(int32_t)));
+         CUDA_CHECK(cudaMalloc(&eng->d_csa_pdst[r],     32 * sizeof(int32_t)));
++        CUDA_CHECK(cudaMalloc(&eng->d_csa_rsrc[r],     std::max(eng->csa_restore_cap, 1) * sizeof(int32_t)));
++        CUDA_CHECK(cudaMalloc(&eng->d_csa_rdst[r],     std::max(eng->csa_restore_cap, 1) * sizeof(int32_t)));
++        CUDA_CHECK(cudaMalloc(&eng->d_csa_ssrc[r],     std::max(eng->csa_snapshot_cap, 1) * sizeof(int32_t)));
++        CUDA_CHECK(cudaMalloc(&eng->d_csa_sdst[r],     std::max(eng->csa_snapshot_cap, 1) * sizeof(int32_t)));
+         CUDA_CHECK(cudaMalloc(&eng->d_hca_wpos[r],     32 * sizeof(int32_t)));
+         CUDA_CHECK(cudaMalloc(&eng->d_hca_widxs[r],    32 * sizeof(int64_t)));
+         CUDA_CHECK(cudaMalloc(&eng->d_hca_ridxs[r],    64 * sizeof(int32_t)));
+         CUDA_CHECK(cudaMalloc(&eng->d_hca_psrc[r],     32 * sizeof(int32_t)));
+         CUDA_CHECK(cudaMalloc(&eng->d_hca_pdst[r],     32 * sizeof(int32_t)));
++        CUDA_CHECK(cudaMalloc(&eng->d_hca_rsrc[r],     std::max(eng->hca_restore_cap, 1) * sizeof(int32_t)));
++        CUDA_CHECK(cudaMalloc(&eng->d_hca_rdst[r],     std::max(eng->hca_restore_cap, 1) * sizeof(int32_t)));
++        CUDA_CHECK(cudaMalloc(&eng->d_hca_ssrc[r],     std::max(eng->hca_snapshot_cap, 1) * sizeof(int32_t)));
++        CUDA_CHECK(cudaMalloc(&eng->d_hca_sdst[r],     std::max(eng->hca_snapshot_cap, 1) * sizeof(int32_t)));
+ 
+         for (int il = 0; il < 40; ++il) {
+             auto & lw = eng->desc.layers[il][r];
+@@ -2406,11 +2531,19 @@ void ds41_engine_destroy(struct ds41_engine_ctx * eng) {
+         cudaFree(eng->d_csa_ridxs[r]);
+         cudaFree(eng->d_csa_psrc[r]);
+         cudaFree(eng->d_csa_pdst[r]);
++        cudaFree(eng->d_csa_rsrc[r]);
++        cudaFree(eng->d_csa_rdst[r]);
++        cudaFree(eng->d_csa_ssrc[r]);
++        cudaFree(eng->d_csa_sdst[r]);
+         cudaFree(eng->d_hca_wpos[r]);
+         cudaFree(eng->d_hca_widxs[r]);
+         cudaFree(eng->d_hca_ridxs[r]);
+         cudaFree(eng->d_hca_psrc[r]);
+         cudaFree(eng->d_hca_pdst[r]);
++        cudaFree(eng->d_hca_rsrc[r]);
++        cudaFree(eng->d_hca_rdst[r]);
++        cudaFree(eng->d_hca_ssrc[r]);
++        cudaFree(eng->d_hca_sdst[r]);
+     }
+     ds41_p2p_ar_free(eng->ar_ctx);
+     delete eng;
+@@ -2423,6 +2556,45 @@ bool ds41_engine_forward(
+ 
+     const int32_t nt = inp.nt;
+     if (nt <= 0 || nt > ds41_engine_ctx::MAX_BATCH) return false;
++    if (inp.csa_restore_n > eng->csa_restore_cap || inp.csa_snapshot_n > eng->csa_snapshot_cap ||
++            inp.hca_restore_n > eng->hca_restore_cap || inp.hca_snapshot_n > eng->hca_snapshot_cap) {
++        return false;
++    }
++    const auto valid_state_plan = [nt](
++            int32_t base_rows,
++            int32_t snapshot_rows,
++            int32_t persist_n, const int32_t * persist_src, const int32_t * persist_dst,
++            int32_t restore_n, const int32_t * restore_src, const int32_t * restore_dst,
++            int32_t snapshot_n, const int32_t * snapshot_src, const int32_t * snapshot_dst) {
++        const int64_t total_rows = (int64_t) base_rows + snapshot_rows;
++        if (persist_n < 0 || restore_n < 0 || snapshot_n < 0 ||
++                (persist_n > 0 && (!persist_src || !persist_dst)) ||
++                (restore_n > 0 && (!restore_src || !restore_dst)) ||
++                (snapshot_n > 0 && (!snapshot_src || !snapshot_dst))) {
++            return false;
++        }
++        for (int32_t i = 0; i < persist_n; ++i) {
++            if (persist_src[i] < 0 || persist_src[i] >= nt || persist_dst[i] < 0 || persist_dst[i] >= base_rows) return false;
++        }
++        for (int32_t i = 0; i < restore_n; ++i) {
++            if (restore_src[i] < 0 || restore_dst[i] < 0 || restore_src[i] >= total_rows || restore_dst[i] >= base_rows) return false;
++        }
++        for (int32_t i = 0; i < snapshot_n; ++i) {
++            if (snapshot_src[i] < 0 || snapshot_dst[i] < 0 ||
++                    (int64_t) snapshot_src[i] >= total_rows + nt || snapshot_dst[i] >= total_rows) return false;
++        }
++        return true;
++    };
++    if (!valid_state_plan(eng->csa_restore_cap, eng->csa_snapshot_cap,
++                inp.csa_persist_n, inp.csa_persist_src, inp.csa_persist_dst,
++                inp.csa_restore_n, inp.csa_restore_src, inp.csa_restore_dst,
++                inp.csa_snapshot_n, inp.csa_snapshot_src, inp.csa_snapshot_dst) ||
++        !valid_state_plan(eng->hca_restore_cap, eng->hca_snapshot_cap,
++                inp.hca_persist_n, inp.hca_persist_src, inp.hca_persist_dst,
++                inp.hca_restore_n, inp.hca_restore_src, inp.hca_restore_dst,
++                inp.hca_snapshot_n, inp.hca_snapshot_src, inp.hca_snapshot_dst)) {
++        return false;
++    }
+ 
+     static const bool do_prof = []() {
+         const char * p = std::getenv("DS41_CUSTOM_PROFILE");
+@@ -2463,6 +2635,14 @@ bool ds41_engine_forward(
+             CUDA_CHECK(cudaMemcpyAsync(eng->d_csa_psrc[r], inp.csa_persist_src, inp.csa_persist_n * sizeof(int32_t), cudaMemcpyHostToDevice, s));
+             CUDA_CHECK(cudaMemcpyAsync(eng->d_csa_pdst[r], inp.csa_persist_dst, inp.csa_persist_n * sizeof(int32_t), cudaMemcpyHostToDevice, s));
+         }
++        if (inp.csa_restore_n > 0) {
++            CUDA_CHECK(cudaMemcpyAsync(eng->d_csa_rsrc[r], inp.csa_restore_src, inp.csa_restore_n * sizeof(int32_t), cudaMemcpyHostToDevice, s));
++            CUDA_CHECK(cudaMemcpyAsync(eng->d_csa_rdst[r], inp.csa_restore_dst, inp.csa_restore_n * sizeof(int32_t), cudaMemcpyHostToDevice, s));
++        }
++        if (inp.csa_snapshot_n > 0) {
++            CUDA_CHECK(cudaMemcpyAsync(eng->d_csa_ssrc[r], inp.csa_snapshot_src, inp.csa_snapshot_n * sizeof(int32_t), cudaMemcpyHostToDevice, s));
++            CUDA_CHECK(cudaMemcpyAsync(eng->d_csa_sdst[r], inp.csa_snapshot_dst, inp.csa_snapshot_n * sizeof(int32_t), cudaMemcpyHostToDevice, s));
++        }
+         if (inp.hca_write_n > 0) {
+             CUDA_CHECK(cudaMemcpyAsync(eng->d_hca_wpos[r],  inp.hca_write_pos,  inp.hca_write_n * sizeof(int32_t), cudaMemcpyHostToDevice, s));
+             CUDA_CHECK(cudaMemcpyAsync(eng->d_hca_widxs[r], inp.hca_write_idxs, inp.hca_write_n * sizeof(int64_t), cudaMemcpyHostToDevice, s));
+@@ -2472,6 +2652,14 @@ bool ds41_engine_forward(
+             CUDA_CHECK(cudaMemcpyAsync(eng->d_hca_psrc[r], inp.hca_persist_src, inp.hca_persist_n * sizeof(int32_t), cudaMemcpyHostToDevice, s));
+             CUDA_CHECK(cudaMemcpyAsync(eng->d_hca_pdst[r], inp.hca_persist_dst, inp.hca_persist_n * sizeof(int32_t), cudaMemcpyHostToDevice, s));
+         }
++        if (inp.hca_restore_n > 0) {
++            CUDA_CHECK(cudaMemcpyAsync(eng->d_hca_rsrc[r], inp.hca_restore_src, inp.hca_restore_n * sizeof(int32_t), cudaMemcpyHostToDevice, s));
++            CUDA_CHECK(cudaMemcpyAsync(eng->d_hca_rdst[r], inp.hca_restore_dst, inp.hca_restore_n * sizeof(int32_t), cudaMemcpyHostToDevice, s));
++        }
++        if (inp.hca_snapshot_n > 0) {
++            CUDA_CHECK(cudaMemcpyAsync(eng->d_hca_ssrc[r], inp.hca_snapshot_src, inp.hca_snapshot_n * sizeof(int32_t), cudaMemcpyHostToDevice, s));
++            CUDA_CHECK(cudaMemcpyAsync(eng->d_hca_sdst[r], inp.hca_snapshot_dst, inp.hca_snapshot_n * sizeof(int32_t), cudaMemcpyHostToDevice, s));
++        }
+     }
+ 
+     auto t_h2d = do_prof ? clk::now() : clk::time_point{};
+@@ -2482,6 +2670,8 @@ bool ds41_engine_forward(
+             nt, inp.n_kv_raw, inp.n_comp_csa, inp.n_comp_hca,
+             (inp.csa_write_n << 8) | inp.csa_persist_n,
+             (inp.hca_write_n << 8) | inp.hca_persist_n,
++            inp.csa_restore_n, inp.csa_snapshot_n,
++            inp.hca_restore_n, inp.hca_snapshot_n,
+             inp.skip_cpu_moe,
+             inp.raw_k_offs
+         };
+diff --git a/ggml/src/ggml-cuda/ds41-forward.cuh b/ggml/src/ggml-cuda/ds41-forward.cuh
+index 61072b5..c34a713 100644
+--- a/ggml/src/ggml-cuda/ds41-forward.cuh
++++ b/ggml/src/ggml-cuda/ds41-forward.cuh
+@@ -150,6 +150,7 @@ struct ds41_engine_kv_layer {
+     void * state_kv    = nullptr;   // dsv4_{csa,hca}_state_kv
+     void * state_score = nullptr;   // dsv4_{csa,hca}_state_score
+     int64_t state_n_rows = 0;
++    int64_t state_total_rows = 0;   // all base + recurrent rollback planes
+     size_t state_kv_nb1 = 0;
+     size_t state_score_nb1 = 0;
+ };
+@@ -205,6 +206,12 @@ struct ds41_engine_step_input {
+     int32_t csa_persist_n = 0;
+     const int32_t * csa_persist_src = nullptr;
+     const int32_t * csa_persist_dst = nullptr;
++    int32_t csa_restore_n = 0;
++    const int32_t * csa_restore_src = nullptr;
++    const int32_t * csa_restore_dst = nullptr;
++    int32_t csa_snapshot_n = 0;
++    const int32_t * csa_snapshot_src = nullptr;
++    const int32_t * csa_snapshot_dst = nullptr;
+ 
+     int32_t hca_write_n = 0;
+     const int32_t * hca_write_pos = nullptr;
+@@ -213,6 +220,12 @@ struct ds41_engine_step_input {
+     int32_t hca_persist_n = 0;
+     const int32_t * hca_persist_src = nullptr;
+     const int32_t * hca_persist_dst = nullptr;
++    int32_t hca_restore_n = 0;
++    const int32_t * hca_restore_src = nullptr;
++    const int32_t * hca_restore_dst = nullptr;
++    int32_t hca_snapshot_n = 0;
++    const int32_t * hca_snapshot_src = nullptr;
++    const int32_t * hca_snapshot_dst = nullptr;
+ };
+ 
+ struct ds41_engine_ctx;
+diff --git a/src/ds41-custom-engine.cpp b/src/ds41-custom-engine.cpp
+index 8a183d7..3e6930c 100644
+--- a/src/ds41-custom-engine.cpp
++++ b/src/ds41-custom-engine.cpp
+@@ -309,6 +309,7 @@ bool ds41_custom_engine::init(
+                 desc.kv[il][r].state_score     = ssc_s->data;
+                 desc.kv[il][r].state_score_nb1 = ssc_s->nb[1];
+                 desc.kv[il][r].state_n_rows    = comp_state->get_n_rows();
++                desc.kv[il][r].state_total_rows = (int64_t) comp_state->get_n_rows() * (1 + comp_state->get_n_rs_seq());
+                 if (r == 0) {
+                     if (is_csa && pimpl_->csa_k_nb2 == 0) {
+                         pimpl_->csa_k_nb2 = ck_s->nb[2];
+@@ -351,7 +352,20 @@ bool ds41_custom_engine::step(
+     const llama_kv_cache_dsv4_context * mctx,
+     float * logits_out) {
+ 
+-    if (!ready_ || !ubatch.token || ubatch.n_tokens <= 0 || ubatch.n_tokens > 8 || ubatch.n_seq_tokens != 1) {
++    bool ds41_speculative_ubatch = ubatch.ds41_speculative != nullptr &&
++            ubatch.n_seq_tokens > 1 &&
++            ubatch.n_tokens == ubatch.n_seq_tokens &&
++            ubatch.n_seqs_unq == 1;
++    if (ds41_speculative_ubatch) {
++        for (uint32_t i = 0; i < ubatch.n_tokens; ++i) {
++            ds41_speculative_ubatch = ds41_speculative_ubatch &&
++                    ubatch.ds41_speculative[i] != 0 &&
++                    ubatch.n_seq_id[i] == 1 &&
++                    ubatch.seq_id[i][0] == ubatch.seq_id_unq[0];
++        }
++    }
++    if (!ready_ || !ubatch.token || ubatch.n_tokens <= 0 || ubatch.n_tokens > 8 ||
++            (ubatch.n_seq_tokens != 1 && !ds41_speculative_ubatch)) {
+         return false;
+     }
+ 
+@@ -514,6 +528,12 @@ bool ds41_custom_engine::step(
+     inp.csa_persist_n  = (int32_t) csa_plan.state_persist_src_idxs.size();
+     inp.csa_persist_src= csa_plan.state_persist_src_idxs.data();
+     inp.csa_persist_dst= csa_plan.state_persist_dst_idxs.data();
++    inp.csa_restore_n   = (int32_t) csa_plan.state_restore_src_idxs.size();
++    inp.csa_restore_src = csa_plan.state_restore_src_idxs.data();
++    inp.csa_restore_dst = csa_plan.state_restore_dst_idxs.data();
++    inp.csa_snapshot_n   = (int32_t) csa_plan.state_snapshot_src_idxs.size();
++    inp.csa_snapshot_src = csa_plan.state_snapshot_src_idxs.data();
++    inp.csa_snapshot_dst = csa_plan.state_snapshot_dst_idxs.data();
+ 
+     inp.hca_write_n    = (int32_t) hca_plan.state_write_idxs.size();
+     inp.hca_write_pos  = hca_plan.state_write_pos.data();
+@@ -522,8 +542,22 @@ bool ds41_custom_engine::step(
+     inp.hca_persist_n  = (int32_t) hca_plan.state_persist_src_idxs.size();
+     inp.hca_persist_src= hca_plan.state_persist_src_idxs.data();
+     inp.hca_persist_dst= hca_plan.state_persist_dst_idxs.data();
++    inp.hca_restore_n   = (int32_t) hca_plan.state_restore_src_idxs.size();
++    inp.hca_restore_src = hca_plan.state_restore_src_idxs.data();
++    inp.hca_restore_dst = hca_plan.state_restore_dst_idxs.data();
++    inp.hca_snapshot_n   = (int32_t) hca_plan.state_snapshot_src_idxs.size();
++    inp.hca_snapshot_src = hca_plan.state_snapshot_src_idxs.data();
++    inp.hca_snapshot_dst = hca_plan.state_snapshot_dst_idxs.data();
+ 
+     bool ok = ds41_engine_forward(pimpl_->eng, inp, logits_out);
++    if (ok && ds41_speculative_ubatch) {
++        static std::atomic<uint32_t> spec_custom_count{0};
++        const uint32_t count = spec_custom_count.fetch_add(1, std::memory_order_relaxed);
++        if (count < 4) {
++            fprintf(stderr, "[DS41-SPEC-CUSTOM] verifier forward=%u nt=%d seq=%d graph=%d\n",
++                    count + 1, nt, (int) ubatch.seq_id_unq[0], (int) inp.use_cuda_graph);
++        }
++    }
+     if (do_prof) {
+         auto t4 = clk::now();
+         auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+diff --git a/src/llama-batch.cpp b/src/llama-batch.cpp
+index 3391cb4..f114f88 100644
+--- a/src/llama-batch.cpp
++++ b/src/llama-batch.cpp
+@@ -263,6 +263,10 @@ bool llama_batch_allocr::init(
+             decision_group.resize(n_tok, 0);
+             decision_group[i] = batch_inp.tokens[i].decision_group;
+         }
++        if (batch_inp.tokens[i].ds41_speculative) {
++            ds41_speculative.resize(n_tok, 0);
++            ds41_speculative[i] = 1;
++        }
+     }
+ 
+     //
+@@ -558,6 +562,7 @@ llama_ubatch llama_batch_allocr::ubatch_reserve(uint32_t n_seq_tokens, uint32_t
+     udata->seq_id_unq.resize(0);
+     udata->seq_idx   .resize(LLAMA_MAX_SEQ, -1);
+     udata->output    .resize(n_tokens);
++    udata->ds41_speculative.clear();
+ 
+     for (uint32_t s = 0; s < n_seqs; ++s) {
+         udata->seq_idx[s] = s;
+@@ -894,6 +899,7 @@ void llama_batch_allocr::clear() {
+     output      .clear();
+     decision_order.clear();
+     decision_group.clear();
++    ds41_speculative.clear();
+ 
+     for (auto & cur : seq_pos) {
+         cur.clear();
+@@ -951,6 +957,7 @@ llama_ubatch llama_batch_allocr::ubatch_add(const std::vector<int32_t> & idxs, u
+     udata->type      .resize(mixed ? n_tokens : 0);
+     udata->decision_order.resize(decision_order.empty() ? 0 : n_tokens);
+     udata->decision_group.resize(decision_group.empty() ? 0 : n_tokens);
++    udata->ds41_speculative.resize(ds41_speculative.empty() ? 0 : n_tokens);
+ 
+     udata->batch_idxs = idxs;
+     udata->seq_id_data.reserve(n_tokens);
+@@ -995,6 +1002,9 @@ llama_ubatch llama_batch_allocr::ubatch_add(const std::vector<int32_t> & idxs, u
+         if (!decision_group.empty()) {
+             udata->decision_group[i] = decision_group[idxs[i]];
+         }
++        if (!ds41_speculative.empty()) {
++            udata->ds41_speculative[i] = ds41_speculative[idxs[i]];
++        }
+ 
+         for (int s = 0; s < udata->n_seq_id[i]; ++s) {
+             const llama_seq_id seq_id = batch.seq_id[idxs[i]][s];
+@@ -1044,6 +1054,7 @@ llama_ubatch llama_batch_allocr::ubatch_add(const std::vector<int32_t> & idxs, u
+         /*.decision_group =*/ udata->decision_group.empty() ? nullptr : udata->decision_group.data(),
+         /*.data         =*/ std::move(udata),
+     };
++    res.ds41_speculative = res.data->ds41_speculative.empty() ? nullptr : res.data->ds41_speculative.data();
+ 
+     if (debug > 0) {
+         LLAMA_LOG_DEBUG("%s: added ubatch to split:\n", __func__);
+@@ -1454,6 +1465,14 @@ bool llama_batch_ext::set_decision_group(int32_t idx, int32_t group) {
+     return true;
+ }
+ 
++bool llama_batch_ext::set_ds41_speculative(int32_t idx, bool value) {
++    if (idx < 0 || idx >= (int32_t) tokens.size()) {
++        return false;
++    }
++    tokens[idx].ds41_speculative = value;
++    return true;
++}
++
+ // llama_batch_ext C API
+ 
+ llama_batch_ext * llama_batch_ext_init(llama_context * ctx) {
+@@ -1541,6 +1560,10 @@ bool llama_batch_ext_set_decision_group(llama_batch_ext * batch, int32_t idx, in
+     return batch->set_decision_group(idx, group);
+ }
+ 
++bool llama_batch_ext_set_ds41_speculative(llama_batch_ext * batch, int32_t idx, bool value) {
++    return batch->set_ds41_speculative(idx, value);
++}
++
+ // llama_batch_compat
+ 
+ void llama_batch_compat::init(llama_batch_ext & dst, const llama_batch & batch_inp, size_t n_embd_row) {
+diff --git a/src/llama-batch.h b/src/llama-batch.h
+index e6f4be6..2656fcd 100644
+--- a/src/llama-batch.h
++++ b/src/llama-batch.h
+@@ -79,12 +79,14 @@ struct llama_ubatch {
+         std::vector<int32_t>        batch_idxs;  // original batch index for each token
+         std::vector<int32_t>        decision_order;
+         std::vector<int32_t>        decision_group;
++        std::vector<int8_t>         ds41_speculative;
+ 
+         std::vector<llama_seq_id> seq_id_data;
+     };
+ 
+     // the llama_ubatch pointers above point to this data if set. otherwise - point to external non-owning data
+     std::shared_ptr<data_t> data;
++    int8_t       *  ds41_speculative = nullptr; // [n_tokens], non-zero only for DS41 speculative verifier tokens
+ };
+ 
+ // crash if a mixed ubatch reaches code that expects only tokens or only embd
+@@ -124,6 +126,7 @@ struct llama_batch_ext {
+         bool         output = false; // TODO: have dedicated output flags
+         int32_t      decision_order = 0; // see llama_batch_ext_set_decision_order()
+         int32_t      decision_group = 0; // see llama_batch_ext_set_decision_group()
++        bool         ds41_speculative = false; // DS41-only: token belongs to a DFlash verifier batch
+         std::unordered_set<llama_seq_id> seq_ids;
+         std::array<llama_pos, GGML_MROPE_SECTIONS> pos = {0, 0, 0, 0};
+     };
+@@ -159,6 +162,7 @@ struct llama_batch_ext {
+     bool set_output(int32_t idx, bool output_last);
+     bool set_decision_order(int32_t idx, int32_t order);
+     bool set_decision_group(int32_t idx, int32_t group);
++    bool set_ds41_speculative(int32_t idx, bool value);
+ };
+ 
+ // a helper for sanitizing, fulfilling and splitting a batch
+@@ -246,6 +250,7 @@ private:
+     std::vector<int8_t>         output;
+     std::vector<int32_t>        decision_order; // empty if no entry has one
+     std::vector<int32_t>        decision_group; // empty if no entry has one
++    std::vector<int8_t>         ds41_speculative; // empty if no entry is speculative
+ 
+     using pos_set_t = std::set<llama_pos>;
+     using seq_cpl_t = std::vector<bool>;
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 3d3c71c..a562192 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -2373,6 +2373,19 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
+ 
+         ggml_status status;
+ 
++        bool ds41_speculative_ubatch = ubatch.ds41_speculative != nullptr &&
++                ubatch.n_seq_tokens > 1 &&
++                ubatch.n_tokens == ubatch.n_seq_tokens &&
++                ubatch.n_seqs_unq == 1;
++        if (ds41_speculative_ubatch) {
++            for (uint32_t i = 0; i < ubatch.n_tokens; ++i) {
++                ds41_speculative_ubatch = ds41_speculative_ubatch &&
++                        ubatch.ds41_speculative[i] != 0 &&
++                        ubatch.n_seq_id[i] == 1 &&
++                        ubatch.seq_id[i][0] == ubatch.seq_id_unq[0];
++            }
++        }
++
+         bool ds41_custom_done = false;
+         if (ds41_custom_forward_enabled() &&
+             model.arch == LLM_ARCH_DEEPSEEK41 &&
+@@ -2380,7 +2393,8 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
+             ctx_type_to_graph_type(cparams.ctx_type) == LLM_GRAPH_TYPE_DEFAULT &&
+             !cparams.embeddings && !cparams.embeddings_nextn &&
+             ubatch.token != nullptr && ubatch.n_tokens > 0 && ubatch.n_tokens <= 8 &&
+-            ubatch.n_seq_tokens == 1 && n_outputs == ubatch.n_tokens) {
++            (ubatch.n_seq_tokens == 1 || ds41_speculative_ubatch) &&
++            n_outputs == ubatch.n_tokens) {
+ 
+             if (!ds41_eng) {
+                 std::vector<ggml_backend_t> raw_backends;
+diff --git a/src/llama-ext.h b/src/llama-ext.h
+index a77b2f4..92dc96b 100644
+--- a/src/llama-ext.h
++++ b/src/llama-ext.h
+@@ -142,6 +142,8 @@ LLAMA_API bool llama_batch_ext_set_decision_order(struct llama_batch_ext * batch
+ // Questions packed after a shared state in one sequence, contexts without memory only
+ // 0 (default) is the state, k > 0 the k-th question; full attention layers hide other questions from a question
+ LLAMA_API bool llama_batch_ext_set_decision_group(struct llama_batch_ext * batch, int32_t idx, int32_t group);
++// Mark a token as part of a DS41 DFlash verifier batch. This metadata is ignored by other models.
++LLAMA_API bool llama_batch_ext_set_ds41_speculative(struct llama_batch_ext * batch, int32_t idx, bool value);
+ 
+ // Label of option i of a decision model ("<arch>.decision.labels"), nullptr past the last one
+ LLAMA_API const char * llama_model_decision_label(const struct llama_model * model, uint32_t i);
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index a904026..ef745d9 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -160,6 +160,7 @@ struct server_batch {
+         bool is_prompt; // for stats tracking
+         int32_t decision_order = 0;
+         int32_t decision_group = 0;
++        bool ds41_speculative = false;
+         int32_t i_embd = -1; // row in embd, -1 if this is a token
+     };
+     std::vector<token> tokens;
+@@ -260,6 +261,7 @@ struct server_batch {
+             }
+             view.tokens.back().decision_order = t.decision_order;
+             view.tokens.back().decision_group = t.decision_group;
++            view.tokens.back().ds41_speculative = t.ds41_speculative;
+         }
+     }
+ };
+@@ -657,8 +659,10 @@ struct server_slot {
+             auto pos0 = prompt.tokens.pos_next();
+ 
+             add_ok &= batch.add(id, sampled, pos0++, true, false);
++            batch.tokens.back().ds41_speculative = true;
+             for (auto token : spec_draft) {
+                 add_ok &= batch.add(this->id, token, pos0++, true, false);
++                batch.tokens.back().ds41_speculative = true;
+             }
+         }
+ 
+@@ -3817,6 +3821,34 @@ private:
+         std::vector<server_slot *> generating;
+         std::vector<server_slot *> drafting;
+ 
++        // Keep DSpark on CUDA2 for a single active text request, and bypass its
++        // drafting work when another request is active. The draft model stays
++        // loaded, so the transition does not allocate or free VRAM mid-request.
++        const bool dspark_loaded = model_dft != nullptr &&
++                llama_model_dflash_variant(model_dft) == LLAMA_DFLASH_VARIANT_DSPARK;
++        int active_text_requests = 0;
++        if (dspark_loaded) {
++            for (const server_slot & active_slot : slots) {
++                if (!active_slot.is_processing() || !active_slot.task) {
++                    continue;
++                }
++                if (active_slot.task->type == SERVER_TASK_TYPE_TTS ||
++                    active_slot.task->type == SERVER_TASK_TYPE_REALTIME) {
++                    continue;
++                }
++                active_text_requests++;
++            }
++
++            static int last_dspark_active_requests = -1;
++            if (last_dspark_active_requests != active_text_requests) {
++                SRV_INF("[DS41-DSPARK] active text requests=%d; drafting=%s\n",
++                        active_text_requests,
++                        active_text_requests > 1 ? "bypassed" : "enabled");
++                last_dspark_active_requests = active_text_requests;
++            }
++        }
++        const bool dspark_drafting_allowed = !dspark_loaded || active_text_requests <= 1;
++
+         // determine which slots are generating and drafting
+         iterate(slots, [&](server_slot & slot) {
+             if (slot.state != SLOT_STATE_GENERATING || slot.task->type == SERVER_TASK_TYPE_TTS || slot.task->type == SERVER_TASK_TYPE_REALTIME) {
+@@ -3844,7 +3876,7 @@ private:
+ 
+                 const int n_draft_max = slot.get_n_draft_max();
+ 
+-                if (n_draft_max > 0) {
++                if (n_draft_max > 0 && dspark_drafting_allowed) {
+                     GGML_ASSERT(slot.can_speculate());
+ 
+                     // stale candidates: a replay never reads them, a new draft refills them
