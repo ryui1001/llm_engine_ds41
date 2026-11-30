@@ -2,6 +2,11 @@
 
 > 公式ロードマップ・合格基準（7項目）: [`docs/roadmap.md`](docs/roadmap.md)
 
+> **V1 凍結（2026-11-30 / タグ `v1-llamacpp-hybrid` / 最終コミット `9f9c7f5`）**:
+> 本タスクリストは V1（`llama.cpp` ハイブリッド）の記録として一旦クローズする。
+> M4 / M5 の未達項目は V2（`llama.cpp` 非依存の完全自立型エンジン）へ引き継ぐ。
+> 引き継ぎ内容は [`docs/v1_handoff_summary.md`](docs/v1_handoff_summary.md) を参照。
+
 ---
 
 ## 完了済みフェーズ（Phase 1〜2 ベースライン: `main` / `baseline-step2-3c` / `86a9266`）
