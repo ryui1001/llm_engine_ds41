@@ -685,3 +685,23 @@ nt=1: min_cos=0.99447590, max_abs=1.58268 (FAIL)
 - `scripts/compare_moe_dump.py`
 - `benchmarks/results/m4_ab_fix_generic.json` / `m4_ab_fix_custom.json`
 - MoE ダンプ比較の生データは `/tmp/opencode/moe_*.bin`（リポジトリ外）
+
+### 17.6 世代番号・トークンオフセットの直接比較
+`DS41_MOE_DUMP` に `dispatch_seq` / `cpu_req_seq` / `cpu_done_seq` / `dev_seq[0]` / `combine_done[0]` を追加し、レイヤ 0・`nt=4` の各ディスパッチで generic / custom を比較した。
+
+```
+[0] gen(g)=5/5/4/5/4  gen(c)=5/5/4/5/4  cpu_n=True slots=True ...
+[1] gen(g)=6/6/5/6/5  gen(c)=6/6/5/6/5  cpu_n=True slots=True ...
+[2] gen(g)=7/7/6/7/6  gen(c)=7/7/6/7/6  cpu_n=True slots=True ...
+[3] gen(g)=8/8/7/8/7  gen(c)=8/8/7/8/7  cpu_n=True slots=True w_maxdiff=9.7543e-05 hin_abs=0.00102815 ...
+[9] gen(g)=15/15/14/15/14 gen(c)=15/15/14/15/14 cpu_n=True slots=True ...
+```
+
+- **12 レコードすべてで世代番号が完全一致**した（`5/5/4/5/4` → `17/17/16/17/16`）。
+- `cpu_n` / `cpu_expert_slots` も一致しており、**Mailbox の世代同期・トークン次元オフセットのズレは否定**できる。
+- `n_ff` は `DS41_N_FF_EXP (2304)` に修正済み。`mb->n_ff` は CPU 計算では未使用だが、インタフェースは正しくなった。
+- 残る差は **weights 1e-4 / `hidden_in` 1e-3** の数値差だけである。これは CPU MoE の構造ではなく、custom GPU forward（`d_cur` / router logits の GEMV）と generic graph の丸め差に由来する。
+- generic の fused top-k（`ggml_cuda_op_topk_moe`）を custom router に接続する実験も行ったが、**expert 選択が一致しなかった**（records 4–6 で `cpu_n=False` / `slots=False`）ため revert した。hc_pre + RMSNorm の分離も、`DS41_SKIP_CPU=1` で既に完全一致しているため、ユーザー指示で fused に戻した。
+- 追加の KLD 再計測は **0.064392（前）/ 0.065900（後）** で、n_ff / F32 router 変更による改善はなかった。
+
+**結論**: CPU MoE 経路（dispatch → compute_batch_experts → combine）の構造・同期・選択は正しい。CPU 有効時の cos 0.919 は、custom GPU forward の 1e-4〜1e-3 の数値差が CPU 寄与で増幅されたものである。`min_cos >= 0.999` を通すには、`d_cur`（hc_pre / RMSNorm / router GEMV）を generic graph とビット一致させる GPU 側の改修が必要で、これは Q4/Q2/Q5 より大きな作業である。
