@@ -156,6 +156,10 @@ std::vector<FixedPiece> make_fixed_pieces(const TensorInfo & tensor, uint32_t ra
             first = 1280;
             second = 1024;
         }
+        if (name == "output.weight") {
+            first = 80640;
+            second = tensor.ne[1] - first;
+        }
         if (first <= 0 || second <= 0 || first + second != tensor.ne[1]) {
             throw std::runtime_error("invalid column split for " + name);
         }
@@ -174,10 +178,6 @@ std::vector<FixedPiece> make_fixed_pieces(const TensorInfo & tensor, uint32_t ra
     if (row_split) {
         int64_t first = tensor.ne[0] / 2;
         int64_t second = tensor.ne[0] - first;
-        if (ends_with(name, ".attn_output_b.weight")) {
-            first = 4352;
-            second = tensor.ne[0] - first;
-        }
         if (shared_down) {
             first = 1280;
             second = 1024;
@@ -205,8 +205,8 @@ std::vector<FixedPiece> make_fixed_pieces(const TensorInfo & tensor, uint32_t ra
     }
 
     if (sink_split) {
-        if (tensor.ne[0] < 2 || tensor.ne[0] % 2 != 0) {
-            throw std::runtime_error("invalid sink split for " + name);
+        if (tensor.type != 0 || tensor.ne != std::array<int64_t, 4>{64, 1, 1, 1}) {
+            throw std::runtime_error("invalid attention sink layout for " + name);
         }
         const int64_t local = tensor.ne[0] / 2;
         const int64_t start = rank == 0 ? 0 : local;
@@ -261,7 +261,11 @@ void ModelWeights::release() {
 }
 
 bool ModelWeights::check_ram_guard(uint64_t minimum, size_t & available) {
+    std::lock_guard<std::mutex> lock(ram_mutex_);
     available = read_mem_available();
+    if (stats_.min_mem_available_bytes == 0 || available < stats_.min_mem_available_bytes) {
+        stats_.min_mem_available_bytes = available;
+    }
     return available >= minimum;
 }
 
@@ -371,8 +375,18 @@ bool ModelWeights::load(const GgufLoader & loader, const LoadOptions & options) 
     size_t fixed_staging_bytes = 0;
     std::map<const TensorInfo *, size_t> fixed_staging_offsets;
     for (const auto & plan : fixed_plans) {
+        if (plan.tensor->nbytes >
+            std::numeric_limits<size_t>::max() - fixed_staging_bytes) {
+            return fail("fixed staging size overflows");
+        }
         fixed_staging_offsets[plan.tensor] = fixed_staging_bytes;
         fixed_staging_bytes += plan.tensor->nbytes;
+    }
+    if (!check_ram_guard(options.ram_guard_bytes, available)) {
+        return fail("MemAvailable is below the V2 RAM guard before fixed staging");
+    }
+    if (fixed_staging_bytes > available - options.ram_guard_bytes) {
+        return fail("MemAvailable cannot cover fixed staging and the V2 RAM guard");
     }
     std::unique_ptr<uint8_t[]> fixed_staging;
     try {
@@ -390,7 +404,7 @@ bool ModelWeights::load(const GgufLoader & loader, const LoadOptions & options) 
             for (size_t i = begin; i < end; ++i) {
                 const auto & plan = fixed_plans[i];
                 advise_range(plan.tensor->data, plan.tensor->nbytes, MADV_WILLNEED);
-                std::memcpy(fixed_staging.get() + fixed_staging_offsets[plan.tensor],
+                std::memcpy(fixed_staging.get() + fixed_staging_offsets.at(plan.tensor),
                             plan.tensor->data, plan.tensor->nbytes);
             }
         });
@@ -424,7 +438,7 @@ bool ModelWeights::load(const GgufLoader & loader, const LoadOptions & options) 
         }
         for (const auto & plan : fixed_plans) {
             const uint8_t * staged_tensor = fixed_staging.get() +
-                fixed_staging_offsets[plan.tensor];
+                fixed_staging_offsets.at(plan.tensor);
             for (size_t piece_index = 0; piece_index < plan.pieces[rank].size(); ++piece_index) {
                 const auto & piece = plan.pieces[rank][piece_index];
                 const uint32_t owner_rank = piece.shared ? 1 : rank;
@@ -509,6 +523,7 @@ bool ModelWeights::load(const GgufLoader & loader, const LoadOptions & options) 
             return fail(fixed_errors[rank]);
         }
     }
+    fixed_staging.reset();
     for (const auto & plan : fixed_plans) {
         advise_range(plan.tensor->data, plan.tensor->nbytes, POSIX_MADV_DONTNEED);
     }
@@ -545,8 +560,12 @@ bool ModelWeights::load(const GgufLoader & loader, const LoadOptions & options) 
                                          std::to_string(layer));
             }
             for (const auto * tensor : {tensors.gate, tensors.up, tensors.down}) {
-                if (tensor->ne[2] != static_cast<int64_t>(kExpertCount)) {
-                    throw std::runtime_error("expert count mismatch in " + tensor->name);
+                const bool gate_or_up = tensor == tensors.gate || tensor == tensors.up;
+                const std::array<int64_t, 4> expected = gate_or_up
+                    ? std::array<int64_t, 4>{5120, 2304, kExpertCount, 1}
+                    : std::array<int64_t, 4>{2304, 5120, kExpertCount, 1};
+                if (tensor->ne != expected) {
+                    throw std::runtime_error("expert tensor layout mismatch in " + tensor->name);
                 }
             }
             tensors.gate_slab = tensors.gate->row_bytes *
@@ -609,6 +628,32 @@ bool ModelWeights::load(const GgufLoader & loader, const LoadOptions & options) 
         }
     }
 
+    std::array<size_t, 2> max_staging_bytes = {0, 0};
+    for (uint32_t rank = 0; rank < 2; ++rank) {
+        for (uint32_t layer = 0; layer < kLayerCount; ++layer) {
+            const auto & tensors = layer_experts[layer];
+            const size_t count = rank == 0 ? placement.gpu0[layer].size()
+                                           : placement.gpu1[layer].size();
+            for (size_t slab : {tensors.gate_slab, tensors.up_slab, tensors.down_slab}) {
+                if (count > std::numeric_limits<size_t>::max() / slab) {
+                    return fail("expert staging size overflows");
+                }
+                max_staging_bytes[rank] = std::max(max_staging_bytes[rank], count * slab);
+            }
+        }
+    }
+    if (max_staging_bytes[1] >
+        std::numeric_limits<size_t>::max() - max_staging_bytes[0]) {
+        return fail("combined expert staging size overflows");
+    }
+    const size_t combined_staging_bytes = max_staging_bytes[0] + max_staging_bytes[1];
+    if (!check_ram_guard(options.ram_guard_bytes, available)) {
+        return fail("MemAvailable is below the V2 RAM guard before expert staging");
+    }
+    if (combined_staging_bytes > available - options.ram_guard_bytes) {
+        return fail("MemAvailable cannot cover expert staging and the V2 RAM guard");
+    }
+
     if (std::getenv("V2_VERBOSE") != nullptr) {
         std::fprintf(stderr,
                      "[v2] エキスパート常駐数 GPU0=%u GPU1=%u, 転送量 %.2f / %.2f GiB\n",
@@ -629,19 +674,10 @@ bool ModelWeights::load(const GgufLoader & loader, const LoadOptions & options) 
             rank_fail(cuda_error(cudaGetLastError()));
             return;
         }
-        size_t max_staging_bytes = 0;
-        for (uint32_t layer = 0; layer < kLayerCount; ++layer) {
-            const auto & tensors = layer_experts[layer];
-            const size_t count = rank == 0 ? placement.gpu0[layer].size()
-                                           : placement.gpu1[layer].size();
-            max_staging_bytes = std::max(max_staging_bytes, count * tensors.gate_slab);
-            max_staging_bytes = std::max(max_staging_bytes, count * tensors.up_slab);
-            max_staging_bytes = std::max(max_staging_bytes, count * tensors.down_slab);
-        }
         std::unique_ptr<uint8_t[]> staging;
-        if (max_staging_bytes > 0) {
+        if (max_staging_bytes[rank] > 0) {
             try {
-                staging.reset(new uint8_t[max_staging_bytes]);
+                staging.reset(new uint8_t[max_staging_bytes[rank]]);
             } catch (const std::bad_alloc &) {
                 rank_fail("expert staging allocation failed");
                 return;

@@ -28,6 +28,7 @@ constexpr uint32_t kArray = 9;
 constexpr uint32_t kU64 = 10;
 constexpr uint32_t kI64 = 11;
 constexpr uint32_t kF64 = 12;
+constexpr size_t kMaxMetadataBytes = 32 * 1024 * 1024;
 
 size_t metadata_type_size(uint32_t type) {
     switch (type) {
@@ -77,10 +78,16 @@ public:
         return value;
     }
 
-    std::string string() {
+    std::string string(size_t * budget = nullptr) {
         const uint64_t length = u64();
         if (length > remaining()) {
             throw std::runtime_error("GGUF string exceeds shard size");
+        }
+        if (budget != nullptr) {
+            if (length > *budget) {
+                throw std::runtime_error("GGUF metadata exceeds memory budget");
+            }
+            *budget -= static_cast<size_t>(length);
         }
         const auto * p = take(static_cast<size_t>(length));
         return std::string(reinterpret_cast<const char *>(p), static_cast<size_t>(length));
@@ -92,11 +99,11 @@ private:
     size_t position_;
 };
 
-GgufValue parse_value(Cursor & cursor, uint32_t type) {
+GgufValue parse_value(Cursor & cursor, uint32_t type, size_t & memory_budget) {
     GgufValue value;
     value.type = type;
     if (type == kString) {
-        value.text = cursor.string();
+        value.text = cursor.string(&memory_budget);
         return value;
     }
     if (type == kArray) {
@@ -107,12 +114,17 @@ GgufValue parse_value(Cursor & cursor, uint32_t type) {
             throw std::runtime_error("nested GGUF arrays are not supported");
         }
         if (value.element_type == kString) {
-            if (value.count > cursor.remaining()) {
+            if (value.count > cursor.remaining() / 8) {
                 throw std::runtime_error("GGUF string array count exceeds shard size");
             }
+            if (value.count > memory_budget / sizeof(std::string)) {
+                throw std::runtime_error("GGUF metadata exceeds memory budget");
+            }
+            const size_t string_bytes = static_cast<size_t>(value.count) * sizeof(std::string);
+            memory_budget -= string_bytes;
             value.strings.reserve(static_cast<size_t>(value.count));
             for (uint64_t i = 0; i < value.count; ++i) {
-                value.strings.push_back(cursor.string());
+                value.strings.push_back(cursor.string(&memory_budget));
             }
             return value;
         }
@@ -124,6 +136,11 @@ GgufValue parse_value(Cursor & cursor, uint32_t type) {
             throw std::runtime_error("GGUF array exceeds shard size");
         }
         const size_t byte_count = static_cast<size_t>(value.count) * element_size;
+        if (byte_count > memory_budget ||
+            value.count > (memory_budget - byte_count) / sizeof(uint64_t)) {
+            throw std::runtime_error("GGUF metadata exceeds memory budget");
+        }
+        memory_budget -= byte_count + static_cast<size_t>(value.count) * sizeof(uint64_t);
         const auto * data = cursor.take(byte_count);
         value.bytes.assign(data, data + byte_count);
         return value;
@@ -132,6 +149,10 @@ GgufValue parse_value(Cursor & cursor, uint32_t type) {
     if (byte_count == 0) {
         throw std::runtime_error("unknown GGUF metadata type");
     }
+    if (byte_count > memory_budget) {
+        throw std::runtime_error("GGUF metadata exceeds memory budget");
+    }
+    memory_budget -= byte_count;
     const auto * data = cursor.take(byte_count);
     value.bytes.assign(data, data + byte_count);
     return value;
@@ -393,10 +414,16 @@ bool GgufLoader::parse_shard(const std::string & path) {
         }
 
         uint32_t alignment = 32;
+        size_t memory_budget = kMaxMetadataBytes;
         for (uint64_t i = 0; i < metadata_count; ++i) {
-            const std::string key = cursor.string();
+            constexpr size_t key_overhead = 128;
+            if (memory_budget < key_overhead) {
+                throw std::runtime_error("GGUF metadata exceeds memory budget");
+            }
+            memory_budget -= key_overhead;
+            const std::string key = cursor.string(&memory_budget);
             const uint32_t type = cursor.u32();
-            GgufValue value = parse_value(cursor, type);
+            GgufValue value = parse_value(cursor, type, memory_budget);
             if (key == "general.alignment") {
                 alignment = static_cast<uint32_t>(value.as_u64());
             }
@@ -412,13 +439,14 @@ bool GgufLoader::parse_shard(const std::string & path) {
             TensorInfo tensor;
             tensor.name = cursor.string();
             const uint32_t dimensions = cursor.u32();
-            if (dimensions > tensor.ne.size()) {
-                throw std::runtime_error("GGUF tensor has too many dimensions: " + tensor.name);
+            if (dimensions == 0 || dimensions > tensor.ne.size()) {
+                throw std::runtime_error("GGUF tensor dimension count is invalid: " + tensor.name);
             }
             for (uint32_t d = 0; d < dimensions; ++d) {
                 const uint64_t dimension = cursor.u64();
-                if (dimension > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
-                    throw std::runtime_error("GGUF dimension overflows: " + tensor.name);
+                if (dimension == 0 ||
+                    dimension > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
+                    throw std::runtime_error("GGUF dimension is invalid: " + tensor.name);
                 }
                 tensor.ne[d] = static_cast<int64_t>(dimension);
             }

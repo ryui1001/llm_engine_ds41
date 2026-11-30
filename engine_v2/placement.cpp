@@ -192,6 +192,7 @@ CapacityResult compute_capacities(const CapacityInput & input) {
         result.counts[rank] = static_cast<uint32_t>(std::min<size_t>(
             kExpertCount, usable / input.expert_bytes));
     }
+    result.counts[1] = std::min(result.counts[1], kExpertCount - result.counts[0]);
     return result;
 }
 

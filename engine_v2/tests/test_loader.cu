@@ -212,6 +212,39 @@ std::vector<uint8_t> make_bad_dimensions_gguf() {
     return out;
 }
 
+std::vector<uint8_t> make_zero_dimension_gguf() {
+    std::vector<uint8_t> out;
+    out.insert(out.end(), {'G', 'G', 'U', 'F'});
+    append_u32(out, 3);
+    append_u64(out, 1);
+    append_u64(out, 0);
+    append_string(out, "zero.dim");
+    append_u32(out, 2);
+    append_u64(out, 4);
+    append_u64(out, 0);
+    append_u32(out, 0);
+    append_u64(out, 0);
+    out.resize(align_up(out.size(), 32), 0);
+    return out;
+}
+
+std::vector<uint8_t> make_oversized_metadata_gguf() {
+    std::vector<uint8_t> out;
+    out.insert(out.end(), {'G', 'G', 'U', 'F'});
+    append_u32(out, 3);
+    append_u64(out, 0);
+    append_u64(out, 1);
+    append_string(out, "oversized.array");
+    append_u32(out, 9);
+    append_u32(out, 8);
+    constexpr uint64_t string_count = 1100000;
+    append_u64(out, string_count);
+    for (uint64_t i = 0; i < string_count; ++i) {
+        append_u64(out, 0);
+    }
+    return out;
+}
+
 void test_multi_shard_unique_tensors() {
     const auto first = std::filesystem::path("build_v2/test_gguf_shard_1.gguf");
     const auto second = std::filesystem::path("build_v2/test_gguf_shard_2.gguf");
@@ -255,6 +288,16 @@ void test_malformed_gguf() {
         ds41::GgufLoader loader;
         write_file(path, make_bad_dimensions_gguf());
         require(!loader.open({path.string()}), "invalid dimension count accepted");
+    }
+    {
+        ds41::GgufLoader loader;
+        write_file(path, make_zero_dimension_gguf());
+        require(!loader.open({path.string()}), "zero tensor dimension accepted");
+    }
+    {
+        ds41::GgufLoader loader;
+        write_file(path, make_oversized_metadata_gguf());
+        require(!loader.open({path.string()}), "oversized metadata array accepted");
     }
 }
 
@@ -310,8 +353,9 @@ void test_placement_and_capacities() {
     input.free_bytes = {1000000, 1000000};
     input.fixed_bytes = {0, 0};
     input.reserve_bytes = {0, 0};
-    require(ds41::compute_capacities(input).counts[0] == 384,
-            "expert count cap not enforced");
+    const auto saturated = ds41::compute_capacities(input);
+    require(saturated.counts[0] == 384 && saturated.counts[1] == 0,
+            "combined expert count cap not enforced");
 }
 
 void test_invalid_placement() {
@@ -411,19 +455,26 @@ void test_real_load(const std::string & directory) {
     const auto load_finished = std::chrono::steady_clock::now();
     const double total_seconds = std::chrono::duration<double>(load_finished - load_started).count();
     const auto & stats = weights.stats();
+    const double expert_mib = stats.resident_counts[0] > 0
+        ? static_cast<double>(stats.expert_bytes[0]) / stats.resident_counts[0] / 1048576.0
+        : 0.0;
     std::printf("V2-M1 load %.3f s (parse + weights %.3f s, fixed %.3f s, experts %.3f s), "
                 "experts GPU0=%u GPU1=%u total=%u, "
-                "free GPU0=%.2f GiB GPU1=%.2f GiB, MemAvailable=%.2f GiB\n",
+                "free GPU0=%.0f MiB GPU1=%.0f MiB, expert %.2f MiB, "
+                "MemAvailable min %.0f / final %.0f MiB\n",
                 total_seconds, stats.load_seconds, stats.fixed_seconds, stats.expert_seconds,
                 stats.resident_counts[0], stats.resident_counts[1],
                 stats.resident_counts[0] + stats.resident_counts[1],
-                stats.free_bytes[0] / 1073741824.0, stats.free_bytes[1] / 1073741824.0,
-                stats.mem_available_bytes / 1073741824.0);
+                stats.free_bytes[0] / 1048576.0, stats.free_bytes[1] / 1048576.0,
+                expert_mib, stats.min_mem_available_bytes / 1048576.0,
+                stats.mem_available_bytes / 1048576.0);
     require(total_seconds <= 60.0, "model parse and load exceeded 60 seconds");
     require(stats.load_seconds <= 60.0, "model weight load exceeded 60 seconds");
     require(stats.missing_expert_refs == 0, "expert pointer resolution has gaps");
     require(stats.resident_counts[0] + stats.resident_counts[1] >= 248,
             "resident expert total is below the accepted physical minimum");
+    require(stats.min_mem_available_bytes >= 16ULL * 1024 * 1024 * 1024,
+            "minimum RAM guard was violated");
     require(stats.mem_available_bytes >= 16ULL * 1024 * 1024 * 1024,
             "RAM guard was violated");
     for (size_t rank = 0; rank < 2; ++rank) {
@@ -472,9 +523,9 @@ void test_real_load(const std::string & directory) {
             "attention output-a split is wrong");
     const auto * output_b0 = weights.fixed_tensor(0, 0, "attn_output_b.weight");
     const auto * output_b1 = weights.fixed_tensor(0, 1, "attn_output_b.weight");
-    require(output_b0 && output_b1 && output_b0->ne[0] == 4352 &&
-                output_b1->ne[0] == 3840,
-            "attention output-b asymmetric row split is wrong");
+    require(output_b0 && output_b1 && output_b0->ne[0] == 4096 &&
+                output_b1->ne[0] == 4096,
+            "attention output-b row split is wrong");
     const auto * sinks = weights.fixed_tensor(0, 0, "attn_sinks.weight");
     require(sinks && sinks->ne[0] == 32 && sinks->nbytes == 128,
             "attention sink split is wrong");
@@ -497,8 +548,10 @@ void test_real_load(const std::string & directory) {
             "shared down row split data mismatch");
     require(weights.global_tensor(0, "token_embd.weight") != nullptr,
             "token embedding missing");
-    require(weights.global_tensor(1, "output.weight") != nullptr,
-            "output tensor missing");
+    const auto * output0 = weights.global_tensor(0, "output.weight");
+    const auto * output1 = weights.global_tensor(1, "output.weight");
+    require(output0 && output1 && output0->ne[1] == 80640 && output1->ne[1] == 48640,
+            "output vocabulary split is wrong");
 
     std::puts("v2-test-loader load PASS");
 }

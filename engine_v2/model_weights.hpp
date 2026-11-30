@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -59,6 +60,7 @@ struct LoadStats {
     std::array<size_t, 2> fixed_bytes = {0, 0};
     std::array<size_t, 2> expert_bytes = {0, 0};
     size_t mem_available_bytes = 0;
+    size_t min_mem_available_bytes = 0;
     uint64_t missing_expert_refs = 0;
 };
 
@@ -92,6 +94,7 @@ private:
     std::map<std::string, std::array<DeviceTensor, 2>> fixed_;
     std::map<std::string, const TensorInfo *> cpu_;
     LoadStats stats_;
+    mutable std::mutex ram_mutex_;
     std::string error_;
 };
 
