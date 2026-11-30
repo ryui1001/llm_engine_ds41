@@ -923,3 +923,49 @@ sudo cpupower frequency-set -g performance
 ### 21.4 パッチ
 - `patches/step4_6_dspark_kv_and_cumconf.patch`（`common/speculative.cpp` の 2 修正のみ）
 - コード編集は `speculative.cpp` のみ。他のファイル・未追跡 docs は変更していない。
+
+---
+
+## 22. Q4 4tok CPU カーネルと p_min スイープ（2026-11-30）
+
+### 22.1 Q4: 4 トークン同時展開共有
+- `ds41-hybrid-moe.cpp` に `ds41_vec_dot_iq1_s_dual_4tok_q8_K`（gate/up）と `ds41_vec_dot_iq1_s_4tok_q8_K`（down）を追加。IQ1_S のビット展開を 1 回で 4 トークン分共有する。
+- `compute_batch_experts` で同一エキスパートに 4 リクエストある場合に 4tok を呼び、端数は既存の 2tok / 1tok へフォールバック。
+- `test-ds41-mailbox` の結果:
+
+```text
+IQ1_S 4tok audit: dual4 max_err=0, down4 max_err=0,
+                  4tok=4.325 ms, 2x2tok=5.339 ms (20000 iters)
+Batch-4 with Shared Experts (8 expert calls -> 4 unique):
+                  4013.84 us (1003.46 us/tok)
+PASSED
+```
+
+- 4tok は 2×2tok 比 **約 19% 短縮**、Batch-4 は **4.014 ms**（旧 4.77 ms 比 約 16% 短縮）。数値は純正 `ggml_vec_dot_iq1_s_q8_K` と完全一致（`max_err=0`）。
+
+### 22.2 p_min 判定
+- 累積積（`cum_conf`）は平均受理長を縮めるため、**単独 `conf_i < p_min` 判定へ戻した**。
+- `accept()` の `n+1` 以降 draft KV ロールバックは維持。
+
+### 22.3 128-token A/B（200K / `N_gpu=240`、CPU 3.35 GHz）
+| 条件 | coding_512 | math_512 | 受理率 | 平均受理長 | 位置別条件付き受理 | 累積到達率（位置 1/2/3） |
+| :--- | ---: | ---: | ---: | ---: | :--- | :--- |
+| DSpark OFF | **40.341 tok/s** | **43.624 tok/s** | — | — | — | — |
+| p_min=0.25, n3 | 36.087 | 43.722 | 34.1% / 45.5% | 1.92 / 2.22 | 0.565/0.226/0.129, 0.685/0.352/0.185 | 0.565/0.128/0.017, 0.685/0.241/0.045 |
+| p_min=0.35, n3 | 35.805 | 41.182 | 37.5% / 44.0% | 1.79 / 1.98 | 0.525/0.197/0.066, 0.589/0.232/0.161 | 0.525/0.103/0.007, 0.589/0.137/0.022 |
+| p_min=0.45, n3 | 32.613 | 41.504 | 47.3% / 51.1% | 1.81 / 2.07 | 0.651/0.140/0.023, 0.651/0.302/0.116 | 0.651/0.091/0.002, 0.651/0.197/0.023 |
+
+- ドラフト時間: p25 coding 374.6 ms / 84 回 = **4.46 ms/回**、math 640.5 ms / 145 回 = **4.42 ms/回**。p35/p45 も 4.44〜4.53 ms/回。
+- 検証 1 ステップ（`predicted_ms / (128 - accepted)`）: p25 coding 約 **50.0 ms**、math 約 **47.2 ms**。p35 は 44.7 / 42.6 ms、p45 は 42.2 / 37.6 ms。CPU MoE が依然として支配的。
+- 平均受理長が 2.5 以上の条件はなかったため、`n_max=5` は追加していない。
+- RTX 3090 は DSpark 7,960 MiB、空き **16,167 MiB** を維持。
+
+### 22.4 比較と Go/No-Go
+- 前回 p50（§19、Q4 前）は coding 36.06 / math 40.39、平均 2.11 / 2.48。今回の p25 は coding 36.09（同等）、math 43.72（**+8.2%**）だが、平均受理長は 1.92 / 2.22 に低下。
+- Q4 後の OFF は coding 40.34 / math 43.62 で、§19 の OFF 33.05 / 37.63 より高い。ランの分散を含むが、4tok の CPU 短縮と整合する。
+- DSpark ON は p25 で coding **-10.5%**、math **+0.2%**。p35/p45 も OFF を +20% 上回らない。
+- **Go/No-Go: DSpark は引き続き保留。次は Milestone 3（Prefill 高速化）へ進む。**
+
+### 22.5 パッチ
+- `patches/step4_7_q4_4tok_and_pmin_sweep.patch`
+- 変更: `src/ds41-hybrid-moe.cpp` / `.h`（4tok）、`tests/test-ds41-mailbox.cpp`（監査・速度）、`common/speculative.cpp`（cum_conf を単独 conf へ戻す。accept の n+1 ロールバックは維持）
