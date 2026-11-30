@@ -375,7 +375,9 @@ float ref_cpu_dot(ds41::quant::QuantType type, const uint8_t * weights,
 }
 
 void require_close(float actual, float expected, const std::string & message) {
-    require(std::fabs(actual - expected) <= 1e-5f,
+    const bool same_infinity = std::isinf(actual) && std::isinf(expected) &&
+                               std::signbit(actual) == std::signbit(expected);
+    require(same_infinity || std::fabs(actual - expected) <= 1e-5f,
             message + ": actual=" + std::to_string(actual) + " expected=" + std::to_string(expected));
 }
 
@@ -903,6 +905,188 @@ void test_gemv_and_mailbox() {
     require_cuda(cudaStreamDestroy(stream), "stream destroy failed");
 }
 
+void test_engram_and_attention() {
+    std::vector<uint8_t> engram(2 * sizeof(ds41::quant::block_iq4_nl));
+    for (size_t block = 0; block < 2; ++block) {
+        auto * q = reinterpret_cast<ds41::quant::block_iq4_nl *>(engram.data() + block * sizeof(ds41::quant::block_iq4_nl));
+        q->d = 0x3000;
+        for (size_t i = 0; i < 16; ++i) q->qs[i] = static_cast<uint8_t>(i * 17 + block);
+    }
+    std::array<int32_t, 2> ids = {0, 1};
+    std::array<float, 64> host_rows{};
+    DeviceBuffer<float> device_rows(64);
+    cudaStream_t stream = nullptr;
+    require_cuda(cudaStreamCreate(&stream), "stream create failed");
+    require(ds41::launch_engram_gather(engram.data(), ids.data(), host_rows.data(), 2, 32,
+                                       device_rows.data(), stream), "Engram gather launch failed");
+    require_cuda(cudaStreamSynchronize(stream), "Engram gather sync failed");
+    for (size_t row = 0; row < 2; ++row) {
+        const auto * q = reinterpret_cast<const ds41::quant::block_iq4_nl *>(engram.data() + row * 18);
+        for (size_t i = 0; i < 16; ++i) {
+            const float low = test_half_to_float(q->d) * ds41::quant::kvalues_iq4nl[q->qs[i] & 0xf];
+            const float high = test_half_to_float(q->d) * ds41::quant::kvalues_iq4nl[q->qs[i] >> 4];
+            require_close(host_rows[row * 32 + i], low, "Engram low nibble mismatch");
+            require_close(host_rows[row * 32 + 16 + i], high, "Engram high nibble mismatch");
+        }
+    }
+
+    constexpr size_t n_comp = 4;
+    constexpr uint32_t nt = 2;
+    constexpr size_t heads = 32;
+    constexpr size_t index_dim = 128;
+    std::vector<float> iq(nt * heads * index_dim);
+    std::vector<__half> ik(n_comp * index_dim);
+    std::vector<float> iw(nt * heads);
+    std::vector<float> mask(n_comp * nt, 0.0f);
+    for (size_t i = 0; i < iq.size(); ++i) iq[i] = std::sin(static_cast<float>(i) * 0.03f);
+    for (size_t i = 0; i < ik.size(); ++i) ik[i] = __float2half(std::cos(static_cast<float>(i) * 0.02f));
+    for (size_t i = 0; i < iw.size(); ++i) iw[i] = 0.1f + static_cast<float>(i % 7) * 0.01f;
+    mask[3] = -std::numeric_limits<float>::infinity();
+    DeviceBuffer<float> d_iq(iq.size());
+    DeviceBuffer<__half> d_ik(ik.size());
+    DeviceBuffer<float> d_iw(iw.size());
+    DeviceBuffer<float> d_mask(mask.size());
+    DeviceBuffer<float> d_score(n_comp * nt);
+    d_iq.upload(iq.data());
+    d_ik.upload(ik.data());
+    d_iw.upload(iw.data());
+    d_mask.upload(mask.data());
+    require(ds41::launch_indexer_score(d_iq.data(), d_ik.data(), d_iw.data(), d_mask.data(),
+                                       d_score.data(), n_comp, nt, stream), "indexer launch failed");
+    require_cuda(cudaStreamSynchronize(stream), "indexer sync failed");
+    std::vector<float> score(n_comp * nt);
+    d_score.download(score.data());
+    for (size_t token = 0; token < nt; ++token) {
+        for (size_t comp = 0; comp < n_comp; ++comp) {
+            float expected = mask[comp * nt + token];
+            for (size_t head = 0; head < heads; ++head) {
+                float dot = 0.0f;
+                for (size_t dim = 0; dim < index_dim; ++dim) {
+                    dot += iq[(token * heads + head) * index_dim + dim] * __half2float(ik[comp * index_dim + dim]);
+                }
+                expected += std::max(0.0f, dot) * iw[token * heads + head];
+            }
+            require_close(score[comp * nt + token], expected, "indexer score mismatch");
+        }
+    }
+
+    constexpr uint32_t n_comp_candidate = 32;
+    std::vector<float> candidate_score(n_comp_candidate);
+    for (size_t i = 0; i < candidate_score.size(); ++i) candidate_score[i] = static_cast<float>(i);
+    DeviceBuffer<float> d_candidate_score(candidate_score.size());
+    DeviceBuffer<int32_t> d_candidate_ids(4);
+    DeviceBuffer<uint8_t> d_candidate_mask(4);
+    d_candidate_score.upload(candidate_score.data());
+    require(ds41::launch_candidate_blocks(d_candidate_score.data(), n_comp_candidate, 8, 4,
+                                          d_candidate_ids.data(), d_candidate_mask.data(), 1, stream),
+            "candidate launch failed");
+    require_cuda(cudaStreamSynchronize(stream), "candidate sync failed");
+    std::array<int32_t, 4> candidate_ids{};
+    std::array<uint8_t, 4> candidate_mask{};
+    d_candidate_ids.download(candidate_ids.data());
+    d_candidate_mask.download(candidate_mask.data());
+    for (size_t i = 0; i < candidate_ids.size(); ++i) {
+        require(candidate_ids[i] >= 0 && candidate_ids[i] < 4, "candidate ID out of range");
+        require(candidate_mask[candidate_ids[i]] == 1, "candidate mask missing");
+    }
+    require(candidate_mask[3] == 1, "newest candidate block not pinned");
+
+    DeviceBuffer<int32_t> d_topk(8);
+    require(ds41::launch_topk_rows(d_candidate_score.data(), nullptr, n_comp_candidate, 8,
+                                   d_topk.data(), 1, stream), "top-k launch failed");
+    require_cuda(cudaStreamSynchronize(stream), "top-k sync failed");
+    std::array<int32_t, 8> topk{};
+    d_topk.download(topk.data());
+    for (size_t i = 0; i < topk.size(); ++i) {
+        require(topk[i] == static_cast<int32_t>(24 + i), "top-k ID mismatch");
+    }
+
+    std::vector<__half> compressed(4 * 640);
+    for (size_t row = 0; row < 4; ++row) {
+        for (size_t dim = 0; dim < 640; ++dim) {
+            compressed[row * 640 + dim] = __float2half(static_cast<float>(row * 1000 + dim) / 1024.0f);
+        }
+    }
+    std::array<int32_t, 4> gather_ids = {0, 1, 2, 3};
+    DeviceBuffer<__half> d_compressed(compressed.size());
+    DeviceBuffer<int32_t> d_gather_ids(gather_ids.size());
+    DeviceBuffer<float> d_selected(nt * 2 * 512);
+    d_compressed.upload(compressed.data());
+    d_gather_ids.upload(gather_ids.data());
+    require(ds41::launch_gather_compressed_k(d_compressed.data(), d_gather_ids.data(),
+                                             d_selected.data(), 4, nt, 2, stream),
+            "compressed K gather launch failed");
+    require_cuda(cudaStreamSynchronize(stream), "compressed K gather sync failed");
+    std::vector<float> selected(nt * 2 * 512);
+    d_selected.download(selected.data());
+    for (size_t token = 0; token < nt; ++token) {
+        for (size_t k = 0; k < 2; ++k) {
+            const size_t id = gather_ids[k * nt + token];
+            for (size_t dim = 0; dim < 512; ++dim) {
+                require_close(selected[(token * 2 + k) * 512 + dim],
+                              __half2float(compressed[id * 640 + dim]), "compressed K mismatch");
+            }
+        }
+    }
+    require(selected[0] != selected[2 * 512], "query-specific K was shared");
+
+    constexpr uint32_t attention_heads = 2;
+    constexpr uint32_t n_kv = 3;
+    std::vector<float> q(nt * attention_heads * 512);
+    std::vector<__half> k(nt * n_kv * 512);
+    std::vector<float> attention_mask(n_kv * nt, 0.0f);
+    std::vector<float> sinks = {0.25f, -0.5f};
+    for (size_t i = 0; i < q.size(); ++i) q[i] = std::sin(static_cast<float>(i) * 0.01f) * 0.1f;
+    for (size_t i = 0; i < k.size(); ++i) k[i] = __float2half(std::cos(static_cast<float>(i) * 0.013f) * 0.1f);
+    attention_mask[2] = -std::numeric_limits<float>::infinity();
+    DeviceBuffer<float> d_q(q.size());
+    DeviceBuffer<__half> d_k(k.size());
+    DeviceBuffer<float> d_attention_mask(attention_mask.size());
+    DeviceBuffer<float> d_sinks(sinks.size());
+    DeviceBuffer<float> d_attention(q.size());
+    d_q.upload(q.data());
+    d_k.upload(k.data());
+    d_attention_mask.upload(attention_mask.data());
+    d_sinks.upload(sinks.data());
+    require(ds41::launch_flash_attention(d_q.data(), d_k.data(), d_attention_mask.data(),
+                                         d_sinks.data(), d_attention.data(), attention_heads,
+                                         n_kv, nt, stream), "attention launch failed");
+    require_cuda(cudaStreamSynchronize(stream), "attention sync failed");
+    std::vector<float> attention(q.size());
+    d_attention.download(attention.data());
+    const float scale = 1.0f / std::sqrt(512.0f);
+    for (size_t token = 0; token < nt; ++token) {
+        for (size_t head = 0; head < attention_heads; ++head) {
+            std::array<float, 3> weights{};
+            float maximum = -std::numeric_limits<float>::infinity();
+            for (size_t key = 0; key < n_kv; ++key) {
+                float dot = 0.0f;
+                for (size_t dim = 0; dim < 512; ++dim) {
+                    dot += q[(token * attention_heads + head) * 512 + dim] *
+                           __half2float(k[(token * n_kv + key) * 512 + dim]);
+                }
+                weights[key] = dot * scale + attention_mask[key * nt + token];
+                maximum = std::max(maximum, weights[key]);
+            }
+            float denominator = std::exp(sinks[head]);
+            for (size_t key = 0; key < n_kv; ++key) {
+                weights[key] = std::exp(weights[key] - maximum);
+                denominator += weights[key];
+            }
+            for (size_t dim = 0; dim < 512; ++dim) {
+                float expected = 0.0f;
+                for (size_t key = 0; key < n_kv; ++key) {
+                    expected += weights[key] * __half2float(k[(token * n_kv + key) * 512 + dim]);
+                }
+                expected /= denominator;
+                require_close(attention[(token * attention_heads + head) * 512 + dim],
+                              expected, "attention output mismatch");
+            }
+        }
+    }
+    require_cuda(cudaStreamDestroy(stream), "stream destroy failed");
+}
+
 } // namespace
 
 int main(int argc, char ** argv) {
@@ -918,6 +1102,7 @@ int main(int argc, char ** argv) {
             test_hc_kernels();
             test_rope_and_q2();
             test_gemv_and_mailbox();
+            test_engram_and_attention();
             std::puts("v2-test-decode unit PASS");
             return 0;
         }

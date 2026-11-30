@@ -3,6 +3,7 @@
 #include "quant_types.hpp"
 
 #include <cuda_fp16.h>
+#include <immintrin.h>
 
 #include <algorithm>
 #include <array>
@@ -389,6 +390,181 @@ bool ensure_tables(int rank) {
     return true;
 }
 
+__global__ void indexer_score_kernel(const float * iq, const __half * ik,
+                                     const float * iw, const float * mask,
+                                     float * score, size_t n_comp, uint32_t nt) {
+    const size_t comp = blockIdx.x;
+    const size_t token = blockIdx.y;
+    __shared__ float head_scores[32];
+    const size_t head = threadIdx.x;
+    float dot = 0.0f;
+    if (head < 32) {
+        for (size_t dim = 0; dim < 128; ++dim) {
+            dot += iq[(token * 32 + head) * 128 + dim] * __half2float(ik[comp * 128 + dim]);
+        }
+        head_scores[head] = fmaxf(0.0f, dot) * iw[token * 32 + head];
+    }
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        float sum = mask[comp * nt + token];
+        for (size_t h = 0; h < 32; ++h) sum += head_scores[h];
+        score[comp * nt + token] = sum;
+    }
+    (void) n_comp;
+}
+
+__global__ void candidate_blocks_kernel(const float * score, uint32_t n_visible,
+                                        uint32_t block_size, uint32_t top_blocks,
+                                        int32_t * ids, uint8_t * mask, uint32_t nt) {
+    if (threadIdx.x != 0) return;
+    const size_t token = blockIdx.x;
+    const uint32_t n_blocks = (n_visible + block_size - 1) / block_size;
+    const uint32_t newest = (n_visible - 1) / block_size;
+    int32_t selected[2048];
+    float selected_score[2048];
+    uint32_t count = 0;
+    for (uint32_t block = 0; block < n_blocks; ++block) {
+        float value = -INFINITY;
+        for (uint32_t i = 0; i < block_size && block * block_size + i < n_visible; ++i) {
+            value = fmaxf(value, score[(block * block_size + i) * nt + token]);
+        }
+        if (block == newest) value += 1e30f;
+        if (count < top_blocks) {
+            uint32_t position = count;
+            while (position > 0 && selected_score[position - 1] < value) {
+                selected_score[position] = selected_score[position - 1];
+                selected[position] = selected[position - 1];
+                --position;
+            }
+            selected_score[position] = value;
+            selected[position] = static_cast<int32_t>(block);
+            ++count;
+        } else if (value > selected_score[count - 1]) {
+            uint32_t position = count - 1;
+            while (position > 0 && selected_score[position - 1] < value) {
+                selected_score[position] = selected_score[position - 1];
+                selected[position] = selected[position - 1];
+                --position;
+            }
+            selected_score[position] = value;
+            selected[position] = static_cast<int32_t>(block);
+        }
+    }
+    for (uint32_t block = 0; block < n_blocks; ++block) mask[block * nt + token] = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        ids[i * nt + token] = selected[i];
+        mask[selected[i] * nt + token] = 1;
+    }
+    for (uint32_t i = 1; i < count; ++i) {
+        const int32_t value = selected[i];
+        uint32_t j = i;
+        while (j > 0 && selected[j - 1] > value) {
+            selected[j] = selected[j - 1];
+            --j;
+        }
+        selected[j] = value;
+    }
+    for (uint32_t i = 0; i < count; ++i) ids[i * nt + token] = selected[i];
+}
+
+__global__ void topk_rows_kernel(const float * score, const uint8_t * candidate_mask,
+                                 uint32_t n_visible, uint32_t k, int32_t * ids,
+                                 uint32_t nt) {
+    if (threadIdx.x != 0) return;
+    const size_t token = blockIdx.x;
+    int32_t selected[512];
+    float selected_score[512];
+    uint32_t count = 0;
+    const uint32_t wanted = k < n_visible ? k : n_visible;
+    for (uint32_t row = 0; row < n_visible; ++row) {
+        if (candidate_mask != nullptr && candidate_mask[row * nt + token] == 0) continue;
+        const float value = score[row * nt + token];
+        if (!isfinite(value)) continue;
+        if (count < wanted) {
+            uint32_t position = count;
+            while (position > 0 && selected_score[position - 1] < value) {
+                selected_score[position] = selected_score[position - 1];
+                selected[position] = selected[position - 1];
+                --position;
+            }
+            selected_score[position] = value;
+            selected[position] = static_cast<int32_t>(row);
+            ++count;
+        } else if (value > selected_score[count - 1]) {
+            uint32_t position = count - 1;
+            while (position > 0 && selected_score[position - 1] < value) {
+                selected_score[position] = selected_score[position - 1];
+                selected[position] = selected[position - 1];
+                --position;
+            }
+            selected_score[position] = value;
+            selected[position] = static_cast<int32_t>(row);
+        }
+    }
+    for (uint32_t i = 0; i < count; ++i) ids[i * nt + token] = -1;
+    for (uint32_t i = 1; i < count; ++i) {
+        const int32_t value = selected[i];
+        uint32_t j = i;
+        while (j > 0 && selected[j - 1] > value) {
+            selected[j] = selected[j - 1];
+            --j;
+        }
+        selected[j] = value;
+    }
+    for (uint32_t i = 0; i < count; ++i) ids[i * nt + token] = selected[i];
+}
+
+__global__ void gather_compressed_k_kernel(const __half * cache, const int32_t * ids,
+                                           float * output, size_t n_comp,
+                                           uint32_t nt, uint32_t k) {
+    const size_t index = blockIdx.x * blockDim.x + threadIdx.x;
+    if (index >= static_cast<size_t>(nt) * k * 512) return;
+    const size_t dim = index % 512;
+    const size_t slot = (index / 512) % k;
+    const size_t token = index / (k * 512);
+    const int32_t id = ids[slot * nt + token];
+    if (id >= 0 && static_cast<size_t>(id) < n_comp) {
+        output[index] = __half2float(cache[static_cast<size_t>(id) * 640 + dim]);
+    } else {
+        output[index] = 0.0f;
+    }
+}
+
+__global__ void flash_attention_kernel(const float * q, const __half * k,
+                                       const float * mask, const float * sinks,
+                                       float * output, uint32_t n_heads,
+                                       uint32_t n_kv, uint32_t nt) {
+    const size_t token = blockIdx.x;
+    const size_t head = blockIdx.y;
+    __shared__ float weights[768];
+    if (threadIdx.x == 0) {
+        float maximum = -INFINITY;
+        for (uint32_t key = 0; key < n_kv; ++key) {
+            float dot = 0.0f;
+            for (size_t dim = 0; dim < 512; ++dim) {
+                dot += q[(token * n_heads + head) * 512 + dim] *
+                       __half2float(k[(token * n_kv + key) * 512 + dim]);
+            }
+            weights[key] = dot * 0.044194173824159216f + mask[key * nt + token];
+            maximum = fmaxf(maximum, weights[key]);
+        }
+        float denominator = expf(sinks[head]);
+        for (uint32_t key = 0; key < n_kv; ++key) {
+            weights[key] = expf(weights[key] - maximum);
+            denominator += weights[key];
+        }
+        for (uint32_t key = 0; key < n_kv; ++key) weights[key] /= denominator;
+    }
+    __syncthreads();
+    for (size_t dim = threadIdx.x; dim < 512; dim += blockDim.x) {
+        float sum = 0.0f;
+        for (uint32_t key = 0; key < n_kv; ++key) {
+            sum += weights[key] * __half2float(k[(token * n_kv + key) * 512 + dim]);
+        }
+        output[(token * n_heads + head) * 512 + dim] = sum;
+    }
+}
+
 } // namespace
 
 bool initialize_decode_kernels(int rank) {
@@ -498,6 +674,83 @@ bool launch_cpu_combine(const uint64_t * done_sequence, uint64_t sequence,
                         cudaStream_t stream) {
     if (done_sequence == nullptr || timeout_flag == nullptr) return false;
     cpu_combine_kernel<<<1, 1, 0, stream>>>(done_sequence, sequence, timeout_flag, timeout_cycles);
+    return cudaGetLastError() == cudaSuccess;
+}
+
+bool launch_engram_gather(const uint8_t * table, const int32_t * ids,
+                          float * host_rows, size_t rows, size_t dim,
+                          float * device_rows, cudaStream_t stream) {
+    if (table == nullptr || ids == nullptr || host_rows == nullptr || device_rows == nullptr ||
+        rows == 0 || dim == 0 || dim % 32 != 0) return false;
+    const size_t blocks = dim / 32;
+    for (size_t row = 0; row < rows; ++row) {
+        if (ids[row] < 0) return false;
+        const auto * source = reinterpret_cast<const quant::block_iq4_nl *>(
+            table + static_cast<size_t>(ids[row]) * blocks * sizeof(quant::block_iq4_nl));
+        const float d = _cvtsh_ss(source[0].d);
+        for (size_t block = 0; block < blocks; ++block) {
+            for (size_t i = 0; i < 16; ++i) {
+                host_rows[row * dim + block * 32 + i] =
+                    d * quant::kvalues_iq4nl[source[block].qs[i] & 0xf];
+                host_rows[row * dim + block * 32 + 16 + i] =
+                    d * quant::kvalues_iq4nl[source[block].qs[i] >> 4];
+            }
+        }
+    }
+    return cudaMemcpyAsync(device_rows, host_rows, rows * dim * sizeof(float),
+                           cudaMemcpyHostToDevice, stream) == cudaSuccess;
+}
+
+bool launch_indexer_score(const float * iq, const __half * ik,
+                          const float * iw, const float * mask,
+                          float * score, size_t n_comp, uint32_t nt,
+                          cudaStream_t stream) {
+    if (iq == nullptr || ik == nullptr || iw == nullptr || mask == nullptr ||
+        score == nullptr || n_comp == 0 || nt == 0) return false;
+    const dim3 grid(static_cast<unsigned int>(n_comp), nt);
+    indexer_score_kernel<<<grid, 32, 0, stream>>>(iq, ik, iw, mask, score, n_comp, nt);
+    return cudaGetLastError() == cudaSuccess;
+}
+
+bool launch_candidate_blocks(const float * score, uint32_t n_visible,
+                             uint32_t block_size, uint32_t top_blocks,
+                             int32_t * ids, uint8_t * mask, uint32_t nt,
+                             cudaStream_t stream) {
+    if (score == nullptr || ids == nullptr || mask == nullptr || n_visible == 0 ||
+        block_size == 0 || top_blocks == 0 || top_blocks > 2048 || nt == 0) return false;
+    candidate_blocks_kernel<<<nt, 1, 0, stream>>>(score, n_visible, block_size,
+                                                  top_blocks, ids, mask, nt);
+    return cudaGetLastError() == cudaSuccess;
+}
+
+bool launch_topk_rows(const float * score, const uint8_t * candidate_mask,
+                      uint32_t n_visible, uint32_t k, int32_t * ids,
+                      uint32_t nt, cudaStream_t stream) {
+    if (score == nullptr || ids == nullptr || n_visible == 0 || k == 0 || k > 512 || nt == 0) return false;
+    topk_rows_kernel<<<nt, 1, 0, stream>>>(score, candidate_mask, n_visible, k, ids, nt);
+    return cudaGetLastError() == cudaSuccess;
+}
+
+bool launch_gather_compressed_k(const __half * cache, const int32_t * ids,
+                                float * output, size_t n_comp, uint32_t nt,
+                                uint32_t k, cudaStream_t stream) {
+    if (cache == nullptr || ids == nullptr || output == nullptr || n_comp == 0 ||
+        nt == 0 || k == 0 || k > 512) return false;
+    const size_t count = static_cast<size_t>(nt) * k * 512;
+    gather_compressed_k_kernel<<<static_cast<unsigned int>((count + 255) / 256), 256, 0, stream>>>(
+        cache, ids, output, n_comp, nt, k);
+    return cudaGetLastError() == cudaSuccess;
+}
+
+bool launch_flash_attention(const float * q, const __half * k,
+                            const float * mask, const float * sinks,
+                            float * output, uint32_t n_heads, uint32_t n_kv,
+                            uint32_t nt, cudaStream_t stream) {
+    if (q == nullptr || k == nullptr || mask == nullptr || sinks == nullptr ||
+        output == nullptr || n_heads == 0 || n_kv == 0 || n_kv > 768 || nt == 0) return false;
+    const dim3 grid(nt, n_heads);
+    flash_attention_kernel<<<grid, 256, 0, stream>>>(q, k, mask, sinks, output,
+                                                     n_heads, n_kv, nt);
     return cudaGetLastError() == cudaSuccess;
 }
 

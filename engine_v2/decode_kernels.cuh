@@ -3,6 +3,7 @@
 #include "model_weights.hpp"
 
 #include <cuda_runtime_api.h>
+#include <cuda_fp16.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -52,5 +53,27 @@ bool launch_cpu_dispatch(uint64_t * request_sequence, uint64_t sequence,
 bool launch_cpu_combine(const uint64_t * done_sequence, uint64_t sequence,
                         int32_t * timeout_flag, uint64_t timeout_cycles,
                         cudaStream_t stream);
+
+bool launch_engram_gather(const uint8_t * table, const int32_t * ids,
+                          float * host_rows, size_t rows, size_t dim,
+                          float * device_rows, cudaStream_t stream);
+bool launch_indexer_score(const float * iq, const __half * ik,
+                          const float * iw, const float * mask,
+                          float * score, size_t n_comp, uint32_t nt,
+                          cudaStream_t stream);
+bool launch_candidate_blocks(const float * score, uint32_t n_visible,
+                             uint32_t block_size, uint32_t top_blocks,
+                             int32_t * ids, uint8_t * mask, uint32_t nt,
+                             cudaStream_t stream);
+bool launch_topk_rows(const float * score, const uint8_t * candidate_mask,
+                      uint32_t n_visible, uint32_t k, int32_t * ids,
+                      uint32_t nt, cudaStream_t stream);
+bool launch_gather_compressed_k(const __half * cache, const int32_t * ids,
+                                float * output, size_t n_comp, uint32_t nt,
+                                uint32_t k, cudaStream_t stream);
+bool launch_flash_attention(const float * q, const __half * k,
+                            const float * mask, const float * sinks,
+                            float * output, uint32_t n_heads, uint32_t n_kv,
+                            uint32_t nt, cudaStream_t stream);
 
 } // namespace ds41
