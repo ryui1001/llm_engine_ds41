@@ -21,16 +21,17 @@ def read_records(path):
     out = []
     with open(path, "rb") as f:
         while True:
-            hdr = f.read(12)
-            if len(hdr) < 12:
+            hdr = f.read(32)
+            if len(hdr) < 32:
                 break
-            il, nt, ne = struct.unpack("<iii", hdr)
+            il, nt, ne, dispatch, req, done, dev0, comb0 = struct.unpack("<8i", hdr)
             cpu_n = np.frombuffer(f.read(4 * nt), dtype=np.int32)
             slots = np.frombuffer(f.read(4 * nt * 16), dtype=np.int32).reshape(nt, 16)
             weights = np.frombuffer(f.read(4 * nt * 16), dtype=np.float32).reshape(nt, 16)
             hin = np.frombuffer(f.read(4 * nt * ne), dtype=np.float32).reshape(nt, ne)
             hout = np.frombuffer(f.read(4 * nt * ne), dtype=np.float32).reshape(nt, ne)
-            out.append(dict(il=il, nt=nt, ne=ne, cpu_n=cpu_n, slots=slots,
+            out.append(dict(il=il, nt=nt, ne=ne, dispatch=dispatch, req=req, done=done,
+                            dev0=dev0, comb0=comb0, cpu_n=cpu_n, slots=slots,
                             weights=weights, hin=hin, hout=hout))
     return out
 
@@ -64,7 +65,9 @@ def main():
         hout_abs = float(np.max(np.abs(a["hout"] - b["hout"])))
         rec_ok = cpu_same and slot_same and w_diff == 0.0 and hin_cos >= 0.999 and hout_cos >= 0.999
         ok = ok and rec_ok
-        print(f"[{i}] nt={a['nt']} cpu_n={cpu_same} slots={slot_same} "
+        print(f"[{i}] nt={a['nt']} gen(g)={a['dispatch']}/{a['req']}/{a['done']}/{a['dev0']}/{a['comb0']} "
+              f"gen(c)={b['dispatch']}/{b['req']}/{b['done']}/{b['dev0']}/{b['comb0']} "
+              f"cpu_n={cpu_same} slots={slot_same} "
               f"w_maxdiff={w_diff:.6g} hin_cos={hin_cos:.8f} hin_abs={hin_abs:.6g} "
               f"hout_cos={hout_cos:.8f} hout_abs={hout_abs:.6g} "
               f"{'PASS' if rec_ok else 'FAIL'}")

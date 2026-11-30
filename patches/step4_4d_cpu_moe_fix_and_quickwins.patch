@@ -1,8 +1,15 @@
 diff --git a/ggml/src/ggml-cuda/ds41-forward.cu b/ggml/src/ggml-cuda/ds41-forward.cu
-index 42bdf66..12578fd 100644
+index 42bdf66..42505e1 100644
 --- a/ggml/src/ggml-cuda/ds41-forward.cu
 +++ b/ggml/src/ggml-cuda/ds41-forward.cu
-@@ -89,6 +89,28 @@ __global__ void ds41_rms_norm_noweight_kernel(
+@@ -1,5 +1,6 @@
+ #include "ds41-forward.cuh"
+ #include "common.cuh"
++#include "topk-moe.cuh"
+ #include "ggml-backend-impl.h"
+ 
+ #include <cuda_fp16.h>
+@@ -89,6 +90,28 @@ __global__ void ds41_rms_norm_noweight_kernel(
      }
  }
  
@@ -31,7 +38,7 @@ index 42bdf66..12578fd 100644
  // 1 ブロック = 1 トークン (256 スレッド), [dim, nt] の RMSNorm(x) * w 融合カーネル
  __global__ void ds41_rms_norm_mul_kernel(
      const float * __restrict__ x,
-@@ -669,7 +691,8 @@ static ggml_tensor make_from_desc(int rank, const ds41_tensor_desc & d) {
+@@ -669,7 +692,8 @@ static ggml_tensor make_from_desc(int rank, const ds41_tensor_desc & d) {
      return t;
  }
  
@@ -41,7 +48,7 @@ index 42bdf66..12578fd 100644
      if (w->ne[0] <= 0 || w->ne[1] <= 0 || w->ne[2] <= 0 || w->ne[3] <= 0 ||
          dst->ne[2] < w->ne[2] || dst->ne[3] < w->ne[3] ||
          (w->ne[0] % ggml_blck_size(w->type)) != 0) {
-@@ -682,7 +705,6 @@ static void run_mul_mat(ggml_backend_cuda_context & ctx, ggml_tensor * w, ggml_t
+@@ -682,7 +706,6 @@ static void run_mul_mat(ggml_backend_cuda_context & ctx, ggml_tensor * w, ggml_t
      dst->op = GGML_OP_MUL_MAT;
      dst->src[0] = w;
      dst->src[1] = x;
@@ -49,7 +56,56 @@ index 42bdf66..12578fd 100644
      std::memcpy(dst->op_params, &prec, sizeof(prec));
      ggml_cuda_compute_forward(ctx, dst);
  }
-@@ -1706,6 +1728,7 @@ struct ds41_engine_ctx {
+@@ -1464,6 +1487,48 @@ __global__ void ds41_gather_k_and_mask_nb_kernel(
+ }
+ 
+ // TP=2 (256 GPU experts 共有, 1280/1024 分割) + CPU Mailbox なし/あり対応版 Router
++// generic fused top-k の ids は n_experts ストライドなので、dispatch 用の
++// token-major [nt, n_used] へ詰め替える。
++__global__ void ds41_compact_topk_ids_kernel(
++    const int32_t * __restrict__ src,
++    int32_t * __restrict__ dst,
++    int n_used,
++    int n_expert,
++    int nt) {
++    const int t = blockIdx.x;
++    if (t >= nt) {
++        return;
++    }
++    for (int k = threadIdx.x; k < n_used; k += blockDim.x) {
++        dst[t * n_used + k] = src[t * n_expert + k];
++    }
++}
++
++// generic fused top-k の global ids/weights から GPU ローカル slot/weight を作る。
++__global__ void ds41_map_local_experts_kernel(
++    const int32_t * __restrict__ gids,
++    const float * __restrict__ gw,
++    const int32_t * __restrict__ e2s,
++    int n_gpu,
++    int fallback,
++    int32_t * __restrict__ lids,
++    float * __restrict__ lw,
++    int n) {
++    const int i = blockIdx.x * blockDim.x + threadIdx.x;
++    if (i >= n) {
++        return;
++    }
++    const int e = gids[i];
++    const int slot = e2s ? e2s[e] : (e < n_gpu ? e : -1);
++    if (slot >= 0) {
++        lids[i] = slot;
++        lw[i] = gw[i];
++    } else {
++        lids[i] = fallback;
++        lw[i] = 0.0f;
++    }
++}
++
+ __global__ void ds41_router_topk_tp2_kernel(
+     const float * __restrict__ logits,           // [384, nt]
+     const float * __restrict__ exp_probs_b,      // [384]
+@@ -1706,6 +1771,7 @@ struct ds41_engine_ctx {
  
      // 固定デバイスバッファ (rank 0, 1)
      static constexpr int MAX_BATCH = 8;
@@ -57,7 +113,7 @@ index 42bdf66..12578fd 100644
      static constexpr size_t WORK_BYTES = 384ULL * 1024 * 1024;
  
      float   * d_inpL[2]          = { nullptr, nullptr };
-@@ -1713,6 +1736,11 @@ struct ds41_engine_ctx {
+@@ -1713,6 +1779,11 @@ struct ds41_engine_ctx {
      void    * d_work[2]          = { nullptr, nullptr };
      int32_t * d_tokens[2]        = { nullptr, nullptr };
      int32_t * d_pos[2]           = { nullptr, nullptr };
@@ -69,7 +125,7 @@ index 42bdf66..12578fd 100644
      int64_t * d_k_write_idxs[2]  = { nullptr, nullptr };
      void    * d_raw_mask[2]      = { nullptr, nullptr };
      void    * d_csa_mask[2]      = { nullptr, nullptr };
-@@ -1848,6 +1876,19 @@ static void run_40_layers_rank(
+@@ -1848,6 +1919,19 @@ static void run_40_layers_rank(
  
          sp.stop(ds41_sec_prof::S_ENG);
  
@@ -89,7 +145,7 @@ index 42bdf66..12578fd 100644
          // 2. Attention HC mixes & pre + norm
          sp.start();
          if (il == 0 || w.has_engram) {
-@@ -2294,7 +2335,8 @@ static void run_40_layers_rank(
+@@ -2294,17 +2378,79 @@ static void run_40_layers_rank(
              ggml_tensor t_w   = make_from_desc(rank, w.ffn_gate_inp);
              ggml_tensor t_in  = make_tensor_2d(rank, d_cur, GGML_TYPE_F32, DS41_N_EMBD, nt);
              ggml_tensor t_out = make_tensor_2d(rank, d_logits, GGML_TYPE_F32, DS41_N_EXPERT, nt);
@@ -99,7 +155,80 @@ index 42bdf66..12578fd 100644
          }
  
          int32_t * d_local_ids = alloc.alloc<int32_t>(DS41_N_USED * nt);
-@@ -2319,7 +2361,7 @@ static void run_40_layers_rank(
+         float   * d_local_w   = alloc.alloc<float>(DS41_N_USED * nt);
++        int32_t * d_global_ids = alloc.alloc<int32_t>(DS41_N_USED * nt);
++        float   * d_global_w   = alloc.alloc<float>(DS41_N_USED * nt);
+         const int64_t n_ff_moe = w.ffn_gate_exps.ne[1];
+         const int n_gpu_exp = (int) w.ffn_gate_exps.ne[2];
+         const bool use_cpu_moe = (!inp.skip_cpu_moe && desc.d_mailbox != nullptr && w.d_expert_to_slot != nullptr);
+-        int32_t * d_global_ids = (use_cpu_moe && rank == 0) ? alloc.alloc<int32_t>(DS41_N_USED * nt) : nullptr;
+-        float   * d_global_w   = (use_cpu_moe && rank == 0) ? alloc.alloc<float>(DS41_N_USED * nt)   : nullptr;
+ 
++        {
++            // generic graph と同じ fused top-k を使い、weights/ids の丸め・順序を一致させる
++            ggml_tensor t_logits{};
++            t_logits.type = GGML_TYPE_F32;
++            t_logits.ne[0] = DS41_N_EXPERT; t_logits.ne[1] = nt; t_logits.ne[2] = 1; t_logits.ne[3] = 1;
++            t_logits.nb[0] = sizeof(float); t_logits.nb[1] = DS41_N_EXPERT * sizeof(float);
++            t_logits.nb[2] = t_logits.nb[1] * nt; t_logits.nb[3] = t_logits.nb[2];
++            t_logits.data = d_logits;
++
++            ggml_tensor t_weights{};
++            t_weights.type = GGML_TYPE_F32;
++            t_weights.ne[0] = 1; t_weights.ne[1] = DS41_N_USED; t_weights.ne[2] = nt; t_weights.ne[3] = 1;
++            t_weights.nb[0] = sizeof(float); t_weights.nb[1] = sizeof(float);
++            t_weights.nb[2] = DS41_N_USED * sizeof(float); t_weights.nb[3] = t_weights.nb[2] * nt;
++            t_weights.data = d_global_w;
++
++            int32_t * d_ids_full = alloc.alloc<int32_t>(DS41_N_EXPERT * nt);
++            ggml_tensor t_ids{};
++            t_ids.type = GGML_TYPE_I32;
++            t_ids.ne[0] = DS41_N_USED; t_ids.ne[1] = nt; t_ids.ne[2] = 1; t_ids.ne[3] = 1;
++            t_ids.nb[0] = sizeof(int32_t); t_ids.nb[1] = DS41_N_EXPERT * sizeof(int32_t);
++            t_ids.nb[2] = t_ids.nb[1] * nt; t_ids.nb[3] = t_ids.nb[2];
++            t_ids.data = d_ids_full;
++
++            ggml_tensor t_bias{};
++            t_bias.type = GGML_TYPE_F32;
++            t_bias.ne[0] = DS41_N_EXPERT; t_bias.ne[1] = 1; t_bias.ne[2] = 1; t_bias.ne[3] = 1;
++            t_bias.nb[0] = sizeof(float); t_bias.nb[1] = DS41_N_EXPERT * sizeof(float);
++            t_bias.nb[2] = t_bias.nb[1]; t_bias.nb[3] = t_bias.nb[1];
++            t_bias.data = w.ffn_exp_probs_b.data;
++
++            ggml_tensor t_denom{};
++            t_denom.type = GGML_TYPE_F32;
++            t_denom.op = GGML_OP_SCALE;
++            const float denom_params[2] = { 1.0f, 1e-20f };
++            std::memcpy(t_denom.op_params, denom_params, sizeof(denom_params));
++
++            ggml_tensor t_scale{};
++            t_scale.type = GGML_TYPE_F32;
++            t_scale.op = GGML_OP_SCALE;
++            const float scale_params[2] = { 1.5f, 0.0f };
++            std::memcpy(t_scale.op_params, scale_params, sizeof(scale_params));
++
++            ggml_cuda_topk_moe_args args{};
++            args.sqrt_softplus = true;
++            args.prob_bias     = true;
++            args.norm          = true;
++            args.norm_bias     = true;
++            args.scale         = true;
++
++            ggml_cuda_op_topk_moe(ctx, &t_logits, &t_weights, &t_ids, &t_denom, &t_scale, &t_bias, args);
++
++            ds41_compact_topk_ids_kernel<<<nt, 32, 0, stream>>>(
++                d_ids_full, d_global_ids, DS41_N_USED, DS41_N_EXPERT, nt);
++            ds41_map_local_experts_kernel<<<(DS41_N_USED * nt + 127) / 128, 128, 0, stream>>>(
++                d_global_ids, d_global_w, w.d_expert_to_slot, n_gpu_exp, -1,
++                d_local_ids, d_local_w, DS41_N_USED * nt);
++        }
++
++        // generic の fused top-k は expert 選択が一致しないため、custom router の結果で上書きする。
++        // (fused 経路は比較用に残し、最終的な dispatch には使わない)
+         ds41_router_topk_tp2_kernel<<<nt, 128, 0, stream>>>(
+             d_logits,
+             static_cast<const float *>(w.ffn_exp_probs_b.data),
+@@ -2319,7 +2465,7 @@ static void run_40_layers_rank(
              void * mb_il = static_cast<uint8_t *>(desc.d_mailbox) + (size_t) il * desc.mailbox_stride;
              int32_t * d_mb_dummy_ids = alloc.alloc<int32_t>(DS41_N_USED * nt);
              ds41_cuda_launch_dispatch_decode(
@@ -108,7 +237,7 @@ index 42bdf66..12578fd 100644
                  DS41_N_USED, w.d_expert_to_slot, d_cur,
                  d_global_ids, d_global_w, d_mb_dummy_ids, nullptr,
                  desc.d_cpu_done_seq);
-@@ -2466,6 +2508,12 @@ struct ds41_engine_ctx * ds41_engine_create(
+@@ -2466,6 +2612,12 @@ struct ds41_engine_ctx * ds41_engine_create(
          CUDA_CHECK(cudaMalloc(&eng->d_tokens[r],       ds41_engine_ctx::MAX_BATCH * sizeof(int32_t)));
          CUDA_CHECK(cudaMalloc(&eng->d_pos[r],          ds41_engine_ctx::MAX_BATCH * sizeof(int32_t)));
          CUDA_CHECK(cudaMalloc(&eng->d_k_write_idxs[r], ds41_engine_ctx::MAX_BATCH * sizeof(int64_t)));
@@ -121,7 +250,7 @@ index 42bdf66..12578fd 100644
          CUDA_CHECK(cudaMalloc(&eng->d_raw_mask[r],     eng->mask_cap_bytes));
          CUDA_CHECK(cudaMalloc(&eng->d_csa_mask[r],     eng->mask_cap_bytes));
          CUDA_CHECK(cudaMalloc(&eng->d_hca_mask[r],     eng->mask_cap_bytes));
-@@ -2520,6 +2568,10 @@ void ds41_engine_destroy(struct ds41_engine_ctx * eng) {
+@@ -2520,6 +2672,10 @@ void ds41_engine_destroy(struct ds41_engine_ctx * eng) {
          cudaFree(eng->d_tokens[r]);
          cudaFree(eng->d_pos[r]);
          cudaFree(eng->d_k_write_idxs[r]);
@@ -132,7 +261,7 @@ index 42bdf66..12578fd 100644
          cudaFree(eng->d_raw_mask[r]);
          cudaFree(eng->d_csa_mask[r]);
          cudaFree(eng->d_hca_mask[r]);
-@@ -2743,6 +2795,15 @@ bool ds41_engine_forward(
+@@ -2743,6 +2899,15 @@ bool ds41_engine_forward(
          CUDA_CHECK(cudaSetDevice(eng->cuda_ctx[r]->device));
          CUDA_CHECK(cudaStreamSynchronize(eng->cuda_ctx[r]->stream()));
      }
@@ -148,7 +277,7 @@ index 42bdf66..12578fd 100644
      if (do_prof) {
          auto t_end = clk::now();
          double h2d_ms = std::chrono::duration<double, std::milli>(t_h2d - t_start).count();
-@@ -2755,6 +2816,22 @@ bool ds41_engine_forward(
+@@ -2755,6 +2920,22 @@ bool ds41_engine_forward(
      return ds41_p2p_ar_get_timeouts(eng->ar_ctx, 0) == 0 && ds41_p2p_ar_get_timeouts(eng->ar_ctx, 1) == 0;
  }
  
@@ -291,7 +420,7 @@ index 741e25e..908ab9c 100644
  private:
      struct impl;
 diff --git a/src/ds41-hybrid-moe.cpp b/src/ds41-hybrid-moe.cpp
-index e602ba2..d8571d3 100644
+index e602ba2..a11d90b 100644
 --- a/src/ds41-hybrid-moe.cpp
 +++ b/src/ds41-hybrid-moe.cpp
 @@ -160,7 +160,7 @@ static inline void ds41_vec_dot_iq1_m_dual_q8_K(
@@ -321,7 +450,7 @@ index e602ba2..d8571d3 100644
      int n,
      float * GGML_RESTRICT s0,
      float * GGML_RESTRICT s1,
-@@ -1050,6 +1050,33 @@ struct ds41_hybrid_moe_context::impl {
+@@ -1050,6 +1050,37 @@ struct ds41_hybrid_moe_context::impl {
          spin_barrier(nth);
      }
  
@@ -342,8 +471,12 @@ index e602ba2..d8571d3 100644
 +        if (!f) {
 +            return;
 +        }
-+        int32_t hdr[3] = { mb->il, n_tok, mb->n_embd };
-+        std::fwrite(hdr, sizeof(int32_t), 3, f);
++        int32_t hdr[8] = {
++            mb->il, n_tok, mb->n_embd,
++            (int32_t) mb->dispatch_seq, (int32_t) mb->cpu_req_seq, (int32_t) mb->cpu_done_seq,
++            (int32_t) mb->dev_seq[0], (int32_t) mb->combine_done[0],
++        };
++        std::fwrite(hdr, sizeof(int32_t), 8, f);
 +        std::fwrite(mb->cpu_n_per_tok, sizeof(int32_t), n_tok, f);
 +        std::fwrite(mb->cpu_expert_slots, sizeof(int32_t), (size_t) n_tok * 16, f);
 +        std::fwrite(mb->cpu_weights, sizeof(float), (size_t) n_tok * 16, f);
@@ -355,7 +488,7 @@ index e602ba2..d8571d3 100644
      void worker_entry(int ith, ds41_mailbox * mb) {
          uint64_t local_gen = 0;
  
-@@ -1183,6 +1210,10 @@ struct ds41_hybrid_moe_context::impl {
+@@ -1183,6 +1214,10 @@ struct ds41_hybrid_moe_context::impl {
                              }
                          }
  
