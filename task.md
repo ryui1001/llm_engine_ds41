@@ -49,7 +49,7 @@
 - [x] 動的バイパス制御を実装・実機確認（C=1 は DSpark `Q8_0` を ON、C=2 は新規 draft を自動 bypass して既存 M2 バッチ forward へ切替。切替前に開始した in-flight draft 1 件は境界をまたぐ場合あり）
 - [x] RTX 3090 に DSpark のみを配置し、空き VRAM **16,167 MiB** を維持（MoE/KV 配置なし、14 GiB 以上を確保）
 - [x] DSpark が参照する層 37〜39 の入力をカスタム verifier から `layer_inp_dev` へ書き戻し（engine device → Pinned Host → `ggml_backend_tensor_set`）。受理率は **4.32% → 47.4%** に回復（`patches/step4_4b_dspark_hidden_export.patch`）
-- [ ] 単独 Decode **130〜160+ tok/s** と品質ゲート PASS（修正後の 200K / `N_gpu=240`: C=1 **27.992 tok/s**、受理 **37/78（47.4%）**、KLD **0.061112**、CE-PPL -0.114%。`p_min=0.50` の A/B は coding **37.726** / math **44.454 tok/s**、受理 **63.2% / 62.3%**。層入力は rollback 前の 2 ステップまで cos 0.99999988 で一致するが、3 ステップ目以降は cos 0.919〜0.997 に乖離し、DSV4 rollback 後の状態不一致が残る。CPU `IQ1_S` カーネルは純正と max_err=0 で一致。詳細は [`benchmarks/log.md`](benchmarks/log.md) §15）
+- [ ] 単独 Decode **130〜160+ tok/s** と品質ゲート PASS（修正後の 200K / `N_gpu=240`: C=1 **27.992 tok/s**、受理 **37/78（47.4%）**、KLD **0.061112**、CE-PPL -0.114%。`p_min=0.50` の A/B は coding **37.726** / math **44.454 tok/s**、受理 **63.2% / 62.3%**。層入力は CPU MoE 有効時のみ 3 ステップ目以降 cos 0.919〜0.997 に乖離するが、`DS41_SKIP_CPU=1` では nt=1 cos **0.999514** で一致するため、DSV4 の状態復元は正常で残因は **CPU MoE 統合側**（custom router/dispatch または `compute_batch_experts` の加算順）。Q1 の BF16 AllReduce A/B は KLD 改善なし（0.063）。CPU `IQ1_S` カーネルは純正と max_err=0 で一致。詳細は [`benchmarks/log.md`](benchmarks/log.md) §15–16）
 
 ### Milestone 5: 常駐サーバー仕上げ（本番移行ゲート）
 - [ ] CPU Mailbox ワーカーのハイブリッド待機化（生成中のみ短時間スピン、無通信数 ms で futex / condvar スリープへ移行しアイドル時 CPU 負荷ゼロ化）

@@ -594,3 +594,43 @@ Long-gen Word Greedy は、同じ条件でも前 2.47% / 後 58.02% のように
   3. Milestone 3 の Grouped GEMM を `nt=4` verifier に適用し、CPU MoE を削減する。
   4. 上記の後に `p_min` / `n_max` を再調整する。
 - 成果物: `patches/step4_4b_dspark_hidden_export.patch`、`scripts/bench_m4_ab.py`、`scripts/compare_layer_inp.py`、`benchmarks/results/m4_ab_hidden_*.json`、`benchmarks/results/m4_ab_dump_*.json`、`benchmarks/results/milestone4_20261130T054645Z/`、`logs/m4_ab_*.log`、`logs/milestone4_server_20261130T054645Z.log`。
+
+---
+
+## 16. Step 4-4c: Q1 BF16 AllReduce A/B と rollback 原因の再切り分け（2026-11-30）
+
+### 16.1 Q1: `GGML_CUDA_AR_BF16_THRESHOLD` の A/B
+`allreduce.cu:432-435` の既定値は `1` で、F32 入力の AllReduce は BF16 に丸められる。`GGML_CUDA_AR_BF16_THRESHOLD=0` で無効化し、200K / `N_gpu=240` / DSpark ON で比較した。
+
+| 条件 | KLD（前） | KLD（後） | Top-1（前/後） | CE-PPL 差分（前/後） |
+| :--- | ---: | ---: | :---: | :---: |
+| BF16 既定（`=1`） | 0.063988 | 0.064949 | 95.31% / 95.31% | -0.550% / -0.205% |
+| FP32（`=0`） | 0.062734 | 0.065555 | 90.62% / 89.06% | -2.823% / -2.245% |
+
+- **KLD は改善しない**（0.063 → 0.063）。FP32 化は Top-1 を 95.31% → 90.62% に悪化させた。
+- したがって、BF16 AllReduce はこの構成（200K / `N_gpu=240`）の KLD 主因ではない。**環境変数は採用しない**。
+- `n=8` の速度は代表値ではないため、速度の結論には使わない。
+
+### 16.2 Rollback 原因の再切り分け: `DS41_SKIP_CPU=1`
+CPU MoE を無効化した状態で、generic（`DS41_CUSTOM_FORWARD=0`）と custom（`=1`）の層入力を同一 token / position で比較した。
+
+| 条件 | nt=4 verifier | nt=1 decode |
+| :--- | :---: | :---: |
+| CPU MoE 有効 | 最初の 2 ステップは cos 0.99999988、3 ステップ目以降 0.919〜0.997 | 0.99448 |
+| **`DS41_SKIP_CPU=1`** | **cos 0.99999988、max_abs=0（PASS）** | **cos 0.999514、max_abs=0.384（PASS）** |
+
+- CPU MoE を切ると、rollback をまたいでも generic と custom が一致する。
+- したがって **DSV4 の `state_restore` / `state_snapshot` / `persist` は正しく**、Step 4-4b で観測した 3 ステップ目以降の乖離は **CPU MoE 統合側**（custom router/dispatch の `global_ids` / weights、または `compute_batch_experts` の加算順）に由来する。
+- 元の「rollback 状態ズレ」仮説は、少なくとも状態復元そのものについては**否定された**。state コードの変更は行わない。
+
+### 16.3 Q2 / Q4 / Q5 の状況
+- 今回は Q1 と原因切り分けを優先したため、**Q2（融合 GEMV）・Q4（4 トークン CPU カーネル）・Q5（`WORK_BYTES` 削減と `N_gpu=248`）は未適用**である。
+- Q4 / Q2 を先に適用すると、CPU MoE の入力・routing の差とカーネル差が混ざり、原因の切り分けが難しくなる。まず custom router/dispatch の `global_ids` / weights を generic の `selected_experts` と同一ステップで比較し、`compute_batch_experts` の加算順を per-token 参照に合わせるのが先である。
+- Q5 は `bump_alloc` の実ピーク計測（nt=1/2/4/6）と、`WORK_BYTES = 384 MiB` 削減後の `N_gpu=248` 起動試験が必要である。
+- `patches/step4_4c_rollback_and_quickwins.patch` は、ソース側に新しい修正がないため `step4_4b_dspark_hidden_export.patch` と同一内容である（診断スクリプト・計測結果は別途保存）。
+
+### 16.4 現在の到達点
+- Step 4-4b の hidden export 修正により、C=1 **27.992 tok/s**、受理 **47.4%**、`p_min=0.50` で coding **37.726** / math **44.454 tok/s**。
+- Q1 は効果なし。rollback 状態は正しく、残る律速は **CPU MoE 統合と CPU MoE コスト**である。
+- KLD は **0.061〜0.065** で、品質ゲート（≤ 0.02）は未達。M4 は `[ ]` を維持する。
+- 次の最優先は、custom router/dispatch と generic の expert 選択・重みの一致確認、および `compute_batch_experts` の加算順の一致。その後に Q4 → Q2 → Q5 を再開する。
