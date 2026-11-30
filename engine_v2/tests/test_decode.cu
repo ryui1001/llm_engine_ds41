@@ -1,10 +1,13 @@
+#include "cpu_moe_avx2.hpp"
 #include "p2p_allreduce.hpp"
 #include "quant_types.hpp"
 
 #include <cuda_runtime_api.h>
+#include <immintrin.h>
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -189,6 +192,300 @@ void test_p2p_allreduce() {
     require_cuda(cudaFree(output1), "GPU 1 output free failed");
 }
 
+float test_half_to_float(uint16_t bits) {
+    return _cvtsh_ss(bits);
+}
+
+int8_t test_grid_byte(uint64_t entry, size_t index) {
+    return static_cast<int8_t>((entry >> (8 * index)) & 0xffu);
+}
+
+std::vector<uint8_t> make_cpu_weights(ds41::quant::QuantType type, size_t blocks) {
+    std::vector<uint8_t> bytes(blocks * ds41::quant::block_bytes(type));
+    for (size_t i = 0; i < bytes.size(); ++i) {
+        bytes[i] = static_cast<uint8_t>((i * 37 + 11) & 0xff);
+    }
+    const uint16_t scale = 0x2400;
+    if (type == ds41::quant::QuantType::IQ1_S) {
+        for (size_t block = 0; block < blocks; ++block) {
+            std::memcpy(bytes.data() + block * 50, &scale, sizeof(scale));
+        }
+    } else if (type == ds41::quant::QuantType::IQ1_M) {
+        for (size_t block = 0; block < blocks; ++block) {
+            uint8_t * scales = bytes.data() + block * 56 + 48;
+            for (size_t i = 0; i < 8; ++i) {
+                scales[i] = static_cast<uint8_t>(0x20 | (i & 0xf));
+            }
+        }
+    } else {
+        for (size_t block = 0; block < blocks; ++block) {
+            std::memcpy(bytes.data() + block * ds41::quant::block_bytes(type),
+                        &scale, sizeof(scale));
+        }
+    }
+    return bytes;
+}
+
+std::vector<ds41::quant::block_q8_K> make_cpu_inputs(size_t blocks) {
+    std::vector<ds41::quant::block_q8_K> input(blocks);
+    for (size_t block = 0; block < blocks; ++block) {
+        input[block].d = 0.25f;
+        for (size_t i = 0; i < 256; ++i) {
+            input[block].qs[i] = static_cast<int8_t>(static_cast<int>((i * 29 + block * 7) % 255) - 127);
+        }
+        for (size_t group = 0; group < 16; ++group) {
+            int sum = 0;
+            for (size_t i = 0; i < 16; ++i) {
+                sum += input[block].qs[group * 16 + i];
+            }
+            input[block].bsums[group] = static_cast<int16_t>(sum);
+        }
+    }
+    return input;
+}
+
+float ref_iq1_s(const uint8_t * weights, const ds41::quant::block_q8_K * input) {
+    const auto * block = reinterpret_cast<const ds41::quant::block_iq1_s *>(weights);
+    float sum = 0.0f;
+    for (size_t k = 0; k < 256; ++k) {
+        const size_t ib = k / 32;
+        const size_t l = (k % 32) / 8;
+        const size_t j = k % 8;
+        const uint16_t qh = block->qh[ib];
+        const uint32_t index = block->qs[4 * ib + l] | (((qh >> (3 * l)) & 7u) << 8);
+        const int local_scale = 2 * ((qh >> 12) & 7) + 1;
+        const float delta = (qh & 0x8000) ? -0.125f : 0.125f;
+        const int grid = test_grid_byte(ds41::quant::iq1s_grid[index], j);
+        sum += test_half_to_float(block->d) * local_scale * (grid + delta) * input->qs[k];
+    }
+    return input->d * sum;
+}
+
+float ref_iq1_m(const uint8_t * weights, const ds41::quant::block_q8_K * input) {
+    const auto * block = reinterpret_cast<const ds41::quant::block_iq1_m *>(weights);
+    uint16_t scales[4];
+    std::memcpy(scales, block->scales, sizeof(scales));
+    const uint16_t d_bits = static_cast<uint16_t>((scales[0] >> 12) |
+        ((scales[1] >> 8) & 0x00f0) | ((scales[2] >> 4) & 0x0f00) | (scales[3] & 0xf000));
+    float sum = 0.0f;
+    for (size_t g = 0; g < 16; ++g) {
+        const int local_scale = 2 * ((block->scales[g / 4] >> (3 * (g % 4))) & 7) + 1;
+        for (size_t p = 0; p < 2; ++p) {
+            const uint32_t index = block->qs[2 * g + p] |
+                (((block->qh[g] >> (4 * p)) & 7u) << 8);
+            const float delta = (block->qh[g] & (0x08u << (4 * p))) ? -0.125f : 0.125f;
+            for (size_t j = 0; j < 8; ++j) {
+                const size_t k = 16 * g + 8 * p + j;
+                const int grid = test_grid_byte(ds41::quant::iq1s_grid[index], j);
+                sum += test_half_to_float(d_bits) * local_scale * (grid + delta) * input->qs[k];
+            }
+        }
+    }
+    return input->d * sum;
+}
+
+float ref_iq2_xxs(const uint8_t * weights, const ds41::quant::block_q8_K * input) {
+    const auto * block = reinterpret_cast<const ds41::quant::block_iq2_xxs *>(weights);
+    float sum = 0.0f;
+    for (size_t ib = 0; ib < 8; ++ib) {
+        uint32_t aux[2];
+        std::memcpy(aux, block->qs + 4 * ib, sizeof(aux));
+        const auto * bytes = reinterpret_cast<const uint8_t *>(aux);
+        const float db = test_half_to_float(block->d) * (0.5f + (aux[1] >> 28)) * 0.25f;
+        for (size_t l = 0; l < 4; ++l) {
+            const auto * grid = reinterpret_cast<const uint8_t *>(ds41::quant::iq2xxs_grid + bytes[l]);
+            const uint8_t signs = ds41::quant::ksigns_iq2xs[(aux[1] >> (7 * l)) & 127];
+            for (size_t j = 0; j < 8; ++j) {
+                const size_t k = ib * 32 + l * 8 + j;
+                sum += db * grid[j] * ((signs & ds41::quant::kmask_iq2xs[j]) ? -1.0f : 1.0f) *
+                       input->qs[k];
+            }
+        }
+    }
+    return input->d * sum;
+}
+
+float ref_iq2_xs(const uint8_t * weights, const ds41::quant::block_q8_K * input) {
+    const auto * block = reinterpret_cast<const ds41::quant::block_iq2_xs *>(weights);
+    float sum = 0.0f;
+    for (size_t ib = 0; ib < 8; ++ib) {
+        const float db0 = test_half_to_float(block->d) * (0.5f + (block->scales[ib] & 0xf)) * 0.25f;
+        const float db1 = test_half_to_float(block->d) * (0.5f + (block->scales[ib] >> 4)) * 0.25f;
+        for (size_t l = 0; l < 4; ++l) {
+            const uint16_t packed = block->qs[4 * ib + l];
+            const auto * grid = reinterpret_cast<const uint8_t *>(ds41::quant::iq2xs_grid + (packed & 511));
+            const uint8_t signs = ds41::quant::ksigns_iq2xs[packed >> 9];
+            const float db = l < 2 ? db0 : db1;
+            for (size_t j = 0; j < 8; ++j) {
+                const size_t k = ib * 32 + l * 8 + j;
+                sum += db * grid[j] * ((signs & ds41::quant::kmask_iq2xs[j]) ? -1.0f : 1.0f) *
+                       input->qs[k];
+            }
+        }
+    }
+    return input->d * sum;
+}
+
+float ref_iq2_s(const uint8_t * weights, const ds41::quant::block_q8_K * input) {
+    const auto * block = reinterpret_cast<const ds41::quant::block_iq2_s *>(weights);
+    float sum = 0.0f;
+    const uint8_t * qs = block->qs;
+    const uint8_t * signs = block->qs + 32;
+    for (size_t ib = 0; ib < 8; ++ib) {
+        const float db0 = test_half_to_float(block->d) * (0.5f + (block->scales[ib] & 0xf)) * 0.25f;
+        const float db1 = test_half_to_float(block->d) * (0.5f + (block->scales[ib] >> 4)) * 0.25f;
+        for (size_t l = 0; l < 4; ++l) {
+            const size_t index = qs[l] | ((block->qh[ib] << (8 - 2 * l)) & 0x300);
+            const auto * grid = reinterpret_cast<const uint8_t *>(ds41::quant::iq2s_grid + index);
+            const float db = l < 2 ? db0 : db1;
+            for (size_t j = 0; j < 8; ++j) {
+                const size_t k = ib * 32 + l * 8 + j;
+                sum += db * grid[j] * ((signs[l] & ds41::quant::kmask_iq2xs[j]) ? -1.0f : 1.0f) *
+                       input->qs[k];
+            }
+        }
+        qs += 4;
+        signs += 4;
+    }
+    return input->d * sum;
+}
+
+float ref_cpu_dot(ds41::quant::QuantType type, const uint8_t * weights,
+                  const ds41::quant::block_q8_K * input, size_t blocks) {
+    float result = 0.0f;
+    for (size_t block = 0; block < blocks; ++block) {
+        const uint8_t * current = weights + block * ds41::quant::block_bytes(type);
+        switch (type) {
+            case ds41::quant::QuantType::IQ1_S: result += ref_iq1_s(current, input + block); break;
+            case ds41::quant::QuantType::IQ1_M: result += ref_iq1_m(current, input + block); break;
+            case ds41::quant::QuantType::IQ2_XXS: result += ref_iq2_xxs(current, input + block); break;
+            case ds41::quant::QuantType::IQ2_XS: result += ref_iq2_xs(current, input + block); break;
+            case ds41::quant::QuantType::IQ2_S: result += ref_iq2_s(current, input + block); break;
+            default: throw std::runtime_error("unsupported CPU test type");
+        }
+    }
+    return result;
+}
+
+void require_close(float actual, float expected, const std::string & message) {
+    require(std::fabs(actual - expected) <= 1e-5f,
+            message + ": actual=" + std::to_string(actual) + " expected=" + std::to_string(expected));
+}
+
+int32_t test_nearest_int(float value) {
+    const float shifted = value + 12582912.0f;
+    int32_t bits = 0;
+    std::memcpy(&bits, &shifted, sizeof(bits));
+    return (bits & 0x007fffff) - 0x00400000;
+}
+
+void test_q8_k_quantizer() {
+    std::array<float, 256> values{};
+    for (size_t i = 0; i < values.size(); ++i) {
+        values[i] = std::sin(static_cast<float>(i) * 0.17f) * 3.25f;
+    }
+    ds41::quant::block_q8_K actual{};
+    ds41::cpu::quantize_q8_k(values.data(), &actual, 1);
+    float amax = 0.0f;
+    float maximum = 0.0f;
+    for (float value : values) {
+        const float magnitude = std::fabs(value);
+        if (magnitude > amax) {
+            amax = magnitude;
+            maximum = value;
+        }
+    }
+    const float inverse = maximum != 0.0f ? -127.0f / maximum : 0.0f;
+    require(actual.d == (maximum != 0.0f ? 1.0f / inverse : 0.0f), "wrong Q8_K scale");
+    for (size_t i = 0; i < values.size(); ++i) {
+        const int quantized = maximum == 0.0f ? 0 : std::min(127, test_nearest_int(inverse * values[i]));
+        require(actual.qs[i] == quantized, "wrong Q8_K quant");
+    }
+    for (size_t group = 0; group < 16; ++group) {
+        int sum = 0;
+        for (size_t i = 0; i < 16; ++i) sum += actual.qs[group * 16 + i];
+        require(actual.bsums[group] == sum, "wrong Q8_K bsums");
+    }
+    std::array<float, 256> zeros{};
+    ds41::quant::block_q8_K zero{};
+    zero.bsums[0] = 123;
+    ds41::cpu::quantize_q8_k(zeros.data(), &zero, 1);
+    require(zero.d == 0.0f, "wrong zero Q8_K scale");
+    for (int16_t sum : zero.bsums) require(sum == 0, "zero Q8_K bsums not cleared");
+}
+
+void test_cpu_moe_dots() {
+    using ds41::quant::QuantType;
+    const std::array<QuantType, 5> types = {
+        QuantType::IQ1_S, QuantType::IQ1_M, QuantType::IQ2_XXS, QuantType::IQ2_XS, QuantType::IQ2_S};
+    for (QuantType type : types) {
+        for (size_t blocks : {size_t(1), size_t(9), size_t(20)}) {
+            const auto weights = make_cpu_weights(type, blocks);
+            const auto input = make_cpu_inputs(blocks);
+            const float expected = ref_cpu_dot(type, weights.data(), input.data(), blocks);
+            float actual = 0.0f;
+            switch (type) {
+                case QuantType::IQ1_S: actual = ds41::cpu::dot_iq1_s(weights.data(), input.data(), blocks); break;
+                case QuantType::IQ1_M: actual = ds41::cpu::dot_iq1_m(weights.data(), input.data(), blocks); break;
+                case QuantType::IQ2_XXS: actual = ds41::cpu::dot_iq2_xxs(weights.data(), input.data(), blocks); break;
+                case QuantType::IQ2_XS: actual = ds41::cpu::dot_iq2_xs(weights.data(), input.data(), blocks); break;
+                case QuantType::IQ2_S: actual = ds41::cpu::dot_iq2_s(weights.data(), input.data(), blocks); break;
+                default: break;
+            }
+            require_close(actual, expected, "CPU dot mismatch");
+        }
+    }
+
+    const auto gate = make_cpu_weights(QuantType::IQ1_S, 4);
+    const auto up = make_cpu_weights(QuantType::IQ1_M, 4);
+    const auto input = make_cpu_inputs(4);
+    float gate1 = 0.0f;
+    float up1 = 0.0f;
+    ds41::cpu::dot_iq1_s_dual_1(gate.data(), gate.data(), input.data(), 1, &gate1, &up1);
+    require_close(gate1, ref_cpu_dot(QuantType::IQ1_S, gate.data(), input.data(), 1), "IQ1_S dual1 gate");
+    require_close(up1, ref_cpu_dot(QuantType::IQ1_S, gate.data(), input.data(), 1), "IQ1_S dual1 up");
+    ds41::cpu::dot_iq1_m_dual_1(up.data(), up.data(), input.data(), 1, &gate1, &up1);
+    require_close(gate1, ref_cpu_dot(QuantType::IQ1_M, up.data(), input.data(), 1), "IQ1_M dual1 gate");
+    require_close(up1, ref_cpu_dot(QuantType::IQ1_M, up.data(), input.data(), 1), "IQ1_M dual1 up");
+
+    std::array<float, 8> dual2_s{};
+    std::array<float, 8> dual4_s{};
+    std::array<float, 4> single2_s{};
+    std::array<float, 4> single4_s{};
+    std::array<float, 8> dual2_m{};
+    std::array<float, 8> dual4_m{};
+    std::array<float, 4> single2_m{};
+    std::array<float, 4> single4_m{};
+    ds41::cpu::dot_iq1_s_dual_2(gate.data(), gate.data(), input.data(), 2, dual2_s.data());
+    ds41::cpu::dot_iq1_s_dual_4(gate.data(), gate.data(), input.data(), 4, dual4_s.data());
+    ds41::cpu::dot_iq1_s_single_2(gate.data(), input.data(), 2, single2_s.data());
+    ds41::cpu::dot_iq1_s_single_4(gate.data(), input.data(), 4, single4_s.data());
+    ds41::cpu::dot_iq1_m_dual_2(up.data(), up.data(), input.data(), 2, dual2_m.data());
+    ds41::cpu::dot_iq1_m_dual_4(up.data(), up.data(), input.data(), 4, dual4_m.data());
+    ds41::cpu::dot_iq1_m_single_2(up.data(), input.data(), 2, single2_m.data());
+    ds41::cpu::dot_iq1_m_single_4(up.data(), input.data(), 4, single4_m.data());
+    for (size_t token = 0; token < 2; ++token) {
+        const float expected_s = ref_cpu_dot(QuantType::IQ1_S, gate.data(), input.data() + token * 2, 2);
+        const float expected_m = ref_cpu_dot(QuantType::IQ1_M, up.data(), input.data() + token * 2, 2);
+        require_close(single2_s[token], expected_s, "IQ1_S single2");
+        require_close(single2_m[token], expected_m, "IQ1_M single2");
+        require_close(dual2_s[2 * token], expected_s, "IQ1_S dual2 gate");
+        require_close(dual2_s[2 * token + 1], expected_s, "IQ1_S dual2 up");
+        require_close(dual2_m[2 * token], expected_m, "IQ1_M dual2 gate");
+        require_close(dual2_m[2 * token + 1], expected_m, "IQ1_M dual2 up");
+    }
+    for (size_t token = 0; token < 4; ++token) {
+        const float expected_s = ref_cpu_dot(QuantType::IQ1_S, gate.data(), input.data() + token * 4, 4);
+        const float expected_m = ref_cpu_dot(QuantType::IQ1_M, up.data(), input.data() + token * 4, 4);
+        require_close(single4_s[token], expected_s, "IQ1_S single4");
+        require_close(single4_m[token], expected_m, "IQ1_M single4");
+        require_close(dual4_s[2 * token], expected_s, "IQ1_S dual4 gate");
+        require_close(dual4_s[2 * token + 1], expected_s, "IQ1_S dual4 up");
+        require_close(dual4_m[2 * token], expected_m, "IQ1_M dual4 gate");
+        require_close(dual4_m[2 * token + 1], expected_m, "IQ1_M dual4 up");
+    }
+}
+
 } // namespace
 
 int main(int argc, char ** argv) {
@@ -196,6 +493,8 @@ int main(int argc, char ** argv) {
         if (argc == 2 && std::string(argv[1]) == "--unit") {
             test_quant_types();
             test_p2p_allreduce();
+            test_q8_k_quantizer();
+            test_cpu_moe_dots();
             std::puts("v2-test-decode unit PASS");
             return 0;
         }
