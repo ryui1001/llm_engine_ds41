@@ -1,0 +1,146 @@
+{
+ "args": {
+  "dspark": 1,
+  "custom": 1,
+  "skip_cpu": 0,
+  "tag": "q4_p25",
+  "prompts": "coding_512,math_512",
+  "n": 128,
+  "reps": 1,
+  "port": 8099,
+  "ctx": 204800,
+  "np": 2,
+  "gpu_exp": 240,
+  "p_min": 0.25,
+  "n_max": 3,
+  "profile": 0,
+  "eval": false
+ },
+ "runs": [
+  {
+   "prompt": "coding_512",
+   "rep": 0,
+   "wall_s": 4.973,
+   "decode_tps": 36.08741907325235,
+   "ms_per_tok": 27.710488188976377,
+   "predicted_n": 128,
+   "prompt_n": 100,
+   "prompt_ms": 1448.598,
+   "prompt_tps": 69.03226429968839,
+   "draft_n": 167,
+   "draft_n_accepted": 57,
+   "spec_custom_lines": 0,
+   "spec_custom_graph_hits": 0,
+   "dspark_bypass": 0,
+   "draft_acceptance": 0.34132,
+   "mean_accepted_len": 1.92,
+   "dur_bga_ms": [
+    [
+     0.003,
+     374.586,
+     0.242
+    ]
+   ],
+   "calls_bga": [
+    [
+     3,
+     84,
+     73
+    ]
+   ],
+   "acc_per_pos": "0.565, 0.226, 0.129",
+   "vram": [
+    {
+     "index": 0,
+     "used_mib": 47764,
+     "free_mib": 776
+    },
+    {
+     "index": 1,
+     "used_mib": 45444,
+     "free_mib": 3099
+    },
+    {
+     "index": 2,
+     "used_mib": 7960,
+     "free_mib": 16167
+    }
+   ]
+  },
+  {
+   "prompt": "math_512",
+   "rep": 0,
+   "wall_s": 3.911,
+   "decode_tps": 43.72231852225448,
+   "ms_per_tok": 22.871614173228348,
+   "predicted_n": 128,
+   "prompt_n": 92,
+   "prompt_ms": 991.497,
+   "prompt_tps": 92.78898473722059,
+   "draft_n": 145,
+   "draft_n_accepted": 66,
+   "spec_custom_lines": 0,
+   "spec_custom_graph_hits": 0,
+   "dspark_bypass": 0,
+   "draft_acceptance": 0.45517,
+   "mean_accepted_len": 2.22,
+   "dur_bga_ms": [
+    [
+     0.004,
+     640.513,
+     0.434
+    ]
+   ],
+   "calls_bga": [
+    [
+     4,
+     145,
+     127
+    ]
+   ],
+   "acc_per_pos": "0.685, 0.352, 0.185",
+   "vram": [
+    {
+     "index": 0,
+     "used_mib": 47781,
+     "free_mib": 758
+    },
+    {
+     "index": 1,
+     "used_mib": 45476,
+     "free_mib": 3067
+    },
+    {
+     "index": 2,
+     "used_mib": 7960,
+     "free_mib": 16167
+    }
+   ]
+  }
+ ],
+ "vram": {
+  "after_load": [
+   {
+    "index": 0,
+    "used_mib": 47257,
+    "free_mib": 1282
+   },
+   {
+    "index": 1,
+    "used_mib": 44960,
+    "free_mib": 3583
+   },
+   {
+    "index": 2,
+    "used_mib": 7956,
+    "free_mib": 16171
+   }
+  ]
+ },
+ "log_summary": {
+  "spec_custom_total": 5,
+  "spec_custom_graph1_total": 4,
+  "dspark_bypass_total": 0,
+  "dspark_enabled_total": 1
+ }
+}
