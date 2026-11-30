@@ -330,6 +330,83 @@ index c34a713..f11501c 100644
  // Pinned Host Memory アロケータ (非同期 H2D/D2H 高速化用)
  GGML_BACKEND_API void * ds41_cuda_host_alloc(size_t bytes);
  GGML_BACKEND_API void   ds41_cuda_host_free(void * ptr);
+diff --git a/ggml/src/ggml-cuda/ds41-p2p-ar.cu b/ggml/src/ggml-cuda/ds41-p2p-ar.cu
+index 0c1f203..0f06628 100644
+--- a/ggml/src/ggml-cuda/ds41-p2p-ar.cu
++++ b/ggml/src/ggml-cuda/ds41-p2p-ar.cu
+@@ -2,6 +2,7 @@
+ #include "ggml-cuda.h"
+ 
+ #include <cuda_runtime.h>
++#include <cuda_bf16.h>
+ #include <cstdio>
+ #include <cstdlib>
+ 
+@@ -11,6 +12,10 @@ constexpr int DS41_P2P_SLOTS = 4;
+ // 開発中のハング防止用タイムアウト (~2 秒相当 @ ~1.5-1.8 GHz)
+ constexpr uint64_t DS41_P2P_TIMEOUT_CYCLES = 3500000000ULL;
+ 
++__device__ __forceinline__ float ds41_bf16_round(float x) {
++    return __bfloat162float(__float2bfloat16(x));
++}
++
+ __global__ void ds41_p2p_allreduce_kernel(
+     int rank,
+     int max_elems,
+@@ -23,7 +28,8 @@ __global__ void ds41_p2p_allreduce_kernel(
+     volatile uint32_t * __restrict__ sync_self,
+     const volatile uint32_t * __restrict__ sync_peer,
+     const uint32_t * __restrict__ step_base,
+-    int32_t * __restrict__ timeout_flag) {
++    int32_t * __restrict__ timeout_flag,
++    bool bf16) {
+ 
+     const uint32_t seq  = (*step_base) + call_idx + 1u;
+     const uint32_t slot = seq & (DS41_P2P_SLOTS - 1);
+@@ -77,14 +83,16 @@ __global__ void ds41_p2p_allreduce_kernel(
+         const float4 a = p0_v4[i];
+         const float4 b = p1_v4[i];
+         float4 c;
+-        c.x = a.x + b.x;
+-        c.y = a.y + b.y;
+-        c.z = a.z + b.z;
+-        c.w = a.w + b.w;
++        c.x = (bf16 ? ds41_bf16_round(a.x) : a.x) + (bf16 ? ds41_bf16_round(b.x) : b.x);
++        c.y = (bf16 ? ds41_bf16_round(a.y) : a.y) + (bf16 ? ds41_bf16_round(b.y) : b.y);
++        c.z = (bf16 ? ds41_bf16_round(a.z) : a.z) + (bf16 ? ds41_bf16_round(b.z) : b.z);
++        c.w = (bf16 ? ds41_bf16_round(a.w) : a.w) + (bf16 ? ds41_bf16_round(b.w) : b.w);
+         out_v4[i] = c;
+     }
+     for (int i = (n_vec << 2) + threadIdx.x; i < n_elems; i += blockDim.x) {
+-        out[i] = p0[i] + p1[i];
++        const float x0 = bf16 ? ds41_bf16_round(p0[i]) : p0[i];
++        const float x1 = bf16 ? ds41_bf16_round(p1[i]) : p1[i];
++        out[i] = x0 + x1;
+     }
+ }
+ 
+@@ -203,6 +211,11 @@ void ds41_p2p_ar_launch(
+     const int peer = 1 - rank;
+     cudaStream_t s = static_cast<cudaStream_t>(stream);
+     constexpr int threads = 512;
++    // generic の GGML_CUDA_AR_BF16_THRESHOLD と揃えるための実験スイッチ
++    static const bool bf16 = []() {
++        const char * p = std::getenv("DS41_P2P_BF16");
++        return p && std::atoi(p) != 0;
++    }();
+     ds41_p2p_allreduce_kernel<<<1, threads, 0, s>>>(
+         rank,
+         ctx->max_elems,
+@@ -215,7 +228,8 @@ void ds41_p2p_ar_launch(
+         ctx->d_sync_seq[rank],
+         ctx->d_sync_seq[peer],
+         ctx->d_step_base[rank],
+-        ctx->d_timeout_flag[rank]);
++        ctx->d_timeout_flag[rank],
++        bf16);
+ }
+ 
+ int32_t ds41_p2p_ar_get_timeouts(struct ds41_p2p_ar_ctx * ctx, int rank) {
 diff --git a/src/ds41-custom-engine.cpp b/src/ds41-custom-engine.cpp
 index 3e6930c..e063cd6 100644
 --- a/src/ds41-custom-engine.cpp
