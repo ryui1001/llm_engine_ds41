@@ -8,28 +8,28 @@
 
 ## V2-M1: 自前 GGUF `mmap` ローダーと非対称 EP
 
-- [/] **実装・実機検証中**
+- [x] **実装・実機検証完了**
   - [x] `feat/v2-native-engine` ブランチ作成
   - [x] `docs/roadmap_v2.md` 新規作成
   - [x] `GEMINI.md` と `task.md` を V2 方針へ更新
-  - [ ] `engine_v2/` 独立プロジェクトと `build_v2/` ビルド構成
-  - [ ] GGUF v3 `mmap` ローダー
-  - [ ] 量子化ブロックサイズ・行バイト数テーブル
-  - [ ] トークナイザメタデータ取得
-  - [ ] GPU 0 / GPU 1 非対称 EP メモリ配置
-  - [ ] 非 MoE 全 40 層の A6000 × 2 配置
-  - [ ] CPU エキスパートと Engram の `mmap` 保持
-  - [ ] GPU 転送後の `POSIX_MADV_DONTNEED`
-  - [ ] `MADV_HUGEPAGE` / `numactl --interleave=all` 対応
-  - [ ] `MemAvailable >= 16 GiB` 安全ガード
-  - [ ] `v2-test-loader` 実装
-  - [ ] `ldd` で `llama` / `ggml` 非依存確認
-  - [ ] 5 シャードを 60 秒以内にパース
-  - [ ] 40 層 × 384 エキスパートのポインタ欠損ゼロ確認
-  - [ ] 200K KV + 320 MiB ワークスペース + 1.5 GiB 余裕を差し引いた最大 `(N_gpu0, N_gpu1)` を実測
-  - [ ] 合計 256 個以上、または物理最大値 248〜255 個を合格値として記録
-  - [ ] `MemAvailable >= 16 GiB` と RTX 3090 使用量 0 MiB を確認
-  - [ ] `docs/v2_log.md` に結果を記録
+  - [x] `engine_v2/` 独立プロジェクトと `build_v2/` ビルド構成
+  - [x] GGUF v3 `mmap` ローダー
+  - [x] 量子化ブロックサイズ・行バイト数テーブル
+  - [x] トークナイザメタデータ取得
+  - [x] GPU 0 / GPU 1 非対称 EP メモリ配置
+  - [x] 非 MoE 全 40 層の A6000 × 2 配置
+  - [x] CPU エキスパートと Engram の `mmap` 保持
+  - [x] GPU 転送後の `POSIX_MADV_DONTNEED`
+  - [x] `MADV_HUGEPAGE` / `numactl --interleave=all` 対応
+  - [x] `MemAvailable >= 16 GiB` 安全ガード
+  - [x] `v2-test-loader` 実装
+  - [x] `ldd` で `llama` / `ggml` 非依存確認
+  - [x] 5 シャードを 60 秒以内にパース
+  - [x] 40 層 × 384 エキスパートのポインタ欠損ゼロ確認
+  - [x] 200K KV + 320 MiB ワークスペース + 1.5 GiB 余裕を差し引いた最大 `(N_gpu0, N_gpu1)` を実測
+  - [x] 合計 256 個以上、または物理最大値 248〜255 個を合格値として記録
+  - [x] `MemAvailable >= 16 GiB` と RTX 3090 の V2 ジョブ使用量 0 MiB を確認
+  - [x] `docs/v2_log.md` に結果を記録
 
 ## V2-M2: 自前 Decode
 
