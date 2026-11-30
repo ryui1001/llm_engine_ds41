@@ -1,4 +1,5 @@
 #include "gguf_loader.hpp"
+#include "placement.hpp"
 
 #include <algorithm>
 #include <array>
@@ -9,6 +10,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -252,6 +254,83 @@ void test_malformed_gguf() {
     }
 }
 
+std::string make_placement_json(const std::vector<uint32_t> & ids) {
+    std::ostringstream out;
+    out << "{\n";
+    for (int layer = 0; layer < 40; ++layer) {
+        out << "  \"" << layer << "\": [";
+        for (size_t i = 0; i < ids.size(); ++i) {
+            if (i != 0) {
+                out << ", ";
+            }
+            out << ids[i];
+        }
+        out << "]" << (layer == 39 ? "\n" : ",\n");
+    }
+    out << "}\n";
+    return out.str();
+}
+
+void write_text(const std::filesystem::path & path, const std::string & text) {
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream stream(path, std::ios::trunc);
+    stream << text;
+    require(stream.good(), "failed to write text fixture");
+}
+
+void test_placement_and_capacities() {
+    const auto path = std::filesystem::path("build_v2/test_placement.json");
+    write_text(path, make_placement_json({5, 9}));
+    auto plan = ds41::load_placement_json(path.string());
+    require(plan.hot_order.size() == 40, "wrong placement layer count");
+    require(plan.hot_order[0] == std::vector<uint32_t>({5, 9}), "wrong hot order");
+    ds41::assign_placement(plan, 2, 3);
+    require(plan.gpu0[0] == std::vector<uint32_t>({5, 9}), "wrong GPU0 placement");
+    require(plan.gpu1[0] == std::vector<uint32_t>({0, 1, 2}), "wrong GPU1 completion");
+
+    ds41::CapacityInput input;
+    input.free_bytes = {10000, 14000};
+    input.fixed_bytes = {2000, 3000};
+    input.reserve_bytes = {1500, 1500};
+    input.expert_bytes = 1000;
+    const auto capacity = ds41::compute_capacities(input);
+    require(capacity.counts[0] == 6 && capacity.counts[1] == 9,
+            "wrong asymmetric capacities");
+
+    input.free_bytes = {1000, 14000};
+    input.fixed_bytes = {500, 3000};
+    input.reserve_bytes = {600, 1500};
+    require(ds41::compute_capacities(input).counts[0] == 0,
+            "negative usable memory was not clamped");
+
+    input.free_bytes = {1000000, 1000000};
+    input.fixed_bytes = {0, 0};
+    input.reserve_bytes = {0, 0};
+    require(ds41::compute_capacities(input).counts[0] == 384,
+            "expert count cap not enforced");
+}
+
+void test_invalid_placement() {
+    const auto path = std::filesystem::path("build_v2/test_placement_bad.json");
+    bool rejected = false;
+    try {
+        write_text(path, make_placement_json({1, 1}));
+        (void) ds41::load_placement_json(path.string());
+    } catch (const std::exception &) {
+        rejected = true;
+    }
+    require(rejected, "duplicate expert ID accepted");
+
+    rejected = false;
+    try {
+        write_text(path, make_placement_json({384}));
+        (void) ds41::load_placement_json(path.string());
+    } catch (const std::exception &) {
+        rejected = true;
+    }
+    require(rejected, "out-of-range expert ID accepted");
+}
+
 std::vector<std::string> model_shard_paths() {
     std::vector<std::string> paths;
     for (int i = 1; i <= 5; ++i) {
@@ -302,6 +381,15 @@ void test_real_metadata() {
         }
     }
     require(expert_tensors == 120, "wrong expert tensor count");
+
+    auto placement = ds41::load_placement_json("models/UD-IQ1_M/ds41_expert_placement.json");
+    require(placement.hot_order.size() == 40, "wrong real placement layer count");
+    for (const auto & layer : placement.hot_order) {
+        require(layer.size() == 312, "wrong real hot expert count");
+    }
+    ds41::assign_placement(placement, 112, 144);
+    require(placement.gpu0[0].size() == 112 && placement.gpu1[0].size() == 144,
+            "wrong real asymmetric split");
 }
 
 } // namespace
@@ -317,6 +405,8 @@ int main(int argc, char ** argv) {
             test_synthetic_gguf();
             test_multi_shard_unique_tensors();
             test_malformed_gguf();
+            test_placement_and_capacities();
+            test_invalid_placement();
             std::puts("v2-test-loader unit PASS");
             return 0;
         }
