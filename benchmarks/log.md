@@ -723,3 +723,15 @@ generic 経路を `GGML_CUDA_AR_BF16_THRESHOLD=0` で FP32 AllReduce にして�
 - 否定できた原因: `n_ff`、expert 選択、トークンオフセット、Mailbox 世代同期、DSV4 rollback、BF16 AllReduce、router F32 精度、fused top-k の互換性。
 - 残る唯一の原因: custom GPU forward と generic graph のカーネル単位の丸め差。ビット一致には GPU カーネルの置き換えが必要。
 - ゲート未達のため、Q4 / Q2 / Q5 と最終 128-token A/B は未実施のままとする。
+
+### 17.9 P2P AllReduce の BF16 丸め A/B
+custom の FP32 P2P 入力を generic と同じ BF16 に丸める実験スイッチ `DS41_P2P_BF16=1` を追加し、generic BF16 と比較した。
+
+| custom AllReduce | nt=4 min_cos | nt=1 min_cos |
+| :--- | ---: | ---: |
+| FP32（既定） | 0.99999988 | 0.99447590 |
+| BF16 丸め（`DS41_P2P_BF16=1`） | 0.99999988 | 0.99442524 |
+
+- BF16 丸めにしても改善しない（nt=1 はわずかに悪化）。
+- したがって AllReduce の丸め（FP32 / BF16）は `d_cur` ドリフトの原因ではない。
+- 残るのは **attention / GPU MoE / hc_pre の custom カーネル丸め**であり、generic とのビット一致にはこれら 3 系統の置き換えが必要である。
