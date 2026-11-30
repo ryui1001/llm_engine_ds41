@@ -9,9 +9,10 @@ cd "$PROJECT_DIR"
 SERVER_BIN="third_party/llama.cpp/build/bin/llama-server"
 MODEL_PATH="models/UD-IQ1_M/DeepSeek-V4.1-Flash-1017-UD-IQ1_M-00001-of-00005.gguf"
 DSPARK_PATH="models/UD-IQ1_M/dspark-DeepSeek-V4.1-Flash-1017-Q8_0.gguf"
-PLACEMENT_JSON="models/UD-IQ1_M/ds41_expert_placement_240.json"
+GPU_EXPERTS="${DS41_M4_GPU_EXPERTS:-240}"
+PLACEMENT_JSON="models/UD-IQ1_M/ds41_expert_placement_${GPU_EXPERTS}.json"
 PORT="${DS41_M4_PORT:-8080}"
-CTX_SIZE="${DS41_M4_CTX:-307200}"
+CTX_SIZE="${DS41_M4_CTX:-204800}"
 RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)"
 OUT_DIR="benchmarks/results/milestone4_${RUN_ID}"
 SERVER_LOG="logs/milestone4_server_${RUN_ID}.log"
@@ -82,7 +83,7 @@ trap cleanup EXIT INT TERM
 
 # Keep the model's native IQ1_M/IQ1_S expert tensors in RAM. Repacking them
 # to Q4_0 exceeds the project's 95 GiB CPU-expert guard at N_gpu=240.
-DS41_GPU_EXPERTS=240 \
+DS41_GPU_EXPERTS="$GPU_EXPERTS" \
 DS41_THREADS=32 \
 DS41_CPU_QTYPE=none \
 DS41_MAX_CPU_EXPS_GB=95 \

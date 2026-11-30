@@ -1,0 +1,41 @@
+{
+ "args": {
+  "dspark": 1,
+  "tag": "probe_240",
+  "prompts": "coding_512",
+  "n": 128,
+  "reps": 0,
+  "port": 8099,
+  "ctx": 204800,
+  "np": 2,
+  "gpu_exp": 240,
+  "profile": 0,
+  "eval": false
+ },
+ "runs": [],
+ "vram": {
+  "after_load": [
+   {
+    "index": 0,
+    "used_mib": 46872,
+    "free_mib": 1667
+   },
+   {
+    "index": 1,
+    "used_mib": 44960,
+    "free_mib": 3583
+   },
+   {
+    "index": 2,
+    "used_mib": 7956,
+    "free_mib": 16171
+   }
+  ]
+ },
+ "log_summary": {
+  "spec_custom_total": 4,
+  "spec_custom_graph1_total": 4,
+  "dspark_bypass_total": 0,
+  "dspark_enabled_total": 1
+ }
+}

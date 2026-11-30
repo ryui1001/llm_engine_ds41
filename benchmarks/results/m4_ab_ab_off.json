@@ -1,0 +1,126 @@
+{
+ "args": {
+  "dspark": 0,
+  "tag": "ab_off",
+  "prompts": "coding_512,math_512",
+  "n": 128,
+  "reps": 1,
+  "port": 8099,
+  "ctx": 307200,
+  "np": 2,
+  "gpu_exp": 240,
+  "profile": 0,
+  "eval": true
+ },
+ "runs": [
+  {
+   "prompt": "coding_512",
+   "rep": 0,
+   "wall_s": 4.411,
+   "decode_tps": 43.56099843180405,
+   "ms_per_tok": 22.95631496062992,
+   "predicted_n": 128,
+   "prompt_n": 100,
+   "prompt_ms": 1468.955,
+   "prompt_tps": 68.07560476665385,
+   "draft_n": null,
+   "draft_n_accepted": null,
+   "spec_custom_lines": 0,
+   "spec_custom_graph_hits": 0,
+   "dspark_bypass": 0,
+   "draft_acceptance": null,
+   "mean_accepted_len": null,
+   "dur_bga_ms": [],
+   "acc_per_pos": null,
+   "vram": [
+    {
+     "index": 0,
+     "used_mib": 47824,
+     "free_mib": 716
+    },
+    {
+     "index": 1,
+     "used_mib": 45948,
+     "free_mib": 2595
+    },
+    {
+     "index": 2,
+     "used_mib": 300,
+     "free_mib": 23827
+    }
+   ]
+  },
+  {
+   "prompt": "math_512",
+   "rep": 0,
+   "wall_s": 4.291,
+   "decode_tps": 39.809154287430246,
+   "ms_per_tok": 25.119850393700787,
+   "predicted_n": 128,
+   "prompt_n": 92,
+   "prompt_ms": 1063.775,
+   "prompt_tps": 86.48445394937839,
+   "draft_n": null,
+   "draft_n_accepted": null,
+   "spec_custom_lines": 0,
+   "spec_custom_graph_hits": 0,
+   "dspark_bypass": 0,
+   "draft_acceptance": null,
+   "mean_accepted_len": null,
+   "dur_bga_ms": [],
+   "acc_per_pos": null,
+   "vram": [
+    {
+     "index": 0,
+     "used_mib": 47928,
+     "free_mib": 611
+    },
+    {
+     "index": 1,
+     "used_mib": 45964,
+     "free_mib": 2579
+    },
+    {
+     "index": 2,
+     "used_mib": 300,
+     "free_mib": 23827
+    }
+   ]
+  }
+ ],
+ "vram": {
+  "after_load": [
+   {
+    "index": 0,
+    "used_mib": 47300,
+    "free_mib": 1240
+   },
+   {
+    "index": 1,
+    "used_mib": 45472,
+    "free_mib": 3071
+   },
+   {
+    "index": 2,
+    "used_mib": 300,
+    "free_mib": 23827
+   }
+  ]
+ },
+ "eval_before": {
+  "gate": "benchmarks/results/m4_ab_eval_ab_off_before.json",
+  "cand": "benchmarks/results/m4_ab_cand_ab_off_before.json",
+  "rc": 1
+ },
+ "eval_after": {
+  "gate": "benchmarks/results/m4_ab_eval_ab_off_after.json",
+  "cand": "benchmarks/results/m4_ab_cand_ab_off_after.json",
+  "rc": 1
+ },
+ "log_summary": {
+  "spec_custom_total": 0,
+  "spec_custom_graph1_total": 0,
+  "dspark_bypass_total": 0,
+  "dspark_enabled_total": 0
+ }
+}
