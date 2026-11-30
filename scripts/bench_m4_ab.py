@@ -107,6 +107,7 @@ def run_eval(base, tag):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dspark", type=int, choices=(0, 1), required=True)
+    ap.add_argument("--custom", type=int, choices=(0, 1), default=1)
     ap.add_argument("--tag", required=True)
     ap.add_argument("--prompts", default="coding_512,math_512")
     ap.add_argument("--n", type=int, default=128)
@@ -115,6 +116,8 @@ def main():
     ap.add_argument("--ctx", type=int, default=204800)
     ap.add_argument("--np", type=int, default=2)
     ap.add_argument("--gpu-exp", type=int, default=240)
+    ap.add_argument("--p-min", type=float, default=0.0)
+    ap.add_argument("--n-max", type=int, default=3)
     ap.add_argument("--profile", type=int, default=0)
     ap.add_argument("--eval", action="store_true")
     args = ap.parse_args()
@@ -136,7 +139,7 @@ def main():
         "DS41_CPU_QTYPE": "none",
         "DS41_MAX_CPU_EXPS_GB": "95",
         "DS41_EXPERT_PLACEMENT": placement,
-        "DS41_CUSTOM_FORWARD": "1",
+        "DS41_CUSTOM_FORWARD": str(args.custom),
         "DS41_CUSTOM_GRAPH": "1",
         "DS41_PROFILE": str(args.profile),
         "DS41_CUSTOM_PROFILE": str(args.profile),
@@ -154,8 +157,10 @@ def main():
     if args.dspark:
         inner_cmd += [
             "-md", DSPARK, "-ngld", "99", "-devd", "CUDA2",
-            "--spec-type", "draft-dspark", "--spec-draft-n-max", "3",
+            "--spec-type", "draft-dspark", "--spec-draft-n-max", str(args.n_max),
         ]
+        if args.p_min > 0.0:
+            inner_cmd += ["--spec-draft-p-min", f"{args.p_min:.2f}"]
 
     cmd = [
         "bash", "-c",
