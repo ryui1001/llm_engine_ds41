@@ -882,3 +882,44 @@ sudo cpupower frequency-set -g performance
 - それでも TP=2（KLD 0.06）より KLD が低い条件で、平均受理長は **1.81〜2.21** に留まり、期待した **3.0〜3.5+** には届かなかった。
 - したがって DSpark の受理率低迷は、**TP=2 の KLD だけでは説明できない**。`UD-IQ1_M` の量子化、または `llama.cpp` 側の DSpark 実装（ドラフト分布・確度ヘッド・block 設定）の寄与が残る。
 - 追加の切り分けには、CPU expert を完全に排除した KLD ゼロ環境（全 expert GPU 常駐）か、TP=1 参照での DSpark A/B が必要。200K / 3090 専任の現構成ではレイヤ分割がメモリに収まらないため、この測定は 8K コンテキストの参考値である。
+
+---
+
+## 21. DSpark 修正 2 点（draft KV rollback / 累積確度）の実測（2026-11-30）
+
+### 21.1 修正
+1. **draft KV の rollback**: `common/speculative.cpp` の DFlash 基底 `accept()` の no-op を廃止。
+   - DSpark `draft()` で最初のブロック開始位置 `n` を `last_draft_pos[seq_id]` に保存。
+   - `accept(seq_id, n_accepted)` で `llama_memory_seq_rm(ctx_dft, seq_id, n + 1 + n_accepted, -1)` を実行し、アンカー `n` は残して拒否位置以降の draft KV を削除。
+2. **累積確度**: `p_min > 0` のとき、単独 `conf < p_min` ではなく `cum_conf *= conf_i` を計算し、`cum_conf < p_min` で打ち切る Strata 型に変更。
+3. 増分ビルドのみ（`cmake --build ... --target llama-server -j 16`）。`rm -rf build` は不使用。
+
+### 21.2 128-token A/B（200K / `N_gpu=240`、CPU ブースト 3.35 GHz）
+| 条件 | coding_512 | math_512 | 受理率 | 平均受理長 | 位置別受理 |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| p_min=0.0, n_max=3 | 31.286 tok/s | 36.975 tok/s | 29.35% / 38.29% | 1.88 / 2.14 | 0.582/0.224/0.075, 0.661/0.339/0.136 |
+| p_min=0.50, n_max=3 | **38.982 tok/s** | 38.290 tok/s | 73.81% / 70.37% | 1.84 / 1.86 | 0.757/0.081/0.000, 0.682/0.159/0.023 |
+| p_min=0.65, n_max=3 | 34.548 tok/s | 35.705 tok/s | 90.48% / 89.66% | 2.00 / 2.08 | 0.895/0.105/0.000, 0.917/0.167/0.000 |
+
+- ドラフト時間: p0 coding 366.3 ms / 80 回 = **4.58 ms/回**、p50 coding 518.1 ms / 116 回 = **4.47 ms/回**、p65 coding 580.0 ms / 130 回 = **4.46 ms/回**。ドラフトは律速ではない。
+- RTX 3090: DSpark 7,960 MiB、空き **16,167 MiB** を維持。
+
+### 21.3 前回 `1d4b3d7`（p50）との比較
+| 指標 | 前回（p50） | 今回（p50, 累積） | 差分 |
+| :--- | ---: | ---: | :--- |
+| coding tok/s | 36.062 | **38.982** | **+8.1%** |
+| math tok/s | 40.388 | 38.290 | **-5.2%** |
+| coding 平均受理長 | 2.11 | 1.84 | **-0.27** |
+| math 平均受理長 | 2.48 | 1.86 | **-0.62** |
+| coding 受理率 | 67.2% | 73.8% | +6.6 pt |
+| math 受理率 | 66.2% | 70.4% | +4.2 pt |
+
+- p0（KV rollback 単独）は coding 31.29 / math 36.98、平均 1.88 / 2.14。前回 p0（29.45 / 36.04、1.84 / 2.14）から coding がわずかに改善。
+- 累積確度は **受理率を上げるが平均受理長を短くする**。p50 の math は速度・平均長とも前回を下回った。
+- 平均受理長が 2.7 以上の条件はなかったため、`n_max=5` は追加していない。
+- Strata の 3.5〜4.4 には届かず、DSpark のドラフト分布・`UD-IQ1_M` 量子化側の要因が残る。
+- 累積確度の変更は、現状の DSpark ではスループットの改善にならない。p50 の length 重視なら単独 `conf` の方が良い可能性がある。
+
+### 21.4 パッチ
+- `patches/step4_6_dspark_kv_and_cumconf.patch`（`common/speculative.cpp` の 2 修正のみ）
+- コード編集は `speculative.cpp` のみ。他のファイル・未追跡 docs は変更していない。
