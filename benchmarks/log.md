@@ -705,3 +705,21 @@ nt=1: min_cos=0.99447590, max_abs=1.58268 (FAIL)
 - 追加の KLD 再計測は **0.064392（前）/ 0.065900（後）** で、n_ff / F32 router 変更による改善はなかった。
 
 **結論**: CPU MoE 経路（dispatch → compute_batch_experts → combine）の構造・同期・選択は正しい。CPU 有効時の cos 0.919 は、custom GPU forward の 1e-4〜1e-3 の数値差が CPU 寄与で増幅されたものである。`min_cos >= 0.999` を通すには、`d_cur`（hc_pre / RMSNorm / router GEMV）を generic graph とビット一致させる GPU 側の改修が必要で、これは Q4/Q2/Q5 より大きな作業である。
+
+### 17.7 AllReduce FP32 の A/B（原因の否定）
+generic 経路を `GGML_CUDA_AR_BF16_THRESHOLD=0` で FP32 AllReduce にして、同じ custom ダンプと比較した。
+
+| generic 側 | nt=4 min_cos | nt=1 min_cos |
+| :--- | ---: | ---: |
+| BF16 既定（前回） | **0.99999988** | **0.99447590** |
+| FP32（`=0`） | 0.98898679 | 0.99195391 |
+
+- FP32 AllReduce は **逆効果**で、BF16 generic の方が custom に近い。
+- したがって AllReduce（BF16 vs FP32 P2P）は `d_cur` ドリフトの原因ではない。Q1 の KLD 不変という結果とも整合する。
+- 残る差は custom GPU forward のカーネル丸め（hc_pre / attention / router GEMV / GPU MoE）であり、CPU MoE 経路や AllReduce の構造バグではない。
+
+### 17.8 Step 4-4d の最終判定
+- Step 1 の合格条件（CPU 有効で nt=1 / nt=4 とも `min_cos >= 0.999`）は**未達**。
+- 否定できた原因: `n_ff`、expert 選択、トークンオフセット、Mailbox 世代同期、DSV4 rollback、BF16 AllReduce、router F32 精度、fused top-k の互換性。
+- 残る唯一の原因: custom GPU forward と generic graph のカーネル単位の丸め差。ビット一致には GPU カーネルの置き換えが必要。
+- ゲート未達のため、Q4 / Q2 / Q5 と最終 128-token A/B は未実施のままとする。
