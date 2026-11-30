@@ -108,6 +108,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dspark", type=int, choices=(0, 1), required=True)
     ap.add_argument("--custom", type=int, choices=(0, 1), default=1)
+    ap.add_argument("--skip-cpu", type=int, choices=(0, 1), default=0)
     ap.add_argument("--tag", required=True)
     ap.add_argument("--prompts", default="coding_512,math_512")
     ap.add_argument("--n", type=int, default=128)
@@ -140,6 +141,7 @@ def main():
         "DS41_MAX_CPU_EXPS_GB": "95",
         "DS41_EXPERT_PLACEMENT": placement,
         "DS41_CUSTOM_FORWARD": str(args.custom),
+        "DS41_SKIP_CPU": str(args.skip_cpu),
         "DS41_CUSTOM_GRAPH": "1",
         "DS41_PROFILE": str(args.profile),
         "DS41_CUSTOM_PROFILE": str(args.profile),
