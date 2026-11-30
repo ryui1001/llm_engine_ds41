@@ -1,4 +1,5 @@
 #include "cpu_moe_avx2.hpp"
+#include "kv_cache_dsv4.hpp"
 #include "p2p_allreduce.hpp"
 #include "quant_types.hpp"
 
@@ -551,6 +552,31 @@ void test_cpu_moe_pool() {
     pool.stop();
 }
 
+void test_dsv4_kv_layout() {
+    const auto full = ds41::kv_layout(ds41::Dsv4KvConfig{204800});
+    require(full.raw_cells == 256, "wrong raw SWA capacity");
+    require(full.csa_cells == 102400, "wrong CSA capacity");
+    require(full.hca_cells == 204800, "wrong HCA capacity");
+    require(full.k_bytes == 635ULL * 1024 * 1024, "wrong 200K K cache size");
+    require(full.total_bytes <= 645ULL * 1024 * 1024, "DSV4 KV exceeds 645 MiB");
+    require(ds41::is_csa_owner(2) && ds41::is_csa_owner(8) && ds41::is_csa_owner(14),
+            "wrong CSA owner layers");
+    require(!ds41::is_csa_owner(20) && ds41::is_hca_owner(20), "wrong HCA owner layer");
+
+    const auto small = ds41::kv_layout(ds41::Dsv4KvConfig{256});
+    ds41::Dsv4KvCache cache;
+    require(cache.initialize(0, ds41::Dsv4KvConfig{256}), "small KV cache init failed");
+    require(cache.bytes() == small.total_bytes, "wrong KV cache allocation size");
+    require(cache.stream() != nullptr, "KV cache stream missing");
+    require(cache.raw_k(0) != nullptr && cache.raw_k(39) != nullptr, "raw KV pointer missing");
+    require(cache.csa_k(2) != nullptr && cache.csa_k(14) != nullptr, "CSA KV pointer missing");
+    require(cache.hca_k() != nullptr, "HCA KV pointer missing");
+    require(cache.csa_state_kv(8) != nullptr && cache.csa_state_score(8) != nullptr,
+            "CSA state pointer missing");
+    require(cache.hca_state_kv() != nullptr && cache.hca_state_score() != nullptr,
+            "HCA state pointer missing");
+}
+
 } // namespace
 
 int main(int argc, char ** argv) {
@@ -561,6 +587,7 @@ int main(int argc, char ** argv) {
             test_q8_k_quantizer();
             test_cpu_moe_dots();
             test_cpu_moe_pool();
+            test_dsv4_kv_layout();
             std::puts("v2-test-decode unit PASS");
             return 0;
         }
