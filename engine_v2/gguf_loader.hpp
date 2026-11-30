@@ -32,7 +32,28 @@ struct GgufValue {
     double as_f64() const;
     bool as_bool() const;
     const std::string & as_string() const;
+    const std::vector<std::string> & as_array_strings() const;
     std::vector<uint64_t> as_array_u64() const;
+};
+
+struct TokenizerMetadata {
+    std::string model;
+    std::string pre;
+    std::vector<std::string> tokens;
+    std::vector<int32_t> token_types;
+    std::vector<std::string> merges;
+    uint64_t bos_id = 0;
+    uint64_t eos_id = 0;
+    uint64_t pad_id = 0;
+};
+
+struct ModelMetadata {
+    std::string architecture;
+    uint32_t alignment = 32;
+    uint32_t layer_count = 0;
+    uint32_t expert_count = 0;
+    uint32_t expert_ffn = 0;
+    uint32_t embedding_size = 0;
 };
 
 struct TensorInfo {
@@ -67,6 +88,8 @@ public:
 
     const TensorInfo * find_tensor(const std::string & name) const;
     const GgufValue * find_key(const std::string & key) const;
+    TokenizerMetadata tokenizer_metadata() const;
+    ModelMetadata model_metadata() const;
     const std::vector<TensorInfo> & tensors() const { return tensors_; }
     const std::vector<GgufShard> & shards() const { return shards_; }
 

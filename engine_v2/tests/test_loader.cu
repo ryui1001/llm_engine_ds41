@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -120,7 +121,7 @@ void test_quantization_traits() {
         {16, 256, 66, 256, 66},
         {17, 256, 74, 256, 74},
         {19, 256, 50, 256, 50},
-        {22, 256, 90, 256, 90},
+        {22, 256, 82, 256, 82},
         {20, 32, 18, 64, 36},
         {29, 256, 56, 256, 56},
     }};
@@ -137,7 +138,8 @@ void test_synthetic_gguf() {
     const auto path = std::filesystem::path("build_v2/test_gguf_fixture.gguf");
     write_file(path, make_gguf());
     ds41::GgufLoader loader;
-    require(loader.open({path.string()}), "synthetic GGUF rejected: " + loader.error());
+    const bool opened = loader.open({path.string()});
+    require(opened, "synthetic GGUF rejected: " + loader.error());
     require(loader.tensors().size() == 2, "wrong tensor count");
     require(loader.shards().size() == 1, "wrong shard count");
 
@@ -160,6 +162,19 @@ void test_synthetic_gguf() {
     const auto * array = loader.find_key("test.array");
     require(array && array->as_array_u64() == std::vector<uint64_t>({3, 7, 11}),
             "wrong array KV");
+}
+
+std::vector<uint8_t> make_single_tensor_gguf(const std::string & name) {
+    std::vector<uint8_t> out;
+    out.insert(out.end(), {'G', 'G', 'U', 'F'});
+    append_u32(out, 3);
+    append_u64(out, 1);
+    append_u64(out, 1);
+    append_kv_u32(out, "general.alignment", 32);
+    append_tensor(out, name, {4}, 0, 0);
+    out.resize(align_up(out.size(), 32), 0);
+    out.resize(out.size() + 16, 0);
+    return out;
 }
 
 std::vector<uint8_t> make_bad_array_count_gguf() {
@@ -189,6 +204,16 @@ std::vector<uint8_t> make_bad_dimensions_gguf() {
     append_u32(out, 0);
     append_u64(out, 0);
     return out;
+}
+
+void test_multi_shard_unique_tensors() {
+    const auto first = std::filesystem::path("build_v2/test_gguf_shard_1.gguf");
+    const auto second = std::filesystem::path("build_v2/test_gguf_shard_2.gguf");
+    write_file(first, make_single_tensor_gguf("first"));
+    write_file(second, make_single_tensor_gguf("second"));
+    ds41::GgufLoader loader;
+    require(loader.open({first.string(), second.string()}), "unique multi-shard load failed");
+    require(loader.tensors().size() == 2, "unique multi-shard tensor count mismatch");
 }
 
 void test_malformed_gguf() {
@@ -227,6 +252,58 @@ void test_malformed_gguf() {
     }
 }
 
+std::vector<std::string> model_shard_paths() {
+    std::vector<std::string> paths;
+    for (int i = 1; i <= 5; ++i) {
+        char name[128];
+        std::snprintf(name, sizeof(name),
+                      "models/UD-IQ1_M/DeepSeek-V4.1-Flash-1017-UD-IQ1_M-%05d-of-00005.gguf", i);
+        paths.emplace_back(name);
+    }
+    return paths;
+}
+
+void test_real_metadata() {
+    ds41::GgufLoader loader;
+    const bool metadata_opened = loader.open({model_shard_paths().front()});
+    require(metadata_opened, "metadata shard rejected: " + loader.error());
+    const auto tokenizer = loader.tokenizer_metadata();
+    require(tokenizer.model == "gpt2", "wrong tokenizer model");
+    require(tokenizer.pre == "joyai-llm", "wrong tokenizer pre type");
+    require(tokenizer.tokens.size() == 129280, "wrong token count");
+    require(tokenizer.token_types.size() == 129280, "wrong token type count");
+    require(tokenizer.merges.size() == 127741, "wrong merge count");
+    require(tokenizer.bos_id == 0 && tokenizer.eos_id == 1 && tokenizer.pad_id == 1,
+            "wrong special token IDs");
+
+    const auto model = loader.model_metadata();
+    require(model.architecture == "deepseek41", "wrong architecture");
+    require(model.alignment == 32, "wrong alignment");
+    require(model.layer_count == 40, "wrong layer count");
+    require(model.expert_count == 384, "wrong expert count");
+    require(model.expert_ffn == 2304, "wrong expert FFN size");
+    require(model.embedding_size == 5120, "wrong embedding size");
+    loader.close();
+
+    const bool opened = loader.open(model_shard_paths());
+    require(opened, "model shards rejected: " + loader.error());
+    require(loader.tensors().size() == 1043, "wrong total tensor count");
+    const TensorInfo * engram = loader.find_tensor("per_layer_token_embd.weight");
+    require(engram != nullptr, "Engram tensor missing");
+    require(engram->type == 20 && engram->ne[0] == 256 && engram->ne[1] == 768022850,
+            "wrong Engram tensor metadata");
+    require(engram->nbytes == 110595290400ULL, "wrong Engram tensor bytes");
+    size_t expert_tensors = 0;
+    for (const auto & tensor : loader.tensors()) {
+        if (tensor.name.find(".ffn_gate_exps.") != std::string::npos ||
+            tensor.name.find(".ffn_up_exps.") != std::string::npos ||
+            tensor.name.find(".ffn_down_exps.") != std::string::npos) {
+            ++expert_tensors;
+        }
+    }
+    require(expert_tensors == 120, "wrong expert tensor count");
+}
+
 } // namespace
 
 int main(int argc, char ** argv) {
@@ -235,17 +312,23 @@ int main(int argc, char ** argv) {
             std::puts("v2-test-loader smoke PASS");
             return 0;
         }
-        if (argc != 2 || std::strcmp(argv[1], "--unit") != 0) {
-            std::puts("v2-test-loader: no test selected");
+        if (argc == 2 && std::strcmp(argv[1], "--unit") == 0) {
+            test_quantization_traits();
+            test_synthetic_gguf();
+            test_multi_shard_unique_tensors();
+            test_malformed_gguf();
+            std::puts("v2-test-loader unit PASS");
             return 0;
         }
-        test_quantization_traits();
-        test_synthetic_gguf();
-        test_malformed_gguf();
-        std::puts("v2-test-loader unit PASS");
+        if (argc == 2 && std::strcmp(argv[1], "--metadata") == 0) {
+            test_real_metadata();
+            std::puts("v2-test-loader metadata PASS");
+            return 0;
+        }
+        std::puts("v2-test-loader: no test selected");
         return 0;
     } catch (const std::exception & e) {
-        std::cerr << "v2-test-loader unit FAIL: " << e.what() << '\n';
+        std::cerr << "v2-test-loader FAIL: " << e.what() << '\n';
         return 1;
     }
 }

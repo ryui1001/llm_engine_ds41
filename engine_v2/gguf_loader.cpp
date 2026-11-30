@@ -174,7 +174,7 @@ const GgufTypeTraits & gguf_type_traits(uint32_t type) {
         {17, {256, 74}},  // IQ2_XS
         {19, {256, 50}},  // IQ1_S
         {20, {32, 18}},   // IQ4_NL
-        {22, {256, 90}},  // IQ2_S
+        {22, {256, 82}},  // IQ2_S
         {29, {256, 56}},  // IQ1_M
         {30, {1, 2}},     // BF16
     };
@@ -265,6 +265,13 @@ const std::string & GgufValue::as_string() const {
     return text;
 }
 
+const std::vector<std::string> & GgufValue::as_array_strings() const {
+    if (!is_array || element_type != kString) {
+        throw std::runtime_error("GGUF value is not a string array");
+    }
+    return strings;
+}
+
 std::vector<uint64_t> GgufValue::as_array_u64() const {
     if (!is_array || element_type == kString) {
         throw std::runtime_error("GGUF value is not a numeric array");
@@ -312,10 +319,10 @@ void GgufLoader::close() {
     tensors_.clear();
     tensor_index_.clear();
     metadata_.clear();
-    error_.clear();
 }
 
 bool GgufLoader::open(const std::vector<std::string> & paths) {
+    error_.clear();
     close();
     if (paths.empty()) {
         set_error("no GGUF shards supplied");
@@ -324,13 +331,15 @@ bool GgufLoader::open(const std::vector<std::string> & paths) {
     try {
         std::unordered_set<std::string> names;
         for (const auto & path : paths) {
+            const size_t first_tensor = tensors_.size();
             if (!parse_shard(path)) {
                 close();
                 return false;
             }
-            for (const auto & tensor : tensors_) {
-                if (!names.insert(tensor.name).second) {
-                    throw std::runtime_error("duplicate GGUF tensor " + tensor.name);
+            for (size_t i = first_tensor; i < tensors_.size(); ++i) {
+                const auto & name = tensors_[i].name;
+                if (!names.insert(name).second) {
+                    throw std::runtime_error("duplicate GGUF tensor " + name);
                 }
             }
         }
@@ -440,6 +449,56 @@ bool GgufLoader::parse_shard(const std::string & path) {
         set_error(e.what());
         return false;
     }
+}
+
+TokenizerMetadata GgufLoader::tokenizer_metadata() const {
+    const auto require_key = [this](const std::string & key) -> const GgufValue * {
+        const auto * value = find_key(key);
+        if (value == nullptr) {
+            throw std::runtime_error("missing GGUF key " + key);
+        }
+        return value;
+    };
+    TokenizerMetadata result;
+    result.model = require_key("tokenizer.ggml.model")->as_string();
+    result.pre = require_key("tokenizer.ggml.pre")->as_string();
+    result.tokens = require_key("tokenizer.ggml.tokens")->as_array_strings();
+    result.merges = require_key("tokenizer.ggml.merges")->as_array_strings();
+    const auto types = require_key("tokenizer.ggml.token_type")->as_array_u64();
+    result.token_types.reserve(types.size());
+    for (uint64_t type : types) {
+        if (type > static_cast<uint64_t>(std::numeric_limits<int32_t>::max())) {
+            throw std::runtime_error("token type exceeds int32 range");
+        }
+        result.token_types.push_back(static_cast<int32_t>(type));
+    }
+    result.bos_id = require_key("tokenizer.ggml.bos_token_id")->as_u64();
+    result.eos_id = require_key("tokenizer.ggml.eos_token_id")->as_u64();
+    result.pad_id = require_key("tokenizer.ggml.padding_token_id")->as_u64();
+    if (result.tokens.size() != result.token_types.size()) {
+        throw std::runtime_error("tokenizer token/type count mismatch");
+    }
+    return result;
+}
+
+ModelMetadata GgufLoader::model_metadata() const {
+    const auto require_key = [this](const std::string & key) -> const GgufValue * {
+        const auto * value = find_key(key);
+        if (value == nullptr) {
+            throw std::runtime_error("missing GGUF key " + key);
+        }
+        return value;
+    };
+    ModelMetadata result;
+    result.architecture = require_key("general.architecture")->as_string();
+    if (const auto * alignment = find_key("general.alignment")) {
+        result.alignment = static_cast<uint32_t>(alignment->as_u64());
+    }
+    result.layer_count = static_cast<uint32_t>(require_key("deepseek41.block_count")->as_u64());
+    result.expert_count = static_cast<uint32_t>(require_key("deepseek41.expert_count")->as_u64());
+    result.expert_ffn = static_cast<uint32_t>(require_key("deepseek41.expert_feed_forward_length")->as_u64());
+    result.embedding_size = static_cast<uint32_t>(require_key("deepseek41.embedding_length")->as_u64());
+    return result;
 }
 
 const TensorInfo * GgufLoader::find_tensor(const std::string & name) const {
