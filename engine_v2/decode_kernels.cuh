@@ -76,4 +76,23 @@ bool launch_flash_attention(const float * q, const __half * k,
                             float * output, uint32_t n_heads, uint32_t n_kv,
                             uint32_t nt, cudaStream_t stream);
 
+bool launch_token_embedding(const DeviceTensor & first, const DeviceTensor & second,
+                            const uint32_t * tokens, float * output,
+                            uint32_t nt, cudaStream_t stream);
+bool launch_hc_activation(const float * mixes, const float * scale,
+                          const float * base, float * pre, float * post,
+                          uint32_t nt, cudaStream_t stream);
+bool launch_router_top6(const float * logits, const float * bias, float * probs,
+                        int32_t * ids, float * weights, uint32_t nt,
+                        cudaStream_t stream);
+bool launch_accumulate_weighted(const float * values, const float * weights,
+                                float * output, size_t n, uint32_t nt,
+                                cudaStream_t stream);
+bool launch_write_raw_k(const float * values, __half * cache,
+                        const int64_t * positions, uint32_t nt,
+                        cudaStream_t stream);
+bool launch_gather_raw_k(const __half * cache, const int64_t * positions,
+                         __half * output, float * mask, uint32_t nt,
+                         uint32_t cells, cudaStream_t stream);
+
 } // namespace ds41

@@ -26,11 +26,11 @@ target_include_directories(ds41_v2_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 
 add_library(ds41_v2_weights model_weights.cu)
 target_include_directories(ds41_v2_weights PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(ds41_v2_weights PUBLIC CUDA::cudart Threads::Threads)
+target_link_libraries(ds41_v2_weights PUBLIC ds41_v2_core CUDA::cudart Threads::Threads)
 
-add_library(ds41_v2_decode p2p_allreduce.cu cpu_moe_avx2.cpp kv_cache_dsv4.cu decode_kernels.cu)
+add_library(ds41_v2_decode p2p_allreduce.cu cpu_moe_avx2.cpp kv_cache_dsv4.cu decode_kernels.cu decode_engine.cu)
 target_include_directories(ds41_v2_decode PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(ds41_v2_decode PUBLIC CUDA::cudart)
+target_link_libraries(ds41_v2_decode PUBLIC ds41_v2_weights ds41_v2_core CUDA::cudart)
 set_target_properties(ds41_v2_decode PROPERTIES
     CUDA_SEPARABLE_COMPILATION ON
     CUDA_RESOLVE_DEVICE_SYMBOLS ON)

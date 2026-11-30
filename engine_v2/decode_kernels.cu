@@ -330,8 +330,8 @@ __global__ void gemv_kernel(const uint8_t * weight, size_t row_bytes,
                             size_t n_input, size_t n_output, uint32_t nt,
                             size_t block_size, size_t block_bytes,
                             quant::QuantType type) {
-    const size_t token = blockIdx.x;
-    const size_t row = blockIdx.y;
+    const size_t token = blockIdx.x / n_output;
+    const size_t row = blockIdx.x % n_output;
     const size_t blocks = n_input / block_size;
     const uint8_t * row_data = weight + row * row_bytes;
     const float * x = input + token * n_input;
@@ -359,7 +359,7 @@ __global__ void cpu_dispatch_kernel(uint64_t * request, uint64_t sequence) {
     }
 }
 
-__global__ void cpu_combine_kernel(const uint64_t * done, uint64_t sequence,
+__global__ void cpu_combine_kernel(const volatile uint64_t * done, uint64_t sequence,
                                    int32_t * timeout_flag, uint64_t timeout_cycles) {
     if (threadIdx.x != 0) return;
     const uint64_t started = clock64();
@@ -565,6 +565,118 @@ __global__ void flash_attention_kernel(const float * q, const __half * k,
     }
 }
 
+__global__ void token_embedding_kernel(const uint8_t * first, size_t first_row_bytes,
+                                       const uint8_t * second, size_t second_row_bytes,
+                                       size_t first_vocab, const uint32_t * tokens,
+                                       float * output, size_t n, uint32_t nt) {
+    const size_t token = blockIdx.x;
+    const size_t dim = blockIdx.y;
+    const uint32_t id = tokens[token];
+    const bool use_first = id < first_vocab;
+    const uint8_t * row = (use_first ? first : second) +
+        (use_first ? id : id - first_vocab) * (use_first ? first_row_bytes : second_row_bytes);
+    const size_t block = dim / 32;
+    const size_t lane = dim % 32;
+    const auto * q = reinterpret_cast<const quant::block_q8_0 *>(row + block * sizeof(quant::block_q8_0));
+    output[token * n + dim] = half_to_float(q->d) * q->qs[lane];
+}
+
+__global__ void hc_activation_kernel(const float * mixes, const float * scale,
+                                     const float * base, float * pre, float * post,
+                                     uint32_t nt) {
+    const size_t token = blockIdx.x;
+    if (threadIdx.x != 0) return;
+    const float * m = mixes + token * 24;
+    for (size_t stream = 0; stream < 4; ++stream) {
+        pre[token * 4 + stream] = 1.0f / (1.0f + expf(-(m[stream] * scale[0] + base[stream]))) + 1e-6f;
+        post[token * 4 + stream] = 2.0f /
+            (1.0f + expf(-(m[4 + stream] * scale[1] + base[4 + stream])));
+    }
+    (void) nt;
+}
+
+__global__ void router_top6_kernel(const float * logits, const float * bias,
+                                   float * probs, int32_t * ids, float * weights,
+                                   uint32_t nt) {
+    const size_t token = blockIdx.x;
+    if (threadIdx.x != 0) return;
+    const float * row = logits + token * 384;
+    float p[384];
+    int32_t selected[6];
+    float selection[6];
+    for (uint32_t expert = 0; expert < 384; ++expert) {
+        const float value = row[expert] > 20.0f ? row[expert] : log1pf(expf(row[expert]));
+        p[expert] = sqrtf(value);
+        probs[token * 384 + expert] = p[expert];
+    }
+    for (uint32_t slot = 0; slot < 6; ++slot) {
+        selected[slot] = -1;
+        selection[slot] = -INFINITY;
+    }
+    for (uint32_t expert = 0; expert < 384; ++expert) {
+        const float score = p[expert] + bias[expert];
+        uint32_t slot = 6;
+        while (slot > 0 && (selection[slot - 1] < score ||
+               (selection[slot - 1] == score && selected[slot - 1] > static_cast<int32_t>(expert)))) {
+            if (slot < 6) {
+                selection[slot] = selection[slot - 1];
+                selected[slot] = selected[slot - 1];
+            }
+            --slot;
+        }
+        if (slot < 6) {
+            selection[slot] = score;
+            selected[slot] = static_cast<int32_t>(expert);
+        }
+    }
+    float sum = 0.0f;
+    for (uint32_t slot = 0; slot < 6; ++slot) sum += p[selected[slot]];
+    for (uint32_t slot = 0; slot < 6; ++slot) {
+        ids[token * 6 + slot] = selected[slot];
+        weights[token * 6 + slot] = 1.5f * p[selected[slot]] / (sum + 1e-20f);
+    }
+    (void) nt;
+}
+
+__global__ void accumulate_weighted_kernel(const float * values, const float * weights,
+                                           float * output, size_t n, uint32_t nt) {
+    const size_t index = blockIdx.x * blockDim.x + threadIdx.x;
+    if (index >= static_cast<size_t>(nt) * n) return;
+    const size_t token = index / n;
+    output[index] += values[index] * weights[token];
+}
+
+__global__ void write_raw_k_kernel(const float * values, __half * cache,
+                                   const int64_t * positions, uint32_t nt) {
+    const size_t index = blockIdx.x * blockDim.x + threadIdx.x;
+    if (index >= static_cast<size_t>(nt) * 512) return;
+    const size_t token = index / 512;
+    const size_t dim = index % 512;
+    const size_t cell = static_cast<size_t>(positions[token]) & 255u;
+    cache[cell * 512 + dim] = __float2half(values[index]);
+}
+
+__global__ void gather_raw_k_kernel(const __half * cache, const int64_t * positions,
+                                    __half * output, float * mask, uint32_t nt,
+                                    uint32_t cells) {
+    const size_t index = blockIdx.x * blockDim.x + threadIdx.x;
+    if (index >= static_cast<size_t>(nt) * cells * 512) return;
+    const size_t dim = index % 512;
+    const size_t cell = (index / 512) % cells;
+    const size_t token = index / (cells * 512);
+    const int64_t position = positions[token];
+    int64_t key_position = static_cast<int64_t>((position / cells) * cells + cell);
+    if (key_position > position) key_position -= cells;
+    const bool valid = key_position >= 0 && key_position <= position && position - key_position < 128;
+    if (valid) {
+        output[index] = cache[cell * 512 + dim];
+        mask[cell * nt + token] = 0.0f;
+    } else {
+        output[index] = __float2half(0.0f);
+        mask[cell * nt + token] = -INFINITY;
+    }
+}
+
 } // namespace
 
 bool initialize_decode_kernels(int rank) {
@@ -620,6 +732,8 @@ bool launch_rope(const float * input, float * output, size_t n, uint32_t nt,
                  cudaStream_t stream) {
     if (input == nullptr || output == nullptr || positions == nullptr || nt == 0 ||
         params.dimension_count == 0 || params.offset + params.dimension_count > n) return false;
+    if (input != output &&
+        cudaMemcpyAsync(output, input, n * nt * sizeof(float), cudaMemcpyDeviceToDevice, stream) != cudaSuccess) return false;
     const dim3 grid(nt, params.dimension_count / 2);
     rope_kernel<false><<<grid, 32, 0, stream>>>(input, output, n, nt, positions, params);
     return cudaGetLastError() == cudaSuccess;
@@ -630,6 +744,8 @@ bool launch_derope(const float * input, float * output, size_t n, uint32_t nt,
                    cudaStream_t stream) {
     if (input == nullptr || output == nullptr || positions == nullptr || nt == 0 ||
         params.dimension_count == 0 || params.offset + params.dimension_count > n) return false;
+    if (input != output &&
+        cudaMemcpyAsync(output, input, n * nt * sizeof(float), cudaMemcpyDeviceToDevice, stream) != cudaSuccess) return false;
     const dim3 grid(nt, params.dimension_count / 2);
     rope_kernel<true><<<grid, 32, 0, stream>>>(input, output, n, nt, positions, params);
     return cudaGetLastError() == cudaSuccess;
@@ -650,13 +766,13 @@ bool launch_gemv(const DeviceTensor & weight, const float * input, float * outpu
     if (cudaGetDevice(&device) != cudaSuccess || !ensure_tables(device)) return false;
     const auto type = static_cast<quant::QuantType>(weight.source->type);
     const auto traits = quant::traits(type);
-    const size_t n_input = static_cast<size_t>(weight.source->ne[0]);
+    const size_t n_input = static_cast<size_t>(weight.ne[0]);
     if (n_input % traits.block_size != 0 || weight.row_bytes == 0) return false;
-    const size_t n_output = static_cast<size_t>(weight.source->ne[1]) *
-                            static_cast<size_t>(weight.source->ne[2]) *
-                            static_cast<size_t>(weight.source->ne[3]);
-    const dim3 grid(nt, static_cast<unsigned int>(n_output));
-    gemv_kernel<<<grid, 256, 0, stream>>>(weight.data, weight.row_bytes, input, output,
+    const size_t n_output = static_cast<size_t>(weight.ne[1]) *
+                            static_cast<size_t>(weight.ne[2]) *
+                            static_cast<size_t>(weight.ne[3]);
+    const size_t grid_size = static_cast<size_t>(nt) * n_output;
+    gemv_kernel<<<static_cast<unsigned int>(grid_size), 256, 0, stream>>>(weight.data, weight.row_bytes, input, output,
                                           n_input, n_output, nt, traits.block_size,
                                           traits.block_bytes, type);
     return cudaGetLastError() == cudaSuccess;
@@ -751,6 +867,70 @@ bool launch_flash_attention(const float * q, const __half * k,
     const dim3 grid(nt, n_heads);
     flash_attention_kernel<<<grid, 256, 0, stream>>>(q, k, mask, sinks, output,
                                                      n_heads, n_kv, nt);
+    return cudaGetLastError() == cudaSuccess;
+}
+
+bool launch_token_embedding(const DeviceTensor & first, const DeviceTensor & second,
+                            const uint32_t * tokens, float * output,
+                            uint32_t nt, cudaStream_t stream) {
+    if (first.data == nullptr || second.data == nullptr || first.source == nullptr ||
+        second.source == nullptr || tokens == nullptr || output == nullptr || nt == 0 ||
+        first.source->type != static_cast<uint32_t>(quant::QuantType::Q8_0) ||
+        second.source->type != static_cast<uint32_t>(quant::QuantType::Q8_0)) return false;
+    const size_t n = static_cast<size_t>(first.ne[0]);
+    const dim3 grid(nt, static_cast<unsigned int>(n));
+    token_embedding_kernel<<<grid, 32, 0, stream>>>(
+        first.data, first.row_bytes, second.data, second.row_bytes,
+        static_cast<size_t>(first.ne[1]), tokens, output, n, nt);
+    return cudaGetLastError() == cudaSuccess;
+}
+
+bool launch_hc_activation(const float * mixes, const float * scale,
+                          const float * base, float * pre, float * post,
+                          uint32_t nt, cudaStream_t stream) {
+    if (mixes == nullptr || scale == nullptr || base == nullptr || pre == nullptr ||
+        post == nullptr || nt == 0) return false;
+    hc_activation_kernel<<<nt, 1, 0, stream>>>(mixes, scale, base, pre, post, nt);
+    return cudaGetLastError() == cudaSuccess;
+}
+
+bool launch_router_top6(const float * logits, const float * bias, float * probs,
+                        int32_t * ids, float * weights, uint32_t nt,
+                        cudaStream_t stream) {
+    if (logits == nullptr || bias == nullptr || probs == nullptr || ids == nullptr ||
+        weights == nullptr || nt == 0) return false;
+    router_top6_kernel<<<nt, 1, 0, stream>>>(logits, bias, probs, ids, weights, nt);
+    return cudaGetLastError() == cudaSuccess;
+}
+
+bool launch_accumulate_weighted(const float * values, const float * weights,
+                                float * output, size_t n, uint32_t nt,
+                                cudaStream_t stream) {
+    if (values == nullptr || weights == nullptr || output == nullptr || n == 0 || nt == 0) return false;
+    const size_t count = n * nt;
+    accumulate_weighted_kernel<<<static_cast<unsigned int>((count + 255) / 256), 256, 0, stream>>>(
+        values, weights, output, n, nt);
+    return cudaGetLastError() == cudaSuccess;
+}
+
+bool launch_write_raw_k(const float * values, __half * cache,
+                        const int64_t * positions, uint32_t nt,
+                        cudaStream_t stream) {
+    if (values == nullptr || cache == nullptr || positions == nullptr || nt == 0) return false;
+    const size_t count = static_cast<size_t>(nt) * 512;
+    write_raw_k_kernel<<<static_cast<unsigned int>((count + 255) / 256), 256, 0, stream>>>(
+        values, cache, positions, nt);
+    return cudaGetLastError() == cudaSuccess;
+}
+
+bool launch_gather_raw_k(const __half * cache, const int64_t * positions,
+                         __half * output, float * mask, uint32_t nt,
+                         uint32_t cells, cudaStream_t stream) {
+    if (cache == nullptr || positions == nullptr || output == nullptr || mask == nullptr ||
+        nt == 0 || cells == 0) return false;
+    const size_t count = static_cast<size_t>(nt) * cells * 512;
+    gather_raw_k_kernel<<<static_cast<unsigned int>((count + 255) / 256), 256, 0, stream>>>(
+        cache, positions, output, mask, nt, cells);
     return cudaGetLastError() == cudaSuccess;
 }
 

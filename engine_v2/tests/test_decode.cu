@@ -1,4 +1,5 @@
 #include "cpu_moe_avx2.hpp"
+#include "decode_engine.hpp"
 #include "decode_kernels.cuh"
 #include "kv_cache_dsv4.hpp"
 #include "p2p_allreduce.hpp"
@@ -1087,6 +1088,49 @@ void test_engram_and_attention() {
     require_cuda(cudaStreamDestroy(stream), "stream destroy failed");
 }
 
+std::vector<std::string> decode_model_paths(const std::string & directory) {
+    std::vector<std::string> paths;
+    for (int i = 1; i <= 5; ++i) {
+        char name[160];
+        std::snprintf(name, sizeof(name),
+                      "%s/DeepSeek-V4.1-Flash-1017-UD-IQ1_M-%05d-of-00005.gguf",
+                      directory.c_str(), i);
+        paths.emplace_back(name);
+    }
+    return paths;
+}
+
+void test_verify_ref_entry() {
+    ds41::GgufLoader loader;
+    require(loader.open(decode_model_paths("models/UD-IQ1_M")), "decode model open failed");
+    ds41::LoadOptions load_options;
+    load_options.placement_json = "models/UD-IQ1_M/ds41_expert_placement.json";
+    ds41::ModelWeights weights;
+    require(weights.load(loader, load_options), "decode weight load failed: " + weights.error());
+    ds41::DecodeOptions options;
+    options.use_graph = false;
+    options.max_seq_len = 204800;
+    ds41::DecodeEngine engine;
+    const bool initialized = engine.initialize(loader, weights, options);
+    require(initialized, "decode engine init failed: " + engine.error());
+    ds41::DecodeResult rejected;
+    require(!engine.forward({}, 0, rejected), "empty decode accepted");
+    require(!engine.forward(std::vector<uint32_t>(9, 1), 0, rejected), "nt=9 accepted");
+    const std::vector<uint32_t> tokens = {19923, 2058, 14, 8470, 40492, 120988, 16};
+    ds41::DecodeResult result;
+    const bool completed = engine.forward(tokens, 0, result);
+    if (completed || engine.error().find("40") == std::string::npos) {
+        std::fprintf(stderr, "partial decode completed=%d error=%s\n",
+                     completed ? 1 : 0, engine.error().c_str());
+    }
+    require(!completed && engine.error().find("40") != std::string::npos,
+            "partial decode should report missing 40-layer implementation");
+    require(result.token_ids == tokens, "decode token echo mismatch");
+    require(result.logits.size() == tokens.size() * 129280, "partial logits shape mismatch");
+    for (float value : result.logits) require(std::isfinite(value), "partial logits are not finite");
+    std::puts("v2-test-decode Layer 0 finite PASS");
+}
+
 } // namespace
 
 int main(int argc, char ** argv) {
@@ -1105,6 +1149,14 @@ int main(int argc, char ** argv) {
             test_engram_and_attention();
             std::puts("v2-test-decode unit PASS");
             return 0;
+        }
+        if (argc == 2 && std::string(argv[1]) == "--verify-ref") {
+            test_verify_ref_entry();
+            return 0;
+        }
+        if (argc == 2 && std::string(argv[1]) == "--bench") {
+            std::puts("v2-test-decode: bench not implemented");
+            return 1;
         }
         std::puts("v2-test-decode: no test selected");
         return 0;
