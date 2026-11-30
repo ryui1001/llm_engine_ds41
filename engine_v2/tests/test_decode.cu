@@ -1,4 +1,5 @@
 #include "cpu_moe_avx2.hpp"
+#include "decode_kernels.cuh"
 #include "kv_cache_dsv4.hpp"
 #include "p2p_allreduce.hpp"
 #include "quant_types.hpp"
@@ -20,6 +21,9 @@
 #include <vector>
 
 namespace {
+
+using ds41::DeviceTensor;
+using ds41::TensorInfo;
 
 void require(bool condition, const std::string & message) {
     if (!condition) {
@@ -577,6 +581,328 @@ void test_dsv4_kv_layout() {
             "HCA state pointer missing");
 }
 
+template <typename T>
+class DeviceBuffer {
+public:
+    explicit DeviceBuffer(size_t count) : count_(count) {
+        if (count_ > 0) require_cuda(cudaMalloc(&data_, count_ * sizeof(T)), "device alloc failed");
+    }
+    ~DeviceBuffer() { if (data_ != nullptr) cudaFree(data_); }
+    DeviceBuffer(const DeviceBuffer &) = delete;
+    DeviceBuffer & operator=(const DeviceBuffer &) = delete;
+    void upload(const T * host) {
+        require_cuda(cudaMemcpy(data_, host, count_ * sizeof(T), cudaMemcpyHostToDevice),
+                     "device upload failed");
+    }
+    void download(T * host) const {
+        require_cuda(cudaMemcpy(host, data_, count_ * sizeof(T), cudaMemcpyDeviceToHost),
+                     "device download failed");
+    }
+    T * data() const { return data_; }
+private:
+    T * data_ = nullptr;
+    size_t count_ = 0;
+};
+
+void test_rms_norm() {
+    constexpr size_t n = 5120;
+    constexpr uint32_t nt = 2;
+    std::vector<float> input(n * nt);
+    std::vector<float> weight(n);
+    for (size_t i = 0; i < input.size(); ++i) input[i] = std::sin(static_cast<float>(i) * 0.01f);
+    for (size_t i = 0; i < n; ++i) weight[i] = 0.5f + static_cast<float>(i % 17) / 17.0f;
+    DeviceBuffer<float> d_input(input.size());
+    DeviceBuffer<float> d_weight(n);
+    DeviceBuffer<float> d_output(input.size());
+    d_input.upload(input.data());
+    d_weight.upload(weight.data());
+    cudaStream_t stream = nullptr;
+    require_cuda(cudaStreamCreate(&stream), "stream create failed");
+    ds41::launch_rms_norm(d_input.data(), d_weight.data(), d_output.data(), n, nt, 1e-20f, stream);
+    require_cuda(cudaStreamSynchronize(stream), "rms sync failed");
+    std::vector<float> actual(input.size());
+    d_output.download(actual.data());
+    for (size_t token = 0; token < nt; ++token) {
+        double sum = 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            const double value = input[token * n + i];
+            sum += value * value;
+        }
+        const float scale = static_cast<float>(1.0 / std::sqrt(sum / n + 1e-20));
+        for (size_t i = 0; i < n; ++i) {
+            const float expected = input[token * n + i] * scale * weight[i];
+            require_close(actual[token * n + i], expected, "RMSNorm mismatch");
+        }
+    }
+    require_cuda(cudaStreamDestroy(stream), "stream destroy failed");
+}
+
+float test_sigmoid(float value) {
+    return 1.0f / (1.0f + std::exp(-value));
+}
+
+void test_hc_kernels() {
+    constexpr size_t d = 5120;
+    constexpr size_t streams = 4;
+    constexpr uint32_t nt = 1;
+    std::vector<float> input(d * streams * nt);
+    std::vector<float> weight(d * streams * 24);
+    std::vector<float> scale = {0.7f, 1.1f, 0.9f};
+    std::vector<float> base(24);
+    for (size_t i = 0; i < input.size(); ++i) input[i] = std::sin(static_cast<float>(i) * 0.013f);
+    for (size_t i = 0; i < weight.size(); ++i) weight[i] = std::cos(static_cast<float>(i) * 0.007f);
+    for (size_t i = 0; i < base.size(); ++i) base[i] = static_cast<float>(i) * 0.01f;
+    DeviceBuffer<float> d_input(input.size());
+    DeviceBuffer<float> d_weight(weight.size());
+    DeviceBuffer<float> d_scale(scale.size());
+    DeviceBuffer<float> d_base(base.size());
+    DeviceBuffer<float> d_mixes(24 * nt);
+    DeviceBuffer<float> d_comb(16 * nt);
+    DeviceBuffer<float> d_pre(4 * nt);
+    DeviceBuffer<float> d_post(4 * nt);
+    DeviceBuffer<float> d_cur(d * nt);
+    DeviceBuffer<float> d_out(d * streams * nt);
+    d_input.upload(input.data());
+    d_weight.upload(weight.data());
+    d_scale.upload(scale.data());
+    d_base.upload(base.data());
+    TensorInfo source;
+    source.type = 0;
+    source.ne = {static_cast<int64_t>(d * streams), 24, 1, 1};
+    DeviceTensor descriptor;
+    descriptor.source = &source;
+    descriptor.data = reinterpret_cast<uint8_t *>(d_weight.data());
+    descriptor.ne = source.ne;
+    descriptor.row_bytes = d * streams * sizeof(float);
+    descriptor.nbytes = weight.size() * sizeof(float);
+    cudaStream_t stream = nullptr;
+    require_cuda(cudaStreamCreate(&stream), "stream create failed");
+    ds41::launch_hc_mixes(d_input.data(), descriptor, d_scale.data(), d_base.data(),
+                          d_mixes.data(), nt, stream);
+    ds41::launch_hc_sinkhorn(d_mixes.data(), d_scale.data(), d_base.data(),
+                             d_comb.data(), nt, 1e-6f, stream);
+    std::vector<float> pre(4 * nt);
+    std::vector<float> post(4 * nt);
+    for (size_t s = 0; s < 4; ++s) {
+        pre[s] = test_sigmoid(0.7f * 0.0f + base[s]) + 1e-6f;
+        post[s] = 2.0f * test_sigmoid(1.1f * 0.0f + base[4 + s]);
+    }
+    DeviceBuffer<float> d_pre_host(pre.size());
+    DeviceBuffer<float> d_post_host(post.size());
+    d_pre_host.upload(pre.data());
+    d_post_host.upload(post.data());
+    ds41::launch_hc_pre(d_input.data(), d_pre_host.data(), d_cur.data(), d, nt, stream);
+    ds41::launch_hc_post(d_cur.data(), d_input.data(), d_post_host.data(), d_comb.data(),
+                         d_out.data(), d, nt, stream);
+    require_cuda(cudaStreamSynchronize(stream), "HC sync failed");
+    std::vector<float> mixes(24 * nt);
+    std::vector<float> comb(16 * nt);
+    std::vector<float> cur(d * nt);
+    std::vector<float> out(input.size());
+    d_mixes.download(mixes.data());
+    d_comb.download(comb.data());
+    d_cur.download(cur.data());
+    d_out.download(out.data());
+    for (size_t row = 0; row < 24; ++row) {
+        double sum = 0.0;
+        for (size_t i = 0; i < d * streams; ++i) sum += static_cast<double>(weight[row * d * streams + i]) * input[i];
+        require(std::fabs(mixes[row] - static_cast<float>(sum)) <= 1e-4f,
+                "HC mix mismatch");
+    }
+    std::array<float, 16> matrix{};
+    for (size_t dst = 0; dst < 4; ++dst) {
+        for (size_t src = 0; src < 4; ++src) {
+            matrix[dst + 4 * src] = mixes[8 + dst + 4 * src] * scale[2] + base[8 + dst + 4 * src];
+        }
+    }
+    for (size_t dst = 0; dst < 4; ++dst) {
+        float maximum = matrix[dst];
+        for (size_t src = 1; src < 4; ++src) maximum = std::max(maximum, matrix[dst + 4 * src]);
+        float denom = 0.0f;
+        for (size_t src = 0; src < 4; ++src) denom += std::exp(matrix[dst + 4 * src] - maximum);
+        for (size_t src = 0; src < 4; ++src) {
+            matrix[dst + 4 * src] = std::exp(matrix[dst + 4 * src] - maximum) / denom + 1e-6f;
+        }
+    }
+    for (size_t dst = 0; dst < 4; ++dst) {
+        float denom = 1e-6f;
+        for (size_t src = 0; src < 4; ++src) denom += matrix[dst + 4 * src];
+        for (size_t src = 0; src < 4; ++src) matrix[dst + 4 * src] /= denom;
+    }
+    for (size_t iteration = 1; iteration < 20; ++iteration) {
+        for (size_t src = 0; src < 4; ++src) {
+            float denom = 1e-6f;
+            for (size_t dst = 0; dst < 4; ++dst) denom += matrix[dst + 4 * src];
+            for (size_t dst = 0; dst < 4; ++dst) matrix[dst + 4 * src] /= denom;
+        }
+        for (size_t dst = 0; dst < 4; ++dst) {
+            float denom = 1e-6f;
+            for (size_t src = 0; src < 4; ++src) denom += matrix[dst + 4 * src];
+            for (size_t src = 0; src < 4; ++src) matrix[dst + 4 * src] /= denom;
+        }
+    }
+    for (size_t i = 0; i < 16; ++i) require_close(comb[i], matrix[i], "HC Sinkhorn mismatch");
+    for (size_t i = 0; i < d; ++i) {
+        float expected = 0.0f;
+        for (size_t s = 0; s < 4; ++s) expected += input[s * d + i] * pre[s];
+        require_close(cur[i], expected, "HC pre mismatch");
+        float post_value = post[0] * cur[i];
+        for (size_t s = 0; s < 4; ++s) post_value += matrix[0 + 4 * s] * input[s * d + i];
+        require_close(out[i], post_value, "HC post mismatch");
+    }
+    require_cuda(cudaStreamDestroy(stream), "stream destroy failed");
+}
+
+void test_rope_and_q2() {
+    constexpr size_t n = 512;
+    constexpr uint32_t nt = 2;
+    std::vector<float> input(n * nt);
+    for (size_t i = 0; i < input.size(); ++i) input[i] = std::sin(static_cast<float>(i) * 0.03f);
+    std::vector<int64_t> positions = {3, 17};
+    DeviceBuffer<float> d_input(input.size());
+    DeviceBuffer<float> d_output(input.size());
+    DeviceBuffer<int64_t> d_positions(nt);
+    d_input.upload(input.data());
+    d_positions.upload(positions.data());
+    cudaStream_t stream = nullptr;
+    require_cuda(cudaStreamCreate(&stream), "stream create failed");
+    ds41::RopeParams raw{64, 448, 10000.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0};
+    ds41::RopeParams compressed{64, 448, 160000.0f, 1.0f / 16.0f, 1.0f,
+                                1.0f / (1.0f + 0.1f * std::log(16.0f)), 32.0f, 1.0f, 65536};
+    ds41::RopeParams indexer{64, 64, 160000.0f, 1.0f / 16.0f, 1.0f,
+                             1.0f / (1.0f + 0.1f * std::log(16.0f)), 32.0f, 1.0f, 65536};
+    for (const auto & params : {raw, compressed, indexer}) {
+        ds41::launch_rope(d_input.data(), d_output.data(), n, nt, d_positions.data(), params, stream);
+        require_cuda(cudaStreamSynchronize(stream), "rope sync failed");
+        std::vector<float> actual(input.size());
+        d_output.download(actual.data());
+        const float theta_scale = std::pow(params.freq_base, -2.0f / params.dimension_count);
+        const float corr_low = std::max(0.0f, params.dimension_count *
+            std::log(static_cast<float>(params.n_ctx_orig) / (params.beta_fast * 2.0f * static_cast<float>(M_PI))) /
+            (2.0f * std::log(params.freq_base)));
+        const float corr_high = std::min(static_cast<float>(params.dimension_count - 1), params.dimension_count *
+            std::log(static_cast<float>(params.n_ctx_orig) / (params.beta_slow * 2.0f * static_cast<float>(M_PI))) /
+            (2.0f * std::log(params.freq_base)));
+        for (size_t token = 0; token < nt; ++token) {
+            for (size_t pair = 0; pair < params.dimension_count / 2; ++pair) {
+                const size_t i0 = params.offset + 2 * pair;
+                const float theta_extrap = positions[token] * std::pow(theta_scale, static_cast<float>(pair));
+                float theta = params.freq_scale * theta_extrap;
+                float mscale = params.attn_factor;
+                if (params.ext_factor != 0.0f) {
+                    const float y = (static_cast<float>(i0) / 2.0f - corr_low) /
+                                    std::max(0.001f, corr_high - corr_low);
+                    const float ramp = (1.0f - std::min(1.0f, std::max(0.0f, y))) * params.ext_factor;
+                    theta = params.freq_scale * theta_extrap * (1.0f - ramp) + theta_extrap * ramp;
+                    mscale *= 1.0f + 0.1f * std::log(1.0f / params.freq_scale);
+                }
+                const float cosine = std::cos(theta) * mscale;
+                const float sine = std::sin(theta) * mscale;
+                const float x0 = input[token * n + i0];
+                const float x1 = input[token * n + i0 + 1];
+                require_close(actual[token * n + i0], x0 * cosine - x1 * sine, "RoPE x0 mismatch");
+                require_close(actual[token * n + i0 + 1], x0 * sine + x1 * cosine, "RoPE x1 mismatch");
+            }
+        }
+        ds41::launch_derope(d_output.data(), d_input.data(), n, nt, d_positions.data(), params, stream);
+        require_cuda(cudaStreamSynchronize(stream), "derope sync failed");
+        d_input.download(actual.data());
+        for (size_t i = 0; i < input.size(); ++i) require_close(actual[i], input[i], "De-RoPE mismatch");
+        d_input.upload(input.data());
+    }
+
+    std::vector<float> gate = {-12.0f, -1.0f, 0.0f, 2.0f, 12.0f};
+    std::vector<float> up = {20.0f, -20.0f, 3.0f, 4.0f, -4.0f};
+    std::vector<float> expected(gate.size());
+    for (size_t i = 0; i < gate.size(); ++i) {
+        const float g = std::min(gate[i], 10.0f);
+        const float u = std::max(-10.0f, std::min(10.0f, up[i]));
+        expected[i] = g / (1.0f + std::exp(-g)) * u;
+    }
+    DeviceBuffer<float> d_gate(gate.size());
+    DeviceBuffer<float> d_up(up.size());
+    DeviceBuffer<float> d_q2(gate.size());
+    d_gate.upload(gate.data());
+    d_up.upload(up.data());
+    ds41::launch_q2_swiglu(d_gate.data(), d_up.data(), d_q2.data(), gate.size(), stream);
+    require_cuda(cudaStreamSynchronize(stream), "q2 sync failed");
+    std::vector<float> actual(gate.size());
+    d_q2.download(actual.data());
+    for (size_t i = 0; i < gate.size(); ++i) require_close(actual[i], expected[i], "Q2 mismatch");
+    require_cuda(cudaStreamDestroy(stream), "stream destroy failed");
+}
+
+void test_gemv_and_mailbox() {
+    constexpr size_t blocks = 1;
+    constexpr size_t rows = 2;
+    constexpr uint32_t nt = 2;
+    auto iq1 = make_cpu_weights(ds41::quant::QuantType::IQ1_S, rows * blocks);
+    auto iq2 = make_cpu_weights(ds41::quant::QuantType::IQ2_S, rows * blocks);
+    auto input = make_cpu_inputs(nt * blocks);
+    DeviceBuffer<uint8_t> d_iq1(iq1.size());
+    DeviceBuffer<uint8_t> d_iq2(iq2.size());
+    DeviceBuffer<float> d_input(nt * 256);
+    DeviceBuffer<float> d_output(nt * rows);
+    d_iq1.upload(iq1.data());
+    d_iq2.upload(iq2.data());
+    std::vector<float> input_float(nt * 256);
+    for (size_t token = 0; token < nt; ++token) {
+        for (size_t i = 0; i < 256; ++i) input_float[token * 256 + i] = input[token].qs[i] * input[token].d;
+    }
+    d_input.upload(input_float.data());
+    cudaStream_t stream = nullptr;
+    require_cuda(cudaStreamCreate(&stream), "stream create failed");
+    auto run_gemv = [&](const std::vector<uint8_t> & weights, DeviceBuffer<uint8_t> & device_weights,
+                        ds41::quant::QuantType type, const char * label) {
+        TensorInfo source;
+        source.type = static_cast<uint32_t>(type);
+        source.ne = {256, static_cast<int64_t>(rows), 1, 1};
+        DeviceTensor descriptor;
+        descriptor.source = &source;
+        descriptor.data = reinterpret_cast<uint8_t *>(device_weights.data());
+        descriptor.ne = source.ne;
+        descriptor.row_bytes = ds41::quant::block_bytes(type);
+        descriptor.nbytes = weights.size();
+        require(ds41::launch_gemv(descriptor, d_input.data(), d_output.data(), nt, stream),
+                std::string(label) + " launch failed");
+        require_cuda(cudaStreamSynchronize(stream), "gemv sync failed");
+        std::vector<float> actual(nt * rows);
+        d_output.download(actual.data());
+        for (size_t token = 0; token < nt; ++token) {
+            for (size_t row = 0; row < rows; ++row) {
+                const float expected = ref_cpu_dot(type, weights.data() + row * blocks * ds41::quant::block_bytes(type),
+                                                   input.data() + token * blocks, blocks);
+                require_close(actual[token * rows + row], expected, std::string(label) + " mismatch");
+            }
+        }
+    };
+    run_gemv(iq1, d_iq1, ds41::quant::QuantType::IQ1_S, "IQ1_S GEMV");
+    run_gemv(iq2, d_iq2, ds41::quant::QuantType::IQ2_S, "IQ2_S GEMV");
+
+    DeviceBuffer<uint64_t> d_request(1);
+    DeviceBuffer<uint64_t> d_done(1);
+    DeviceBuffer<int32_t> d_timeout(1);
+    uint64_t request = 0;
+    uint64_t done = 0;
+    int32_t timeout = 0;
+    ds41::launch_cpu_dispatch(d_request.data(), 42, stream);
+    ds41::launch_cpu_combine(d_done.data(), 42, d_timeout.data(), 1000000, stream);
+    require_cuda(cudaStreamSynchronize(stream), "mailbox sync failed");
+    d_request.download(&request);
+    d_timeout.download(&timeout);
+    require(request == 42, "CPU mailbox dispatch failed");
+    require(timeout > 0, "CPU mailbox timeout not propagated");
+    done = 42;
+    timeout = 0;
+    d_done.upload(&done);
+    d_timeout.upload(&timeout);
+    ds41::launch_cpu_combine(d_done.data(), 42, d_timeout.data(), 1000000, stream);
+    require_cuda(cudaStreamSynchronize(stream), "mailbox success sync failed");
+    d_timeout.download(&timeout);
+    require(timeout == 0, "CPU mailbox false timeout");
+    require_cuda(cudaStreamDestroy(stream), "stream destroy failed");
+}
+
 } // namespace
 
 int main(int argc, char ** argv) {
@@ -588,6 +914,10 @@ int main(int argc, char ** argv) {
             test_cpu_moe_dots();
             test_cpu_moe_pool();
             test_dsv4_kv_layout();
+            test_rms_norm();
+            test_hc_kernels();
+            test_rope_and_q2();
+            test_gemv_and_mailbox();
             std::puts("v2-test-decode unit PASS");
             return 0;
         }

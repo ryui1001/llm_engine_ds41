@@ -28,7 +28,7 @@ add_library(ds41_v2_weights model_weights.cu)
 target_include_directories(ds41_v2_weights PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(ds41_v2_weights PUBLIC CUDA::cudart Threads::Threads)
 
-add_library(ds41_v2_decode p2p_allreduce.cu cpu_moe_avx2.cpp kv_cache_dsv4.cu)
+add_library(ds41_v2_decode p2p_allreduce.cu cpu_moe_avx2.cpp kv_cache_dsv4.cu decode_kernels.cu)
 target_include_directories(ds41_v2_decode PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(ds41_v2_decode PUBLIC CUDA::cudart)
 set_target_properties(ds41_v2_decode PROPERTIES
