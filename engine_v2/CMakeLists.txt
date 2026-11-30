@@ -32,5 +32,10 @@ add_executable(v2-test-loader tests/test_loader.cu)
 target_link_libraries(v2-test-loader PRIVATE ds41_v2_core ds41_v2_weights)
 set_target_properties(v2-test-loader PROPERTIES BUILD_RPATH "${CUDAToolkit_LIBRARY_DIR}")
 
+add_executable(v2-test-decode tests/test_decode.cu)
+target_link_libraries(v2-test-decode PRIVATE ds41_v2_core ds41_v2_weights)
+set_target_properties(v2-test-decode PROPERTIES BUILD_RPATH "${CUDAToolkit_LIBRARY_DIR}")
+
 enable_testing()
 add_test(NAME v2-test-loader-smoke COMMAND v2-test-loader --smoke)
+add_test(NAME v2-test-decode-unit COMMAND v2-test-decode --unit)
