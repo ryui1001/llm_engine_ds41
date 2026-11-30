@@ -634,3 +634,54 @@ CPU MoE を無効化した状態で、generic（`DS41_CUSTOM_FORWARD=0`）と cu
 - Q1 は効果なし。rollback 状態は正しく、残る律速は **CPU MoE 統合と CPU MoE コスト**である。
 - KLD は **0.061〜0.065** で、品質ゲート（≤ 0.02）は未達。M4 は `[ ]` を維持する。
 - 次の最優先は、custom router/dispatch と generic の expert 選択・重みの一致確認、および `compute_batch_experts` の加算順の一致。その後に Q4 → Q2 → Q5 を再開する。
+
+---
+
+## 17. Step 4-4d: CPU MoE 統合の数値不一致の特定（2026-11-30）
+
+### 17.1 実施した修正
+1. `ds41-forward.cu` の `ds41_cuda_launch_dispatch_decode` に渡す `n_ff` を `(int32_t) n_ff_moe`（rank ローカル 1024/1152）から **`DS41_N_FF_EXP (2304)`** に変更した。
+   - ただし `mb->n_ff` は CPU 側の `compute_token_experts` / `compute_batch_experts` では使われておらず、両者とも `layers[il].n_ff`（2304）を使っている。この変更単独では数値は変わらなかった。
+2. custom router の `run_mul_mat` に `GGML_PREC_F32` を渡し、generic の `prec_policy.set_acc(layer.ffn_gate_inp, GGML_PREC_F32)` に合わせた。
+   - ビルドは反映済み（`ds41-forward.cu.o` の mtime がソース更新後）。しかし MoE ダンプの差分値は変更前と**完全に同一**で、精度指定はこの経路では効いていないか、原因ではない。
+3. `DS41_MOE_DUMP` を追加し、レイヤ 0 の `nt=1/4` ディスパッチについて `cpu_n` / `cpu_expert_slots` / `cpu_weights` / `hidden_in` / `hidden_out` を generic / custom で直接比較できるようにした。
+
+### 17.2 MoE ダンプの結果（`scripts/compare_moe_dump.py`）
+`DS41_MOE_DUMP_IL=0`、`coding_512`、CPU MoE 有効。
+
+```
+[0] nt=4 cpu_n=True slots=True w_maxdiff=0 hin_cos=1.00000000 hout_abs=0 PASS
+[1] nt=4 cpu_n=True slots=True w_maxdiff=0 hin_cos=0.99999994 hout_abs=0 PASS
+[2] nt=4 cpu_n=True slots=True w_maxdiff=0 hin_cos=0.99999988 hout_abs=0 PASS
+[3] nt=4 cpu_n=True slots=True w_maxdiff=9.7543e-05 hin_cos=0.99999893 hout_abs=0.00214745 FAIL
+[4] nt=4 cpu_n=True slots=True w_maxdiff=0.00049004 hin_cos=0.99999875 hout_abs=0.00135387 FAIL
+...
+[9] nt=1 cpu_n=True slots=True w_maxdiff=0.000207484 hin_cos=0.99999243 hout_abs=0.00285216 FAIL
+```
+
+- **expert 選択（`cpu_n` / `slots`）は全レコードで一致**している。
+- 4 件目から **router weights が 1e-4〜5e-4**、**`hidden_in` が 1e-3 程度**、**`hidden_out` が 1e-3 程度**ずれる。
+- 1〜3 件目は完全一致（`w_maxdiff=0`, `hout_abs=0`）。CPU MoE の計算自体は、入力が一致すれば一致する。
+- したがって不一致は CPU MoE のカーネルではなく、**その入力を作る custom forward / router の数値ドリフト**にある。
+
+### 17.3 層入力の再比較（CPU MoE 有効）
+`scripts/compare_layer_inp.py` の結果は変わらなかった。
+
+```
+nt=4: min_cos=0.99999988, max_abs=0 (最初の verifier)
+nt=1: min_cos=0.99447590, max_abs=1.58268 (FAIL)
+```
+
+3 ステップ目以降の nt=4 も、全ブロック比較で cos 0.919〜0.997 のままである（§15.6 と同じ）。
+
+### 17.4 判定
+- **Step 1 の合格条件（CPU 有効で nt=1 / nt=4 とも min_cos >= 0.999）は未達**。
+- CPU MoE の構造的なバグ（expert 選択、n_ff、F32 router 精度）は否定された。残るのは **1e-4〜1e-3 の数値ドリフト**で、custom router / custom forward の GEMV と generic graph の fused top-k / GEMV の丸め差が起点である。
+- 目標の cos >= 0.999 を通すには、custom router を generic の `ggml_cuda_op_topk_moe`（fused top-k）と同一の丸め・順序で計算するか、router logits の GEMV を generic とビット一致させる必要がある。これは Q4/Q2/Q5 より先に必要な追加改修である。
+- ゲート未達のため、**Q4 / Q2 / Q5 と最終 128-token A/B は実施していない**。Step 4-4d のパッチには、`n_ff` 修正・F32 router 指定・MoE ダンプの診断機構のみを含む。
+
+### 17.5 成果物
+- `patches/step4_4d_cpu_moe_fix_and_quickwins.patch`（`2e1471d` からの累積。Q4/Q2/Q5 は未収録）
+- `scripts/compare_moe_dump.py`
+- `benchmarks/results/m4_ab_fix_generic.json` / `m4_ab_fix_custom.json`
+- MoE ダンプ比較の生データは `/tmp/opencode/moe_*.bin`（リポジトリ外）
