@@ -512,3 +512,85 @@ Long-gen Word Greedy は、同じ条件でも前 2.47% / 後 58.02% のように
   3. CPU MoE の検証コスト削減。Milestone 3 のエキスパート単位グルーピング（Grouped GEMM 的バッチ化）を verifier の `nt=4` にも適用する。
   4. 上記の後に `n_max` を再調整する。現状の 3 は妥当で、先に変えても効果は薄い。
 - 成果物: `scripts/bench_m4_ab.py`、`benchmarks/results/m4_ab_*.json`、`logs/m4_ab_*.log`、`benchmarks/results/milestone4_20261130T052016Z/`、`logs/milestone4_server_20261130T052016Z.log`。
+
+---
+
+## 15. Milestone 4: DSpark 層 37〜39 hidden state 書き戻し修正・CPU IQ1_S 監査・p_min A/B（2026-11-30）
+
+### 15.1 原因
+- DSpark（DFlash）はターゲットモデルの層 **37, 38, 39** の入力を `layer_inp_dev` から読む（`dflash.target_layers = [37,38,39]`、`n_extract=3`、`DFlash target features via device buffer`）。
+- 汎用 `llama.cpp` 経路は `build_layer_inp_dev()` で `t_layer_inp[37..39]` を `layer_inp_dev` へ書くが、カスタム verifier は `logits_out` だけをコピーし、このバッファを更新していなかった。
+- そのため、最初の 1 回だけ Prefill が残した正しい隠れ状態で `2/3` が当たり、以後は古い状態を見続けて `0/3` が連鎖していた。
+
+### 15.2 修正
+- `ds41-forward.cu` に `ds41_export_layer_inp_kernel` を追加。各層の先頭（Engram 適用後、Attention 前）で `inpL[5120,4,nt]` の hc 平均を engine 所有の device buffer へ書き出す。
+- `layer_inp_dev` は TP=2 の **Meta バッファ**であり、CUDA カーネルから直接書くと illegal memory access になる。このため、engine device buffer → Pinned Host（D2H）→ `ggml_backend_tensor_set()` で Meta バッファへ転送する方式に変更した。
+- `llama-context.cpp` から層 37〜39 の列マップと `batch_idxs` を渡し、generic graph と同一の行・列・レイアウトへ書き込む。
+- 実装は `patches/step4_4b_dspark_hidden_export.patch` に保存した。
+
+### 15.3 CPU `IQ1_S` カーネル監査
+- `tests/test-ds41-mailbox.cpp` に、自作 AVX2 カーネルと純正 `ggml_vec_dot_iq1_s_q8_K` の直接比較を追加した。
+- 結果: **`dual max_err=0`, `dual2 max_err=0`, `down2 max_err=0`（PASSED）**。3 カーネルは純正と完全一致しており、KLD 悪化の原因ではない。
+- したがって KLD は、CPU expert（IQ1_S AVX2）と GPU expert（IQ1_M）の演算差、および TP=2 分割に由来する。
+
+### 15.4 修正後の M4 統合検証（200K / `N_gpu=240`）
+`bash scripts/test_milestone4_dspark.sh`（`benchmarks/results/milestone4_20261130T054645Z/`）。
+
+| 項目 | 修正前 | 修正後 |
+| :--- | :---: | :---: |
+| C=1 Decode | 10.696 tok/s | **27.992 tok/s** |
+| C=1 受理 | 7/162（4.32%） | **37/78（47.4%）** |
+| 平均受理長（集計） | 1.14 | **2.13** |
+| C=2 slot 0 / 1 | 9.953 / 17.921 | 16.746 / 19.785 |
+| C=2 集約 | 14.59 tok/s | 20.23 tok/s |
+| RTX 3090 | 7,956 MiB / 空き 16,171 MiB | 7,960 MiB / 空き 16,171 MiB |
+| Top-1 | 96.88% | 95.31% |
+| CE-PPL 差分 | +1.130% | **-0.114%** |
+| Avg Top-10 KLD | 0.058875 | **0.061112** |
+| Long-gen | 14/81（17.28%） | 17/81（20.99%） |
+
+- `[DS41-SPEC-CUSTOM] layer_inp export active` と `nt=4 graph=1` を確認。
+- ドラフトは 90 回・436.7 ms（**4.85 ms/回**）で、律速ではない。
+- C=1 の 1 ステップは約 **84.6 ms**（64 tokens / 27.99 tok/s、受理 37、27 ステップ）。依然として CPU MoE が支配的である。
+- 品質ゲートは KLD 0.061112 > 0.02 で FAIL のまま。M4 は未完了。
+
+### 15.5 同一プロンプト A/B（`coding_512` / `math_512`、128 tokens、200K / 240）
+| 条件 | coding_512 | math_512 | 受理率 | 平均受理長 |
+| :--- | :---: | :---: | :---: | :---: |
+| DSpark OFF | 37.025 tok/s | 35.533 tok/s | — | — |
+| ON `p_min=0.0` | 29.446 tok/s | 36.042 tok/s | 28.3% / 38.3% | 1.84 / 2.14 |
+| **ON `p_min=0.50`** | **37.726 tok/s** | **44.454 tok/s** | **63.2% / 62.3%** | 1.95 / 2.17 |
+| ON `p_min=0.65` | 36.432 tok/s | 39.466 tok/s | **89.5% / 90.0%** | 2.00 / 2.29 |
+
+- `p_min=0.50` が総合で最良。math は OFF を +25% 上回り、coding は OFF と同等。
+- `p_min` は「生成する draft を確度で打ち切る」ため、受理率は上がるが draft 自体の回数が減る。p50 の coding は 191 回の draft 呼び出しで 57 token しか生成しておらず、実効の tokens/step は約 1.39 である。
+- `n_max=5` は追加しなかった。位置別受理が p65 でも `(0.94, 0.06, 0.00)`（coding）、`(0.95, 0.24, 0.10)`（math）で、4〜5 個目はほぼ 0% のため、検証コストだけ増える。
+- 品質は全条件で KLD 0.062〜0.071 の範囲にあり、p_min では改善しない。
+
+### 15.6 層入力の generic / custom 一致確認
+`DS41_LAYER_INP_DUMP` で `layer_inp_dev` をダンプし、`DS41_CUSTOM_FORWARD=0` と `1` を同一 token / position で比較した（`scripts/compare_layer_inp.py`）。
+
+| 区間 | min_cos | max_abs | 判定 |
+| :--- | :---: | :---: | :---: |
+| Prefill（nt=8/7） | 0.99999988 | 0 | PASS |
+| 最初の verifier 2 ステップ（pos 23〜30） | 0.99999988〜0.99999994 | 0 | PASS |
+| 3 ステップ目以降（pos 31〜49） | 0.919〜0.997 | 1〜4 | **FAIL** |
+| nt=1 decode（pos 49） | 0.99448 | 1.58 | 未達（0.999 基準） |
+
+- 最初の 2 ステップは完全一致しており、**hidden state 書き戻し自体は正しい**。
+- 3 ステップ目以降に乖離する。これは draft の rollback / `state_restore` / `state_snapshot` 後に、カスタム verifier の KV 状態が generic 経路と一致しなくなるためと判断できる。
+- 受理率が 47% まで回復したのは、ターゲット自身の logits と隠れ状態が自己整合しているためである。ただし参照 TP=1 との KLD は残る。
+
+### 15.7 結論と次の作業
+- **修正できたこと**: DSpark 層 37〜39 の書き戻し。受理率は 4.3% → 47.4%（M4）、63%（p50）へ回復。`p_min=0.50` で math 44.45 tok/s。
+- **未達**: 130〜160+ tok/s、KLD ≤ 0.02。M4 は `[ ]` を維持する。
+- **残る主因**:
+  1. rollback 後の DSV4 状態不一致（3 ステップ目以降の層入力乖離）。
+  2. CPU MoE の検証コスト（1 ステップ 36〜85 ms、プロンプト依存）。
+  3. CPU/GPU の expert 演算差による KLD（CPU カーネル自体は純正一致）。
+- **次の優先順位**:
+  1. `state_restore` / `state_snapshot` / `persist` の適用順と範囲を generic `comp_plan` と突き合わせ、rollback 後の層入力を cos ≥ 0.999 に戻す。
+  2. CPU/GPU expert の数値一致、または `N_gpu=248/256` の成立。
+  3. Milestone 3 の Grouped GEMM を `nt=4` verifier に適用し、CPU MoE を削減する。
+  4. 上記の後に `p_min` / `n_max` を再調整する。
+- 成果物: `patches/step4_4b_dspark_hidden_export.patch`、`scripts/bench_m4_ab.py`、`scripts/compare_layer_inp.py`、`benchmarks/results/m4_ab_hidden_*.json`、`benchmarks/results/m4_ab_dump_*.json`、`benchmarks/results/milestone4_20261130T054645Z/`、`logs/m4_ab_*.log`、`logs/milestone4_server_20261130T054645Z.log`。
