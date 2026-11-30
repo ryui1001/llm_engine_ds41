@@ -1,0 +1,86 @@
+# V2 ネイティブ専用推論エンジン ロードマップ
+
+- 更新日: 2026-11-30
+- 対象ブランチ: `feat/v2-native-engine`
+- 出発点: `v1-llamacpp-hybrid`（`54f3c74`）
+- 目的: `llama.cpp` に依存しない DS41 専用推論エンジンへ置き換え、速度と品質を同時に改善する
+
+## 1. 絶対ルール
+
+1. `third_party/llama.cpp` の `libllama` / `libggml` をリンクしない。
+2. `third_party/llama.cpp` のヘッダを参照・インクルードしない。
+3. V1 で検証済みの数式・CUDA/AVX2 カーネルのコード片だけを `engine_v2/` へ自己完結形で移植する。
+4. MoE Top-6 のルーティング結果を改変しない。
+5. 品質ゲートを通さずに速度だけを報告しない。
+
+## 2. ハードウェアと運用制約
+
+| 項目 | 制約 |
+| :--- | :--- |
+| CPU | AMD EPYC 7402P、24コア / 48スレッド、boost ON、performance、3.35 GHz |
+| RAM | 128 GB、`MemAvailable >= 16 GiB` を絶対死守 |
+| GPU 0 / 1 | RTX A6000 48 GB × 2、NVLink接続、`sm_86` |
+| GPU 2 | RTX 3090 24 GB、空き `>= 14 GiB` を絶対死守、MoE/KV 配置禁止 |
+| KV | 本運用は 200K Unified KV、FP16 で約 645 MiB |
+| 品質 | `KLD <= 0.02`、CE-PPL 悪化 `<= +0.5%` |
+| MoE | `n_ff_exp = 2304` を分割しない |
+
+## 3. V2-M1: 自前 GGUF ローダーと非対称 EP
+
+### 実装範囲
+
+- GGUF v3 の `mmap` ローダー
+- 5 シャードの KV メタデータ・テンソル情報パース
+- トークナイザメタデータの取得
+- `F32` / `F16` / `BF16` / `Q6_K` / `Q8_0` / `IQ4_NL` / `IQ1_S` / `IQ1_M` のブロック計算
+- GPU 0 / GPU 1 の空き VRAM に応じた非対称 EP 配置
+- 非 MoE 全 40 層の A6000 × 2 配置
+- CPU 担当エキスパートと Engram テーブルの `mmap` 保持
+- GPU 転送直後の `POSIX_MADV_DONTNEED`
+- `MADV_HUGEPAGE` と `numactl --interleave=all` への対応
+- RAM 安全ガード
+
+### 合格条件
+
+1. `ldd build_v2/v2-test-loader` に `llama` / `ggml` が含まれない。
+2. 5 シャードのパースと EP 配置が 60 秒以内。
+3. 40 層 × 384 エキスパートのテンソルポインタが欠損ゼロ。
+4. 各 GPU に 200K KV 約 645 MiB、推論ワークスペース約 320 MiB、安全余裕 1.5 GiB 以上を差し引いた最大配置を実測する。
+5. 配置合計はまず 256 個以上を目標する。物理最大値が 248〜255 個なら、その最大値を V2-M1 の合格値として記録する。
+6. `MemAvailable >= 16 GiB` を維持する。
+7. RTX 3090 の使用量が 0 MiB であることを確認する。
+
+## 4. V2-M2: 自前 Decode
+
+- 40 層 CUDA Graph
+- NVLink P2P FP32 AllReduce
+- Zen 2 AVX2 の 1 / 2 / 4-token カーネル
+- 動的 LRU エキスパートキャッシュ
+- 目標: DSpark なし単独 Decode 80+ tok/s、品質ゲート PASS
+
+## 5. V2-M3: CED 専用 Prefill と 200K DSV4 KV
+
+- 21〜39 層の中間スキップによる Prefill FLOPs 47.5% 削減
+- FP32 P2P
+- Grouped GEMM
+- 自前 200K DSV4 KV（約 645 MiB）
+- `eval_step2_3.py` で `KLD <= 0.02` を根治
+
+## 6. V2-M4: RTX 3090 専用ドラフター
+
+- 3 層 CUDA ドラフターを自作
+- `DFly2` を優先し、`DSpark` SPS を検討
+- RTX 3090 の空き 14 GiB 以上を死守
+- 目標: 単独 100〜150+ tok/s
+
+## 7. V2-M5: OpenAI 互換常駐サーバー
+
+- 自前 OpenAI 互換 API
+- condvar によるアイドル時 CPU 0%
+- RAM 空き 16 GiB 以上、RTX 3090 空き 14 GiB 以上を死守
+- systemd 化
+- キャンセル耐性・長時間リーク・RTX 3090 別ジョブとの無干渉を検証
+
+## 8. 順序
+
+V2-M1 → V2-M2 → V2-M3 → V2-M4 → V2-M5 の順に進める。各段階の合格条件を満たした後に次へ進む。
