@@ -143,6 +143,15 @@
 - 精度: KLD 0.03413（合格）/ CE-PPL 2.80219 / Top-1 60/64。
   M2b5 との差は -O3 FMA と F32 warp の数値順序。詳細は `docs/v2_log.md`。
 
+### V2-M2c（2026-12-01 統合）
+
+- CPU プールを lock-free 化、FA を warp/half2/double 化、40 層単一 CUDA Graph を実装。
+- HC の float4/double 版は実モデル精度を悪化させたため不採用。
+- 40 層 Graph は `--verify-graph` 12 ステップで OFF/ON max_abs=0。
+- 速度: GPU 単体 Graph ON 71.0、Hybrid 95.5 ms/tok（目標未達）。
+- 精度: KLD 0.03270 / CE-PPL 2.77379 / Top-1 61/64（ガード達成）。
+- 詳細は `docs/v2_log.md`。
+
 ## 5. V2-M3: CED 専用 Prefill と 200K DSV4 KV
 
 - 21〜39 層の中間スキップによる Prefill FLOPs 47.5% 削減

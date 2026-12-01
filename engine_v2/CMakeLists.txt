@@ -22,6 +22,18 @@ endif()
 
 add_compile_options($<$<COMPILE_LANGUAGE:CUDA>:-O3>)
 
+# DS41_CUDA_FMAD (default ON)
+#   ON  : nvcc の既定どおり FMA 縮約を許可する（従来のビルドと同一）。
+#   OFF : CUDA のコンパイルフラグに --fmad=false を追加し、積和の FMA 縮約を禁止する。
+#         丸めが各積和で行われるようになるため、参照実装の CE-PPL / Top-1 が
+#         FMA 縮約で落ちている場合の A/B に使う。実行時オプションではなく
+#         コンパイル時オプションなので、比較するときは両方をビルドし直すこと。
+option(DS41_CUDA_FMAD "Allow FMA contraction in CUDA code (OFF adds --fmad=false)" ON)
+if(NOT DS41_CUDA_FMAD)
+    add_compile_options($<$<COMPILE_LANGUAGE:CUDA>:--fmad=false>)
+    message(STATUS "DS41_CUDA_FMAD=OFF: adding --fmad=false to CUDA compiles")
+endif()
+
 # Do not enable -use_fast_math: the reference relies on precise expf/rsqrtf/RoPE
 # rounding, and fast intrinsics move intermediate values by more than 1e-4.
 

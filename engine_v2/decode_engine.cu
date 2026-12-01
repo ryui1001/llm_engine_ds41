@@ -11,6 +11,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -372,6 +373,17 @@ struct RankData {
     cudaGraphExec_t output_exec = nullptr;
     cudaStream_t graph_stream = nullptr;
     cudaStream_t active_stream = nullptr;
+    // 40 層（token embedding → 40x layer → 出力ヘッド）を 1 つに束ねたグラフ。
+    // ランクごとに独立してキャプチャする。キー（nt と層ごとの visible バケット）が
+    // 変わると再キャプチャする。一度でも失敗したら layer_graph_failed を立て、
+    // 以降は通常経路だけを使う（無限リトライしない）。
+    cudaGraph_t layer_graph = nullptr;
+    cudaGraphExec_t layer_exec = nullptr;
+    bool layer_graph_failed = false;
+    bool layer_graph_warm = false;   // 初回 forward はキャプチャせず暖機に使う
+    uint32_t layer_graph_nt = 0;
+    std::array<uint32_t, kLayerCount> layer_graph_buckets{};
+    uint64_t layer_graph_captures = 0;
     const float * quantized_input_cache = nullptr;
     size_t quantized_n_cache = 0;
     uint32_t quantized_nt_cache = 0;
@@ -397,6 +409,30 @@ __global__ void compute_block_positions_kernel(const int64_t * positions,
     const uint32_t token = blockIdx.x * blockDim.x + threadIdx.x;
     if (token >= nt) return;
     block_positions[token] = positions[token] - offset;
+}
+
+// 40 層グラフ用の indexer mask 初期化。グラフを再キャプチャせずに position が
+// 進めるよう、可視範囲をホストではなくデバイス上の positions から求める。
+//   [0, visible)   : 0.0f   （通常どおりスコアを加算する）
+//   [visible, rows): -INFINITY（indexer_score のグリッドは rows 固定なので、
+//                    余った行はスコアを -inf にして top-k から除外する）
+// rows はキャプチャ時に 8 行単位で切り上げた上限（= グラフのキー）。
+__global__ void fill_indexer_mask_kernel(float * mask, const int64_t * positions,
+                                         uint32_t nt, uint32_t ratio, uint32_t cells,
+                                         uint32_t rows) {
+    const int64_t last_position = positions[nt - 1];
+    uint32_t visible = ratio == 2
+        ? static_cast<uint32_t>((last_position + 1) / 2)
+        : static_cast<uint32_t>(last_position + 1);
+    visible = visible < cells ? visible : cells;
+    const size_t total = static_cast<size_t>(rows) * nt;
+    for (size_t index = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+         index < total; index += static_cast<size_t>(blockDim.x) * gridDim.x) {
+        const uint32_t comp = static_cast<uint32_t>(index / nt);
+        const uint32_t token = static_cast<uint32_t>(index % nt);
+        mask[static_cast<size_t>(comp) * nt + token] =
+            comp < visible ? 0.0f : -INFINITY;
+    }
 }
 
 const DeviceTensor * fixed(const ModelWeights & weights, uint32_t layer, uint32_t rank,
@@ -502,6 +538,8 @@ struct DecodeEngine::Impl {
     uint64_t * done_sequence = nullptr;
     uint64_t mailbox_sequence = 0;
     uint32_t step_sequence = 0;
+    // 40 層グラフで visible を丸める単位（= candidate_block_size、通常 8）。
+    uint32_t visible_granularity = 8;
     uint32_t dump_position = 0;
     uint32_t dump_nt = 1;
     bool dump_all_tokens = false;
@@ -523,6 +561,8 @@ struct DecodeEngine::Impl {
         for (auto & rank : ranks) {
             if (rank.output_exec != nullptr) cudaGraphExecDestroy(rank.output_exec);
             if (rank.output_graph != nullptr) cudaGraphDestroy(rank.output_graph);
+            if (rank.layer_exec != nullptr) cudaGraphExecDestroy(rank.layer_exec);
+            if (rank.layer_graph != nullptr) cudaGraphDestroy(rank.layer_graph);
             if (rank.allocator.base != nullptr) {
                 cudaSetDevice(rank.rank);
                 cudaFree(rank.allocator.base);
@@ -691,6 +731,10 @@ struct DecodeEngine::Impl {
             return false;
         }
         kv_layout = ds41::kv_layout(Dsv4KvConfig{static_cast<uint32_t>(options.max_seq_len)});
+        // 40 層グラフの visible 丸め単位。candidate_block_size と揃えることで、
+        // 丸めた visible でも indexer の top-k 結果が通常経路と一致する。
+        visible_granularity = metadata.candidate_block_size != 0
+            ? metadata.candidate_block_size : 8;
         const size_t available = read_mem_available();
         if (available < 16ULL * 1024 * 1024 * 1024) {
             error = "MemAvailable is below 16 GiB";
@@ -1026,7 +1070,48 @@ struct DecodeEngine::Impl {
                                data.active_stream, true);
     }
 
-    bool run_layer(uint32_t layer, uint32_t rank, uint32_t nt, uint32_t position) {
+    // indexer の参照先（topk_source / owner / compress ratio）を 1 か所で決める。
+    // run_layer と 40 層グラフのキー計算で同じ値を使うための共有ヘルパー。
+    struct IndexerOwner {
+        uint32_t topk_source = 2;
+        size_t topk_slot = 0;
+        uint32_t owner = 2;
+        uint32_t ratio = 0;
+    };
+
+    IndexerOwner indexer_owner(uint32_t layer) const {
+        IndexerOwner result;
+        for (size_t i = 0; i < metadata.indexer_sources.size(); ++i) {
+            if (metadata.indexer_sources[i] <= layer) {
+                result.topk_source = metadata.indexer_sources[i];
+                result.topk_slot = i;
+            }
+        }
+        for (uint32_t source : metadata.kv_sources) {
+            if (source <= result.topk_source) result.owner = source;
+        }
+        result.ratio = metadata.compress_ratios[result.owner];
+        return result;
+    }
+
+    // V1 と同じ可視セル数。ratio=2 は 2 トークンで 1 セル。
+    uint32_t visible_for(uint32_t ratio, uint32_t position, uint32_t nt) const {
+        const uint32_t last_position = position + nt - 1;
+        return ratio == 2
+            ? std::min<uint32_t>(kv_layout.csa_cells, (last_position + 1) / 2)
+            : std::min<uint32_t>(kv_layout.hca_cells, last_position + 1);
+    }
+
+    // グラフのキーに使う visible の切り上げ。candidate_block_size（通常 8）単位に
+    // すると (bucket - 1) / block_size == (visible - 1) / block_size が常に成り立ち、
+    // candidate_blocks の newest ブロックへのブーストと block_count が通常経路と一致する。
+    uint32_t align_visible(uint32_t visible) const {
+        const uint32_t granularity = visible_granularity;
+        return (visible + granularity - 1) / granularity * granularity;
+    }
+
+    bool run_layer(uint32_t layer, uint32_t rank, uint32_t nt, uint32_t position,
+                   bool bucketed) {
         auto & data = ranks[rank];
         auto & ws = data.workspace;
         data.layer = layer;
@@ -1223,24 +1308,16 @@ struct DecodeEngine::Impl {
         const __half * attention_k = ws.raw_gather;
         const float * attention_mask = ws.raw_mask;
         uint32_t n_kv = kRawCells;
-        uint32_t topk_source = 2;
-        size_t topk_slot = 0;
-        for (size_t i = 0; i < metadata.indexer_sources.size(); ++i) {
-            if (metadata.indexer_sources[i] <= layer) {
-                topk_source = metadata.indexer_sources[i];
-                topk_slot = i;
-            }
-        }
-        uint32_t owner = 2;
-        for (uint32_t source : metadata.kv_sources) {
-            if (source <= topk_source) owner = source;
-        }
-        const uint32_t owner_ratio = metadata.compress_ratios[owner];
-        const uint32_t last_position = position + nt - 1;
-        // V1: n_visible = (pos + 1) / ratio for both CSA and HCA.
-        const uint32_t visible = owner_ratio == 2
-            ? std::min<uint32_t>(kv_layout.csa_cells, (last_position + 1) / 2)
-            : std::min<uint32_t>(kv_layout.hca_cells, last_position + 1);
+        const IndexerOwner indexer = indexer_owner(layer);
+        const uint32_t topk_source = indexer.topk_source;
+        const size_t topk_slot = indexer.topk_slot;
+        const uint32_t owner = indexer.owner;
+        const uint32_t owner_ratio = indexer.ratio;
+        const uint32_t visible = visible_for(owner_ratio, position, nt);
+        // 40 層グラフでは indexer のグリッドと top-k の走査範囲を
+        // candidate_block_size 単位の上限に固定する（再キャプチャ頻度を下げるため）。
+        // 余った行は fill_indexer_mask_kernel が -inf で埋めるので結果は通常経路と一致する。
+        const uint32_t visible_arg = bucketed ? align_visible(visible) : visible;
         if (layer >= 2 && visible > 0) {
             data.stage = "Lightning Indexer";
             if (layer == topk_source) {
@@ -1254,15 +1331,28 @@ struct DecodeEngine::Impl {
                                          data.stream) ||
                     !gemv(*indexer_proj, ws.cur, ws.indexer_w, nt, data) ||
                     !launch_scale(ws.indexer_w, 1.0f / 64.0f, nt * 32, data.stream)) return false;
-                if (cudaMemsetAsync(ws.indexer_mask, 0,
-                                    static_cast<size_t>(visible) * nt * sizeof(float),
-                                    data.stream) != cudaSuccess) return false;
+                if (bucketed) {
+                    // 40 層グラフ: 可視範囲をデバイス上で求めて mask を埋める。
+                    const uint32_t cells = owner_ratio == 2 ? kv_layout.csa_cells
+                                                            : kv_layout.hca_cells;
+                    const uint32_t rows = visible_arg;
+                    const uint32_t total = rows * nt;
+                    const uint32_t threads = 256;
+                    const uint32_t blocks = (total + threads - 1) / threads;
+                    if (total != 0) {
+                        fill_indexer_mask_kernel<<<blocks, threads, 0, data.stream>>>(
+                            ws.indexer_mask, ws.positions, nt, owner_ratio, cells, rows);
+                        if (cudaGetLastError() != cudaSuccess) return false;
+                    }
+                } else if (cudaMemsetAsync(ws.indexer_mask, 0,
+                                           static_cast<size_t>(visible) * nt * sizeof(float),
+                                           data.stream) != cudaSuccess) return false;
                 data.stage = "Lightning Indexer score";
                 const __half * compressed_cache = owner_ratio == 2
                     ? kv_cache[rank].csa_k(owner) : kv_cache[rank].hca_k();
                 if (compressed_cache == nullptr ||
                     !launch_indexer_score(ws.indexer_q, compressed_cache, ws.indexer_w,
-                                          ws.indexer_mask, ws.indexer_score, visible, nt,
+                                          ws.indexer_mask, ws.indexer_score, visible_arg, nt,
                                           data.stream)) return false;
                 data.stage = "Lightning Indexer top-k";
                 const uint8_t * candidate = nullptr;
@@ -1271,11 +1361,11 @@ struct DecodeEngine::Impl {
                     cudaMemsetAsync(ws.candidate_mask, 0,
                                     ((kv_layout.hca_cells + 7) / 8) * 8, data.stream);
                     const uint32_t block_count =
-                        (visible + metadata.candidate_block_size - 1) / metadata.candidate_block_size;
+                        (visible_arg + metadata.candidate_block_size - 1) / metadata.candidate_block_size;
                     if (block_count <= metadata.candidate_blocks) {
                         cudaMemsetAsync(ws.candidate_mask, 1,
                                         static_cast<size_t>(block_count) * nt, data.stream);
-                    } else if (!launch_candidate_blocks(ws.indexer_score, visible,
+                    } else if (!launch_candidate_blocks(ws.indexer_score, visible_arg,
                                                         metadata.candidate_block_size,
                                                         metadata.candidate_blocks, ws.candidate_ids,
                                                         ws.candidate_mask, nt, data.stream)) {
@@ -1286,7 +1376,7 @@ struct DecodeEngine::Impl {
                 data.stage = "Lightning Indexer top-k rows";
                 // Always clear the full slot: gather/combine consume k = indexer_topk
                 // entries and unselected rows must stay masked as -1.
-                if (!launch_topk_rows(ws.indexer_score, candidate, visible,
+                if (!launch_topk_rows(ws.indexer_score, candidate, visible_arg,
                                       std::min(metadata.indexer_topk, 512u),
                                       metadata.candidate_block_size,
                                       ws.topk_cache[topk_slot], nt, data.stream)) return false;
@@ -1613,7 +1703,10 @@ struct DecodeEngine::Impl {
         return true;
     }
 
-    bool run_rank(uint32_t rank, uint32_t nt, uint32_t position) {
+    // token embedding → 40 層 → 出力ヘッド。head_graph=false はグラフキャプチャ用で、
+    // 出力ヘッドも同じ stream にそのまま積む（ヘッド単体グラフは使わない）。
+    bool run_body(uint32_t rank, uint32_t nt, uint32_t position, bool bucketed,
+                  bool head_graph) {
         auto & data = ranks[rank];
         auto & ws = data.workspace;
         cudaSetDevice(data.rank);
@@ -1632,8 +1725,8 @@ struct DecodeEngine::Impl {
             dump_debug("hc_init-gpu" + std::to_string(rank), ws.inp_l[0], 4 * kEmbedding);
             if (rank == 0) dump_debug("token_embed", ws.embedding, kEmbedding);
         }
-        for (uint32_t layer = 0; layer < 40; ++layer) {
-            if (!run_layer(layer, rank, nt, position)) return false;
+        for (uint32_t layer = 0; layer < kLayerCount; ++layer) {
+            if (!run_layer(layer, rank, nt, position, bucketed)) return false;
         }
         data.quantized_input_cache = nullptr;
         mark(data, ProfileSection::OUT);
@@ -1649,7 +1742,7 @@ struct DecodeEngine::Impl {
                                    ws.cur, kEmbedding, nt, metadata.norm_eps, data.active_stream) &&
                    gemv(*output, ws.cur, ws.local_logits, nt, data);
         };
-        if (options.use_graph) {
+        if (head_graph && options.use_graph) {
             if (data.output_exec == nullptr) {
                 data.active_stream = data.graph_stream;
                 const bool captured =
@@ -1674,6 +1767,139 @@ struct DecodeEngine::Impl {
         if (rank == 0 && nt == 1) dump_debug("output_hidden", ws.cur, kEmbedding);
         mark(data, ProfileSection::COUNT);
         return true;
+    }
+
+    // 40 層グラフをキャプチャして差し替える。失敗したら layer_graph_failed を立て、
+    // 以降は通常経路だけを使う（リトライしない）。キャプチャ中はカーネルが
+    // 実行されないので、P2P allreduce も「起動の記録」だけになる。
+    bool capture_layer_graph(uint32_t rank, uint32_t nt, uint32_t position,
+                             const std::array<uint32_t, kLayerCount> & buckets) {
+        auto & data = ranks[rank];
+        cudaSetDevice(data.rank);
+        const auto fail = [&](const char * reason) {
+            data.layer_graph_failed = true;
+            data.layer_graph_nt = 0;
+            data.layer_graph_buckets = {};
+            std::fprintf(stderr, "[v2-graph] GPU %d 40-layer graph disabled: %s\n",
+                         data.rank, reason);
+            return false;
+        };
+        // 前回 forward は同期済みだが、キャプチャ開始前に明示的に待つ。
+        if (cudaStreamSynchronize(data.stream) != cudaSuccess) {
+            (void) cudaGetLastError();
+            return fail("stream sync before capture");
+        }
+        if (data.layer_exec != nullptr) {
+            cudaGraphExecDestroy(data.layer_exec);
+            data.layer_exec = nullptr;
+        }
+        if (data.layer_graph != nullptr) {
+            cudaGraphDestroy(data.layer_graph);
+            data.layer_graph = nullptr;
+        }
+        data.active_stream = data.stream;
+        cudaGraph_t graph = nullptr;
+        bool ok = cudaStreamBeginCapture(data.stream, cudaStreamCaptureModeThreadLocal) == cudaSuccess;
+        if (ok) ok = run_body(rank, nt, position, true, false);
+        if (!ok) {
+            // 失敗しても必ず EndCapture してキャプチャ状態を解除する。
+            cudaGraph_t aborted = nullptr;
+            (void) cudaStreamEndCapture(data.stream, &aborted);
+            if (aborted != nullptr) cudaGraphDestroy(aborted);
+            (void) cudaStreamSynchronize(data.stream);
+            (void) cudaGetLastError();
+            data.active_stream = data.stream;
+            return fail("capture body failed");
+        }
+        if (cudaStreamEndCapture(data.stream, &graph) != cudaSuccess || graph == nullptr) {
+            if (graph != nullptr) cudaGraphDestroy(graph);
+            (void) cudaGetLastError();
+            data.active_stream = data.stream;
+            return fail("cudaStreamEndCapture failed");
+        }
+        cudaGraphExec_t exec = nullptr;
+        if (cudaGraphInstantiate(&exec, graph, nullptr, nullptr, 0) != cudaSuccess || exec == nullptr) {
+            if (exec != nullptr) cudaGraphExecDestroy(exec);
+            cudaGraphDestroy(graph);
+            (void) cudaGetLastError();
+            data.active_stream = data.stream;
+            return fail("cudaGraphInstantiate failed");
+        }
+        data.active_stream = data.stream;
+        data.layer_graph = graph;
+        data.layer_exec = exec;
+        data.layer_graph_nt = nt;
+        data.layer_graph_buckets = buckets;
+        ++data.layer_graph_captures;
+        if (data.layer_graph_captures == 1) {
+            std::fprintf(stderr,
+                         "[v2-graph] GPU %d captured 40-layer graph (nt=%u, first layer bucket=%u, "
+                         "granularity=%u)\n",
+                         data.rank, nt, buckets[0], visible_granularity);
+        }
+        return true;
+    }
+
+    // グラフ再実行。失敗したらグラフを捨てて通常経路へ戻す（ハングさせない）。
+    bool replay_layer_graph(uint32_t rank) {
+        auto & data = ranks[rank];
+        cudaSetDevice(data.rank);
+        if (cudaGraphLaunch(data.layer_exec, data.stream) == cudaSuccess) return true;
+        (void) cudaStreamSynchronize(data.stream);
+        (void) cudaGetLastError();
+        std::fprintf(stderr, "[v2-graph] GPU %d 40-layer graph launch failed: falling back\n",
+                     data.rank);
+        data.layer_graph_failed = true;
+        if (data.layer_exec != nullptr) {
+            cudaGraphExecDestroy(data.layer_exec);
+            data.layer_exec = nullptr;
+        }
+        if (data.layer_graph != nullptr) {
+            cudaGraphDestroy(data.layer_graph);
+            data.layer_graph = nullptr;
+        }
+        data.layer_graph_nt = 0;
+        data.layer_graph_buckets = {};
+        return false;
+    }
+
+    bool run_rank(uint32_t rank, uint32_t nt, uint32_t position) {
+        auto & data = ranks[rank];
+        cudaSetDevice(data.rank);
+        // 40 層グラフは「GPU のみ・CPU MoE 無効・ホスト MoE 無効・プロファイル無効・
+        // ダンプ/注入なし」のときだけ使う。プロファイラはグラフ内の区間を測れない
+        // ため、profiling 有効時は従来経路（出力ヘッド単体グラフ）を維持する。
+        // KV 容量が丸め単位の倍数でない場合は indexer のグリッドが容量を超えうるので
+        // グラフを使わない（通常は 256 の倍数なので該当しない）。
+        const bool graph_eligible =
+            options.use_graph && !options.enable_cpu_moe && flags.device_moe &&
+            !profiling && flags.dump_dir.empty() && !flags.inject_enabled &&
+            kv_layout.csa_cells % visible_granularity == 0 &&
+            kv_layout.hca_cells % visible_granularity == 0;
+        if (!graph_eligible || data.layer_graph_failed) {
+            return run_body(rank, nt, position, false, true);
+        }
+        std::array<uint32_t, kLayerCount> buckets{};
+        for (uint32_t layer = 0; layer < kLayerCount; ++layer) {
+            buckets[layer] = align_visible(
+                visible_for(indexer_owner(layer).ratio, position, nt));
+        }
+        // 初回 forward は暖機（遅延初期化やキャッシュを通常経路で済ませる）。
+        if (!data.layer_graph_warm) {
+            data.layer_graph_warm = true;
+            return run_body(rank, nt, position, false, true);
+        }
+        if (data.layer_exec != nullptr && data.layer_graph_nt == nt &&
+            data.layer_graph_buckets == buckets) {
+            if (replay_layer_graph(rank)) return true;
+            return run_body(rank, nt, position, false, true);
+        }
+        if (!capture_layer_graph(rank, nt, position, buckets)) {
+            // キャプチャ失敗は致命的ではない。同じ forward を通常経路でやり直す。
+            return run_body(rank, nt, position, false, true);
+        }
+        if (replay_layer_graph(rank)) return true;
+        return run_body(rank, nt, position, false, true);
     }
 
     bool forward(const std::vector<uint32_t> & tokens, uint32_t position,

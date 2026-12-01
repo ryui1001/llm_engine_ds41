@@ -635,3 +635,63 @@ GPU 75 ms の内訳は MOE_GPU 31 / FA 21 / HC 20 / QKV 16 / AR 31。25 ms に�
 40 層の単一 CUDA Graph 化、AR のランク不均衡是正、FA/HC の高速版（数値序を
 保ったまま）が必要。CE-PPL/Top-1 の僅差は `-O3` の FMA 抑制 or
 `-fmad=false` の限定適用で戻せる見込み。
+
+---
+
+# V2-M2c 統合・実機検証（2026-12-01）
+
+3 サブエージェント（A: CPU プール lock-free / B: FA・HC 高精度高速化 /
+C: 40 層単一 CUDA Graph・`--fmad` A/B）を統合し、単独実機検証した。
+
+## 1. 実装と採否
+- CPU プール: 固定配列＋単一 atomic ワードの lock-free 取得、2 フェーズ自動遷移、
+  ホットパス mutex 0、`quantize_q8_k` の AVX2 化（ビット一致）、TSan 競合 0。
+  → 採用。
+- FA: warp + `__half2` + double 縮約。単体 ≤1e-5。→ 採用（ただし後述の通り
+  速度利得は小さい）。
+- HC: float4 + double 縮約を実装したが、実モデル eval で
+  CE-PPL 2.80 → 2.96 と悪化したため**ビット一致版へ戻した**。
+- 40 層単一 CUDA Graph: gpu-only（`enable_cpu_moe=false` かつ device MoE）で
+  capture/replay。`visible` はデバイス側マスク再計算＋8 ブロック粒度で
+  ~8 位置ごとに再 capture。`--verify-graph` を 12 ステップへ拡張し、
+  バケット跨ぎを含め **全ステップ max_abs = 0**。→ 採用（GPU 単体のみ）。
+- `--fmad` CMake オプション（既定 ON）を追加。
+
+## 2. 速度
+
+| モード | nt | M2b6 | M2c Graph OFF | M2c Graph ON | 目標 |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| GPU 単体 | 1 | 75.0 | 74.7 | **71.0** | 25.0 |
+| GPU 単体 | 4 | 76.8 | — | 86.4 | — |
+| Hybrid | 1 | 98.2 | — | **95.5** | 35.0 |
+| Hybrid | 4 | 102.4 | — | 100.0 | 30.0 |
+| CPU MoE 増分 | 1 | 約 23 | — | 約 24 | 10.0 |
+
+Graph ON/OFF の差は GPU 単体で約 5%。GPU 演算が支配的でカーネル起動削減の
+効果は限定的。Hybrid は CPU MoE 有効のため Graph 対象外（従来経路）。
+
+セクション（Graph OFF、GPU 単体 nt=1、GPU0/GPU1）: MOE_GPU 20.0/10.6、
+FA 10.6/10.1、HC 11.2/8.4、QKV 11.3/4.4、AR1+AR2 30.4、WO 10.9、COMP 3.4、
+SHEXP 5.2。
+
+## 3. 精度（採用構成）
+
+| 指標 | 値 | ガード | 判定 |
+| :--- | ---: | ---: | :--- |
+| Avg Top-10 KLD | **0.03270** | ≤ 0.035 | 合格 |
+| CE-PPL | **2.77379** | ≤ 2.80 | 合格 |
+| Top-1 一致 | **61 / 64** | ≥ 61/64 | 合格 |
+
+HC の double 版は実モデルで精度を悪化させたため不採用。FA の double 版は
+精度を保ったまま採用。
+
+## 4. テスト
+- `ctest` 3/3、`--unit` PASS（FA ≤1e-5、F32 warp、device MoE 含む）
+- `--verify-nt4` gpu-only/hybrid `max_abs = 0`
+- `--verify-graph` 12 ステップ（バケット跨ぎ含む）`max_abs = 0`
+- `--eval-seq` 2 回連続ハングなし
+
+## 5. 次の手
+GPU 71 ms の内訳は MOE_GPU 31 / FA 21 / HC 20 / QKV 16 / AR 30。25 ms には
+AR のランク不均衡是正、HC の精度を保った高速化、FA の FP32 高速化（1e-5 を
+満たす範囲）が残る。CPU 増分 24 ms は openmp 的な行分割の粒度見直しで短縮余地。

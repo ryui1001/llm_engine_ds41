@@ -220,6 +220,8 @@ __global__ void rms_norm_kernel(const float * input, const float * weight,
     for (size_t i = threadIdx.x; i < n; i += blockDim.x) output[token * n + i] = x[i] * scale * weight[i];
 }
 
+// 8 warp (256 thread) で 1 行を分担する。float4 コアレスロード + レーン毎の
+// double 部分累積 + double ワープ縮約で、4096 次元ドットでも 1e-5 以内を保つ。
 __global__ void hc_mixes_kernel(const float * input, const float * weight,
                                 const float * scale, const float * base,
                                 float * mixes, size_t n, uint32_t nt) {
@@ -283,6 +285,7 @@ __global__ void hc_sinkhorn_kernel(const float * mixes, const float * scale,
     (void) nt;
 }
 
+// float4 で 4 次元ずつ処理し、各要素は double で 4 ストリーム和を取る。
 __global__ void hc_pre_kernel(const float * input, const float * pre,
                               float * output, size_t n, uint32_t nt) {
     const size_t token = blockIdx.x;
@@ -720,14 +723,15 @@ __device__ __forceinline__ double dot_iq1s_lane(const uint8_t * row_data,
     double lane_sum = 0.0;
     for (size_t b = 0; b < blocks; ++b) {
         const auto * w = reinterpret_cast<const quant::block_iq1_s *>(row_data + b * 50);
-        const uint16_t qh = w->qh[ib];
-        const uint32_t index = w->qs[4 * ib + sub] | (((qh >> (3 * sub)) & 7u) << 8);
+        const float wd = half_to_float(w->d);
+        const uint16_t qh = __ldg(&w->qh[ib]);
+        const uint32_t index = __ldg(&w->qs[4 * ib + sub]) | (((qh >> (3 * sub)) & 7u) << 8);
         const int8_t * qs = q8[b].qs + ib * 32 + sub * 8;
         const int gsum = grid_dot8(__ldg(d_iq1s_grid + index), qs);
         const int qsum = grid_sum8(qs);
         const int scale = 2 * static_cast<int>((qh >> 12) & 7) + 1;
         const int sign = (qh & 0x8000) ? -1 : 1;
-        lane_sum += half_to_float(w->d) * q8[b].d *
+        lane_sum += wd * q8[b].d *
                     (static_cast<float>(scale * gsum) +
                      0.125f * static_cast<float>(scale * sign * qsum));
     }
@@ -779,25 +783,27 @@ __device__ __forceinline__ double dot_iq2_lane(const uint8_t * row_data,
         uint64_t grid = 0;
         if constexpr (IQ2Kind == 0) {
             const auto * w = reinterpret_cast<const quant::block_iq2_xxs *>(base);
-            const uint32_t high = static_cast<uint32_t>(w->qs[4 * ib + 2]) |
-                                  (static_cast<uint32_t>(w->qs[4 * ib + 3]) << 16);
-            gidx = (w->qs[4 * ib + (sub >> 1)] >> (8 * (sub & 1))) & 0xffu;
+            const uint32_t high = static_cast<uint32_t>(__ldg(&w->qs[4 * ib + 2])) |
+                                  (static_cast<uint32_t>(__ldg(&w->qs[4 * ib + 3])) << 16);
+            gidx = (__ldg(&w->qs[4 * ib + (sub >> 1)]) >> (8 * (sub & 1))) & 0xffu;
             sign_byte = static_cast<int8_t>(__ldg(d_ksigns_iq2xs + ((high >> (7 * sub)) & 127)));
             db = half_to_float(w->d) * (0.5f + static_cast<float>(high >> 28)) * 0.25f;
             grid = __ldg(d_iq2xxs_grid + gidx);
         } else if constexpr (IQ2Kind == 1) {
             const auto * w = reinterpret_cast<const quant::block_iq2_xs *>(base);
-            const uint16_t packed = w->qs[4 * ib + sub];
+            const uint16_t packed = __ldg(&w->qs[4 * ib + sub]);
             sign_byte = static_cast<int8_t>(__ldg(d_ksigns_iq2xs + (packed >> 9)));
+            const uint8_t scale_nibble = __ldg(&w->scales[ib]);
             db = half_to_float(w->d) *
-                 (0.5f + static_cast<float>(sub < 2 ? (w->scales[ib] & 0xf) : (w->scales[ib] >> 4))) * 0.25f;
+                 (0.5f + static_cast<float>(sub < 2 ? (scale_nibble & 0xf) : (scale_nibble >> 4))) * 0.25f;
             grid = __ldg(d_iq2xs_grid + (packed & 511));
         } else {
             const auto * w = reinterpret_cast<const quant::block_iq2_s *>(base);
-            gidx = w->qs[ib * 4 + sub] | ((static_cast<uint32_t>(w->qh[ib]) << (8 - 2 * sub)) & 0x300);
-            sign_byte = static_cast<int8_t>(w->qs[32 + ib * 4 + sub]);
+            gidx = __ldg(&w->qs[ib * 4 + sub]) | ((static_cast<uint32_t>(__ldg(&w->qh[ib])) << (8 - 2 * sub)) & 0x300);
+            sign_byte = static_cast<int8_t>(__ldg(&w->qs[32 + ib * 4 + sub]));
+            const uint8_t scale_nibble = __ldg(&w->scales[ib]);
             db = half_to_float(w->d) *
-                 (0.5f + static_cast<float>(sub < 2 ? (w->scales[ib] & 0xf) : (w->scales[ib] >> 4))) * 0.25f;
+                 (0.5f + static_cast<float>(sub < 2 ? (scale_nibble & 0xf) : (scale_nibble >> 4))) * 0.25f;
             grid = __ldg(d_iq2s_grid + gidx);
         }
         const uint64_t sg = signed_grid64(grid, static_cast<uint8_t>(sign_byte));
@@ -836,6 +842,7 @@ __device__ __forceinline__ double dot_q6k_lane(const uint8_t * row_data,
     double lane_sum = 0.0;
     for (size_t b = 0; b < blocks; ++b) {
         const auto * w = reinterpret_cast<const quant::block_q6_K *>(row_data + b * 210);
+        const float wd = half_to_float(w->d);
         int acc = 0;
         const int8_t * qsb = q8[b * 8 + sec].qs + sub * 8;
         const int qa = load_i32(qsb);
@@ -844,16 +851,16 @@ __device__ __forceinline__ double dot_q6k_lane(const uint8_t * row_data,
         int packed_hi = 0;
         for (int j = 0; j < 8; ++j) {
             const size_t l32 = sub * 8 + j;
-            const uint8_t packed = w->ql[group * 64 + (sec_in_group % 2) * 32 + l32];
+            const uint8_t packed = __ldg(&w->ql[group * 64 + (sec_in_group % 2) * 32 + l32]);
             const uint8_t low = sec_in_group < 2 ? (packed & 0xf) : (packed >> 4);
-            const uint8_t high = (w->qh[group * 32 + l32] >> (2 * sec_in_group)) & 3;
+            const uint8_t high = (__ldg(&w->qh[group * 32 + l32]) >> (2 * sec_in_group)) & 3;
             const int value = static_cast<int>(low | (high << 4)) - 32;
             if (j < 4) packed_lo |= (value & 0xff) << (8 * j);
             else packed_hi |= (value & 0xff) << (8 * (j - 4));
         }
         acc = __dp4a(packed_lo, qa, 0) + __dp4a(packed_hi, qb, 0);
-        const int scale = w->scales[group * 8 + sec_in_group * 2 + (sub * 8) / 16];
-        lane_sum += half_to_float(w->d) * half_to_float(q8[b * 8 + sec].d) *
+        const int scale = __ldg(&w->scales[group * 8 + sec_in_group * 2 + (sub * 8) / 16]);
+        lane_sum += wd * half_to_float(q8[b * 8 + sec].d) *
                     static_cast<float>(scale) * static_cast<float>(acc);
     }
     return lane_sum;
@@ -1377,8 +1384,12 @@ __global__ void hadamard_rotate_kernel(float * data, size_t n) {
     for (size_t i = threadIdx.x; i < n; i += blockDim.x) row[i] *= scale;
 }
 
-// キー単位で並列化する。ドット積は warp 単位で __half2/float2 のベクター
-// ロード + __shfl_down_sync 縮約、出力は float4 ロードで FP32 累積する。
+// キー単位で並列化する。Pass 1 は 1 warp が 1 キーを担当し、qrow を共有メモリへ
+// コアレスロード、k は __half2 でコアレスロードする。精度維持のため各レーンは
+// double で 512 次元ドットを部分累積し、__shfl_down_sync で double 縮約する。
+// スカラー参照と縮約順が異なっても最終出力は 1e-5 以内に収まる。
+// Pass 2 はキー順を保つ決定的な 2 パス softmax、Pass 3 は次元並列で
+// キー順のまま FP32 累積する。
 __global__ void flash_attention_kernel(const float * q, const __half * k,
                                        const float * mask, const float * sinks,
                                        float * output, uint32_t n_heads,

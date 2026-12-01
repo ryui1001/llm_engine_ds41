@@ -14,6 +14,10 @@ namespace ds41 {
 
 struct DecodeOptions {
     size_t max_seq_len = 204800;
+    // GPU のみの構成（enable_cpu_moe=false かつ V2_HOST_MOE 未設定）では、
+    // token embedding → 40 層 → 出力ヘッドを 1 つの CUDA Graph にまとめて
+    // キャプチャ／再実行する。CPU MoE 有効時・ホスト MoE 時・profile 有効時・
+    // ダンプ/注入時は従来どおり（出力ヘッド単体のグラフのみ）になる。
     bool use_graph = true;
     bool enable_cpu_moe = true;
     uint32_t cpu_threads = 32;

@@ -1477,7 +1477,7 @@ void test_warp_gemv_all_types() {
 
 void test_hc_fast_parity() {
     constexpr size_t stream_dim = 256;
-    constexpr size_t mix_dim = stream_dim * 4;
+    constexpr size_t mix_dim = 4096;
     constexpr uint32_t nt = 4;
     std::vector<float> input(nt * mix_dim);
     std::vector<float> weight(24 * mix_dim);
@@ -1517,7 +1517,7 @@ void test_hc_fast_parity() {
             for (size_t i = 0; i < mix_dim; ++i) {
                 expected += double(weight[row * mix_dim + i]) * double(input[token * mix_dim + i]);
             }
-            require(std::fabs(double(mixes[token * 24 + row]) - expected) <= 1e-3,
+            require(std::fabs(double(mixes[token * 24 + row]) - expected) <= 1e-5,
                     "hc fast mixes mismatch");
         }
     }
@@ -1559,7 +1559,7 @@ void test_hc_fast_parity() {
             for (size_t s = 0; s < 4; ++s) {
                 expected += double(input[(token * 4 + s) * stream_dim + i]) * double(pre[token * 4 + s]);
             }
-            require(std::fabs(double(cur[token * stream_dim + i]) - expected) <= 1e-5,
+            require(std::fabs(double(cur[token * stream_dim + i]) - expected) <= 1e-6,
                     "hc fast pre mismatch");
             for (size_t dst = 0; dst < 4; ++dst) {
                 double value = double(post[token * 4 + dst]) * double(cur[token * stream_dim + i]);
@@ -1567,7 +1567,7 @@ void test_hc_fast_parity() {
                     value += double(comb[token * 16 + dst + 4 * src]) *
                              double(input[(token * 4 + src) * stream_dim + i]);
                 }
-                require(std::fabs(double(out[(token * 4 + dst) * stream_dim + i]) - value) <= 1e-5,
+                require(std::fabs(double(out[(token * 4 + dst) * stream_dim + i]) - value) <= 1e-6,
                         "hc fast post mismatch");
             }
         }
@@ -1634,12 +1634,12 @@ void test_flash_attention_fast_parity() {
                     weights[key] = std::exp(weights[key] - max_value);
                     denominator += weights[key];
                 }
+                for (uint32_t key = 0; key < n_kv; ++key) weights[key] /= denominator;
                 for (size_t dim = 0; dim < 512; ++dim) {
                     float expected = 0.0f;
                     for (uint32_t key = 0; key < n_kv; ++key) {
                         expected += weights[key] * __half2float(k[(token * n_kv + key) * 512 + dim]);
                     }
-                    expected /= denominator;
                     maximum = std::max(maximum, std::fabs(double(actual[(token * n_heads + head) * 512 + dim]) -
                                                           double(expected)));
                 }
@@ -1647,7 +1647,7 @@ void test_flash_attention_fast_parity() {
         }
         std::printf("[flash-fast] n_kv=%u heads=%u nt=%u max_abs=%.9g\n",
                     n_kv, n_heads, nt, maximum);
-        require(maximum <= 1e-4, "flash attention parity mismatch");
+        require(maximum <= 1e-5, "flash attention parity mismatch");
     }
     require_cuda(cudaStreamDestroy(stream), "flash attention stream destroy failed");
 }
@@ -1934,7 +1934,7 @@ void test_graph_entry() {
         ds41::DecodeEngine engine;
         require(engine.initialize(loader, weights, options), "graph engine init failed: " + engine.error());
         std::vector<std::vector<float>> logits;
-        for (uint32_t step = 0; step < 2; ++step) {
+        for (uint32_t step = 0; step < 12; ++step) {
             std::vector<uint32_t> batch(tokens.begin(), tokens.begin() + nt);
             ds41::DecodeResult result;
             require(engine.forward(batch, step * nt, result), "graph decode failed: " + engine.error());
@@ -2045,7 +2045,7 @@ void test_bench_entry(bool profile) {
                 if (!matches) continue;
             }
             ds41::DecodeOptions options;
-            options.use_graph = false;
+            options.use_graph = std::getenv("V2_BENCH_GRAPH") != nullptr;
             options.enable_cpu_moe = cpu_moe;
             options.max_seq_len = 204800;
             options.profile = profile;
