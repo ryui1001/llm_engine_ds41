@@ -152,6 +152,15 @@
 - 精度: KLD 0.03270 / CE-PPL 2.77379 / Top-1 61/64（ガード達成）。
 - 詳細は `docs/v2_log.md`。
 
+### V2-M2d（2026-12-01 統合）
+
+- ホット mirrored 重みを GPU0 ローカルへ複製（738 MiB）し、AR 待ち 30→16 ms。
+  常駐エキスパート 118/127=245、free GPU0 2591 / GPU1 2558 MiB。
+- CPU dual/prefetch、HC split-K（ビット一致）、warp GEMV/MoE の double を FP32 化。
+- FA は FP32 Kahan 版が実モデル精度を悪化させたため float ビット一致版を採用。
+- 速度: GPU 単体 Graph ON 52.6、Hybrid 78.4 ms/tok（目標未達）。
+- 精度: KLD 0.02974 / CE-PPL 2.77866 / Top-1 61/64（ガード達成）。詳細は docs/v2_log.md。
+
 ## 5. V2-M3: CED 専用 Prefill と 200K DSV4 KV
 
 - 21〜39 層の中間スキップによる Prefill FLOPs 47.5% 削減

@@ -17,6 +17,16 @@ float dot_iq2_xxs(const uint8_t * weights, const quant::block_q8_K * input, size
 float dot_iq2_xs(const uint8_t * weights, const quant::block_q8_K * input, size_t blocks);
 float dot_iq2_s(const uint8_t * weights, const quant::block_q8_K * input, size_t blocks);
 
+void dot_iq2_xxs_dual_1(const uint8_t * gate, const uint8_t * up,
+                        const quant::block_q8_K * input, size_t blocks,
+                        float * gate_out, float * up_out);
+void dot_iq2_xs_dual_1(const uint8_t * gate, const uint8_t * up,
+                       const quant::block_q8_K * input, size_t blocks,
+                       float * gate_out, float * up_out);
+void dot_iq2_s_dual_1(const uint8_t * gate, const uint8_t * up,
+                      const quant::block_q8_K * input, size_t blocks,
+                      float * gate_out, float * up_out);
+
 void dot_iq1_s_dual_1(const uint8_t * gate, const uint8_t * up,
                      const quant::block_q8_K * input, size_t blocks,
                      float * gate_out, float * up_out);

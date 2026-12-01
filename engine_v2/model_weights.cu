@@ -50,6 +50,20 @@ bool ends_with(const std::string & value, const std::string & suffix) {
            std::equal(suffix.rbegin(), suffix.rend(), value.rbegin());
 }
 
+// ホットな固定重みは GPU1 の共有コピーに加えて GPU0 のローカル VRAM へ複製する。
+// NVLink peer access を経由せずに参照できるようにする 5 種類。
+bool is_hot_mirror_tensor(const std::string & name) {
+    static const std::array<const char *, 5> suffixes = {
+        "ffn_gate_inp.weight", "hc_attn_fn.weight", "hc_ffn_fn.weight",
+        "attn_q_a.weight", "attn_kv.weight"};
+    for (const char * suffix : suffixes) {
+        if (ends_with(name, suffix)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool is_expert_tensor(const std::string & name) {
     return name.find(".ffn_gate_exps.") != std::string::npos ||
            name.find(".ffn_up_exps.") != std::string::npos ||
@@ -241,6 +255,11 @@ ModelWeights::~ModelWeights() {
 }
 
 void ModelWeights::release() {
+    if (mirror_arena_ != nullptr) {
+        cudaSetDevice(0);
+        cudaFree(mirror_arena_);
+        mirror_arena_ = nullptr;
+    }
     for (uint32_t rank = 0; rank < 2; ++rank) {
         if (expert_arena_[rank] != nullptr) {
             cudaSetDevice(rank);
@@ -320,10 +339,19 @@ bool ModelWeights::load(const GgufLoader & loader, const LoadOptions & options) 
 
     std::vector<FixedTensorPlan> fixed_plans;
     std::array<size_t, 2> fixed_used = {0, 0};
+    size_t hot_mirror_bytes = 0;
+    size_t hot_mirror_count = 0;
     try {
         for (const auto & tensor : loader.tensors()) {
             if (is_expert_tensor(tensor.name) || tensor.name == "per_layer_token_embd.weight") {
                 continue;
+            }
+            if (is_hot_mirror_tensor(tensor.name)) {
+                if (hot_mirror_bytes > std::numeric_limits<size_t>::max() - tensor.nbytes) {
+                    throw std::runtime_error("hot mirror size overflows");
+                }
+                hot_mirror_bytes += tensor.nbytes;
+                ++hot_mirror_count;
             }
             FixedTensorPlan plan;
             plan.tensor = &tensor;
@@ -348,6 +376,10 @@ bool ModelWeights::load(const GgufLoader & loader, const LoadOptions & options) 
                 }
             }
             fixed_plans.push_back(std::move(plan));
+        }
+        // 5 種類 × 40 層が全部そろっていることを確認する。
+        if (hot_mirror_count != 5 * kLayerCount) {
+            throw std::runtime_error("hot mirror tensor count mismatch");
         }
     } catch (const std::exception & e) {
         return fail(e.what());
@@ -523,10 +555,7 @@ bool ModelWeights::load(const GgufLoader & loader, const LoadOptions & options) 
             return fail(fixed_errors[rank]);
         }
     }
-    fixed_staging.reset();
-    for (const auto & plan : fixed_plans) {
-        advise_range(plan.tensor->data, plan.tensor->nbytes, POSIX_MADV_DONTNEED);
-    }
+    // ホット固定重みのステージングは GPU0 ローカル複製にも使うため、ここでは解放しない。
     if (!check_ram_guard(options.ram_guard_bytes, available)) {
         return fail("MemAvailable fell below the V2 RAM guard during fixed weight copy");
     }
@@ -601,6 +630,9 @@ bool ModelWeights::load(const GgufLoader & loader, const LoadOptions & options) 
     CapacityInput capacity_input;
     capacity_input.free_bytes = stats_.free_bytes;
     capacity_input.fixed_bytes = {0, 0};
+    // ここでの free_bytes は固定重み確保後・ミラー確保前。GPU0 のローカル複製分を
+    // ここで予約し、エキスパート常駐数を再計算する。
+    capacity_input.mirror_bytes = {hot_mirror_bytes, 0};
     const size_t reserve = options.kv_bytes + options.workspace_bytes + options.safety_bytes;
     capacity_input.reserve_bytes = {reserve, reserve};
     capacity_input.expert_bytes = expert_bytes_per_rank;
@@ -610,6 +642,52 @@ bool ModelWeights::load(const GgufLoader & loader, const LoadOptions & options) 
         assign_placement(placement, stats_.resident_counts[0], stats_.resident_counts[1]);
     } catch (const std::exception & e) {
         return fail(e.what());
+    }
+
+    // GPU0 ローカルのホット固定重み複製。GPU1 側の共有コピーはそのまま残し、
+    // fixed_tensor(layer, 0, ...) がこのローカル複製を返すように差し替える。
+    if (cudaSetDevice(0) != cudaSuccess ||
+        cudaMalloc(&mirror_arena_, hot_mirror_bytes) != cudaSuccess) {
+        return fail(cuda_error(cudaGetLastError()) + " while allocating hot mirror arena");
+    }
+    {
+        uint8_t * mirror_base = static_cast<uint8_t *>(mirror_arena_);
+        size_t offset = 0;
+        for (const auto & plan : fixed_plans) {
+            if (!is_hot_mirror_tensor(plan.tensor->name)) {
+                continue;
+            }
+            const uint8_t * source = fixed_staging.get() + fixed_staging_offsets.at(plan.tensor);
+            if (cudaMemcpy(mirror_base + offset, source, plan.tensor->nbytes,
+                           cudaMemcpyHostToDevice) != cudaSuccess) {
+                return fail(cuda_error(cudaGetLastError()) + " while copying " + plan.tensor->name);
+            }
+            DeviceTensor descriptor;
+            descriptor.source = plan.tensor;
+            descriptor.data = mirror_base + offset;
+            descriptor.ne = plan.tensor->ne;
+            descriptor.row_bytes = plan.tensor->row_bytes;
+            descriptor.nbytes = plan.tensor->nbytes;
+            descriptor.rank = 0;
+            std::lock_guard<std::mutex> lock(fixed_mutex);
+            fixed_[plan.tensor->name][0] = descriptor;
+            offset += plan.tensor->nbytes;
+        }
+        if (offset != hot_mirror_bytes) {
+            return fail("hot mirror arena layout mismatch");
+        }
+    }
+    stats_.mirror_bytes[0] = hot_mirror_bytes;
+    fixed_staging.reset();
+    for (const auto & plan : fixed_plans) {
+        advise_range(plan.tensor->data, plan.tensor->nbytes, POSIX_MADV_DONTNEED);
+    }
+    if (!check_ram_guard(options.ram_guard_bytes, available)) {
+        return fail("MemAvailable fell below the V2 RAM guard after mirror copy");
+    }
+    if (std::getenv("V2_VERBOSE") != nullptr) {
+        std::fprintf(stderr, "[v2] ホット固定重み GPU0 ローカル複製 %.2f MiB\n",
+                     hot_mirror_bytes / 1048576.0);
     }
 
     for (uint32_t rank = 0; rank < 2; ++rank) {

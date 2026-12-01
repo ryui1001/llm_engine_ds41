@@ -37,9 +37,23 @@ __device__ __forceinline__ float warp_sum_f(float v) {
     for (int offset = 16; offset > 0; offset >>= 1) v += __shfl_down_sync(0xffffffffu, v, offset);
     return v;
 }
-__device__ __forceinline__ double warp_sum_d(double v) {
-    for (int offset = 16; offset > 0; offset >>= 1) v += __shfl_down_sync(0xffffffffu, v, offset);
-    return v;
+
+// Kahan 補正付き FP32 加算。fp64 を使わずにスカラー参考値への誤差を抑える。
+__device__ __forceinline__ void kahan_add(float & sum, float & compensation, float term) {
+    const float adjusted = term - compensation;
+    const float next = sum + adjusted;
+    compensation = (next - sum) - adjusted;
+    sum = next;
+}
+
+// 2 つの (値, 誤差) ペアを TwoSum で合成する。ワープ縮約用。
+__device__ __forceinline__ void compensated_add(float & high, float & low,
+                                                float other_high, float other_low) {
+    const float s = high + other_high;
+    const float v = s - high;
+    const float error = (high - (s - v)) + (other_high - v) + low + other_low;
+    high = s + error;
+    low = error - (high - s);
 }
 __device__ __forceinline__ int dot4(int8_t a0, int8_t a1, int8_t a2, int8_t a3,
                                     int8_t b0, int8_t b1, int8_t b2, int8_t b3) {
@@ -220,11 +234,62 @@ __global__ void rms_norm_kernel(const float * input, const float * weight,
     for (size_t i = threadIdx.x; i < n; i += blockDim.x) output[token * n + i] = x[i] * scale * weight[i];
 }
 
-// 8 warp (256 thread) で 1 行を分担する。float4 コアレスロード + レーン毎の
-// double 部分累積 + double ワープ縮約で、4096 次元ドットでも 1e-5 以内を保つ。
+// HC 混合ドットは「スレッド t が i = t, t+256, t+512, ... を順に FP32 蓄積し、
+// 256 個の部分和を offset=128..1 の木で足す」という順序を実モデルで使っている。
+// 順序を変えると CE-PPL が悪化したため、split-K でもこの順序をビット単位で再現する。
+// 4 ブロック x 64 スレッドが旧 256 スレッドのスレッド index を分割担当し、
+// 第 2 カーネルが旧カーネルと同じ木で結合する。float4 ロードは 1 スレッドの
+// 添字序列を変えてしまうため使わず、連続スレッドが連続アドレスを読む
+// コアレスなストライド 256 ロードを維持する。
+constexpr uint32_t kHcMixSplits = 4;
+constexpr uint32_t kHcMixThreads = 64;
+constexpr uint32_t kHcMixMaxTokens = 16;
+__device__ float d_hc_mix_partials[kHcMixMaxTokens * 24 * 256];
+
+// デバイスシンボルのホスト側アドレスを GPU 単位でキャッシュする。
+float * hc_mix_partial_address() {
+    static float * addresses[2] = {nullptr, nullptr};
+    int device = 0;
+    if (cudaGetDevice(&device) != cudaSuccess || device < 0 || device >= 2) return nullptr;
+    if (addresses[device] == nullptr &&
+        cudaGetSymbolAddress(reinterpret_cast<void **>(&addresses[device]),
+                             d_hc_mix_partials) != cudaSuccess) return nullptr;
+    return addresses[device];
+}
+
+__global__ void hc_mixes_split_kernel(const float * input, const float * weight,
+                                      float * partials, size_t n) {
+    const size_t token = blockIdx.x;
+    const size_t row = blockIdx.y;
+    const uint32_t split = blockIdx.z;
+    const uint32_t thread_index = split * kHcMixThreads + threadIdx.x;
+    const float * x = input + token * n;
+    const float * w = weight + row * n;
+    float sum = 0.0f;
+    for (size_t i = thread_index; i < n; i += 256) sum += w[i] * x[i];
+    partials[((token * 24 + row) * kHcMixSplits + split) * kHcMixThreads + threadIdx.x] = sum;
+}
+
+__global__ void hc_mixes_combine_kernel(const float * partials, float * mixes) {
+    const size_t token = blockIdx.x;
+    const size_t row = blockIdx.y;
+    __shared__ float partial[256];
+    for (uint32_t split = 0; split < kHcMixSplits; ++split) {
+        const uint32_t index = split * kHcMixThreads + threadIdx.x;
+        partial[index] = partials[((token * 24 + row) * kHcMixSplits + split) *
+                                  kHcMixThreads + threadIdx.x];
+    }
+    __syncthreads();
+    for (size_t offset = 128; offset > 0; offset >>= 1) {
+        if (threadIdx.x < offset) partial[threadIdx.x] += partial[threadIdx.x + offset];
+        __syncthreads();
+    }
+    if (threadIdx.x == 0) mixes[token * 24 + row] = partial[0];
+}
+
+// nt が作業領域上限を超える場合のフォールバック (旧カーネルと同一順序)。
 __global__ void hc_mixes_kernel(const float * input, const float * weight,
-                                const float * scale, const float * base,
-                                float * mixes, size_t n, uint32_t nt) {
+                                float * mixes, size_t n) {
     const size_t token = blockIdx.x;
     const size_t row = blockIdx.y;
     const float * x = input + token * n;
@@ -239,8 +304,6 @@ __global__ void hc_mixes_kernel(const float * input, const float * weight,
         __syncthreads();
     }
     if (threadIdx.x == 0) mixes[token * 24 + row] = partial[0];
-    (void) scale;
-    (void) base;
 }
 
 __global__ void hc_sinkhorn_kernel(const float * mixes, const float * scale,
@@ -285,38 +348,137 @@ __global__ void hc_sinkhorn_kernel(const float * mixes, const float * scale,
     (void) nt;
 }
 
-// float4 で 4 次元ずつ処理し、各要素は double で 4 ストリーム和を取る。
+// float4 で 4 次元ずつ読み書きする。各要素の 4 ストリーム加算は旧カーネルと
+// 同じ順 (stream 0 -> 3) で行うため、結果はビット単位で一致する。FP32 のみ。
 __global__ void hc_pre_kernel(const float * input, const float * pre,
                               float * output, size_t n, uint32_t nt) {
     const size_t token = blockIdx.x;
-    for (size_t i = threadIdx.x; i < n; i += blockDim.x) {
-        float sum = 0.0f;
-        for (size_t stream = 0; stream < 4; ++stream) {
-            sum += input[(token * 4 + stream) * n + i] * pre[token * 4 + stream];
-        }
-        output[token * n + i] = sum;
+    const float * base = input + token * 4 * n;
+    float * out = output + token * n;
+    const float p0 = pre[token * 4 + 0];
+    const float p1 = pre[token * 4 + 1];
+    const float p2 = pre[token * 4 + 2];
+    const float p3 = pre[token * 4 + 3];
+    const size_t vec = n / 4;
+    for (size_t j = threadIdx.x; j < vec; j += blockDim.x) {
+        const size_t i = j * 4;
+        const float4 x0 = *reinterpret_cast<const float4 *>(base + i);
+        const float4 x1 = *reinterpret_cast<const float4 *>(base + n + i);
+        const float4 x2 = *reinterpret_cast<const float4 *>(base + 2 * n + i);
+        const float4 x3 = *reinterpret_cast<const float4 *>(base + 3 * n + i);
+        float4 result;
+        float s = 0.0f;
+        s += x0.x * p0;
+        s += x1.x * p1;
+        s += x2.x * p2;
+        s += x3.x * p3;
+        result.x = s;
+        s = 0.0f;
+        s += x0.y * p0;
+        s += x1.y * p1;
+        s += x2.y * p2;
+        s += x3.y * p3;
+        result.y = s;
+        s = 0.0f;
+        s += x0.z * p0;
+        s += x1.z * p1;
+        s += x2.z * p2;
+        s += x3.z * p3;
+        result.z = s;
+        s = 0.0f;
+        s += x0.w * p0;
+        s += x1.w * p1;
+        s += x2.w * p2;
+        s += x3.w * p3;
+        result.w = s;
+        *reinterpret_cast<float4 *>(out + i) = result;
+    }
+    for (size_t i = vec * 4 + threadIdx.x; i < n; i += blockDim.x) {
+        float s = 0.0f;
+        s += base[i] * p0;
+        s += base[n + i] * p1;
+        s += base[2 * n + i] * p2;
+        s += base[3 * n + i] * p3;
+        out[i] = s;
     }
     (void) nt;
+}
+
+// 1 要素分の 4 出力を旧カーネルと同じ加算順で求める。
+__device__ __forceinline__ void hc_post_element(float current_value,
+                                                float r0, float r1, float r2, float r3,
+                                                float p0, float p1, float p2, float p3,
+                                                const float * comb,
+                                                float & o0, float & o1,
+                                                float & o2, float & o3) {
+    float s = p0 * current_value;
+    s += comb[0] * r0;
+    s += comb[4] * r1;
+    s += comb[8] * r2;
+    s += comb[12] * r3;
+    o0 = s;
+    s = p1 * current_value;
+    s += comb[1] * r0;
+    s += comb[5] * r1;
+    s += comb[9] * r2;
+    s += comb[13] * r3;
+    o1 = s;
+    s = p2 * current_value;
+    s += comb[2] * r0;
+    s += comb[6] * r1;
+    s += comb[10] * r2;
+    s += comb[14] * r3;
+    o2 = s;
+    s = p3 * current_value;
+    s += comb[3] * r0;
+    s += comb[7] * r1;
+    s += comb[11] * r2;
+    s += comb[15] * r3;
+    o3 = s;
 }
 
 __global__ void hc_post_kernel(const float * current, const float * residual,
                                const float * post, const float * comb,
                                float * output, size_t n, uint32_t nt) {
     const size_t token = blockIdx.x;
-    for (size_t i = threadIdx.x; i < n; i += blockDim.x) {
-        float sum = post[token * 4] * current[token * n + i];
-        for (size_t src = 0; src < 4; ++src) {
-            sum += comb[token * 16 + 4 * src] * residual[(token * 4 + src) * n + i];
-        }
-        output[(token * 4 + 0) * n + i] = sum;
-        for (size_t dst = 1; dst < 4; ++dst) {
-            float value = post[token * 4 + dst] * current[token * n + i];
-            for (size_t src = 0; src < 4; ++src) {
-                value += comb[token * 16 + dst + 4 * src] *
-                         residual[(token * 4 + src) * n + i];
-            }
-            output[(token * 4 + dst) * n + i] = value;
-        }
+    const float * cur = current + token * n;
+    const float * res = residual + token * 4 * n;
+    float * out = output + token * 4 * n;
+    const float p0 = post[token * 4 + 0];
+    const float p1 = post[token * 4 + 1];
+    const float p2 = post[token * 4 + 2];
+    const float p3 = post[token * 4 + 3];
+    const float * c = comb + token * 16;
+    const size_t vec = n / 4;
+    for (size_t j = threadIdx.x; j < vec; j += blockDim.x) {
+        const size_t i = j * 4;
+        const float4 cur4 = *reinterpret_cast<const float4 *>(cur + i);
+        const float4 r0 = *reinterpret_cast<const float4 *>(res + i);
+        const float4 r1 = *reinterpret_cast<const float4 *>(res + n + i);
+        const float4 r2 = *reinterpret_cast<const float4 *>(res + 2 * n + i);
+        const float4 r3 = *reinterpret_cast<const float4 *>(res + 3 * n + i);
+        float4 o0, o1, o2, o3;
+        hc_post_element(cur4.x, r0.x, r1.x, r2.x, r3.x, p0, p1, p2, p3, c,
+                        o0.x, o1.x, o2.x, o3.x);
+        hc_post_element(cur4.y, r0.y, r1.y, r2.y, r3.y, p0, p1, p2, p3, c,
+                        o0.y, o1.y, o2.y, o3.y);
+        hc_post_element(cur4.z, r0.z, r1.z, r2.z, r3.z, p0, p1, p2, p3, c,
+                        o0.z, o1.z, o2.z, o3.z);
+        hc_post_element(cur4.w, r0.w, r1.w, r2.w, r3.w, p0, p1, p2, p3, c,
+                        o0.w, o1.w, o2.w, o3.w);
+        *reinterpret_cast<float4 *>(out + i) = o0;
+        *reinterpret_cast<float4 *>(out + n + i) = o1;
+        *reinterpret_cast<float4 *>(out + 2 * n + i) = o2;
+        *reinterpret_cast<float4 *>(out + 3 * n + i) = o3;
+    }
+    for (size_t i = vec * 4 + threadIdx.x; i < n; i += blockDim.x) {
+        float o0, o1, o2, o3;
+        hc_post_element(cur[i], res[i], res[n + i], res[2 * n + i], res[3 * n + i],
+                        p0, p1, p2, p3, c, o0, o1, o2, o3);
+        out[i] = o0;
+        out[n + i] = o1;
+        out[2 * n + i] = o2;
+        out[3 * n + i] = o3;
     }
     (void) nt;
 }
@@ -715,12 +877,12 @@ __device__ __forceinline__ int grid_sum8(const int8_t * qs) {
     return sum_i32_bytes(load_i32(qs)) + sum_i32_bytes(load_i32(qs + 4));
 }
 
-__device__ __forceinline__ double dot_iq1s_lane(const uint8_t * row_data,
+__device__ __forceinline__ float dot_iq1s_lane(const uint8_t * row_data,
                                                const quant::block_q8_K * q8,
                                                size_t blocks, size_t lane) {
     const size_t ib = lane >> 2;
     const size_t sub = lane & 3u;
-    double lane_sum = 0.0;
+    float lane_sum = 0.0f;
     for (size_t b = 0; b < blocks; ++b) {
         const auto * w = reinterpret_cast<const quant::block_iq1_s *>(row_data + b * 50);
         const float wd = half_to_float(w->d);
@@ -748,9 +910,9 @@ __global__ void gemv_q8k_iq1s_warp(const uint8_t * weight, size_t row_bytes,
     const size_t blocks = n_input / 256;
     const uint8_t * row_data = weight + row * row_bytes;
     for (uint32_t t = 0; t < nt; ++t) {
-        const double lane_sum = dot_iq1s_lane(row_data, input + static_cast<size_t>(t) * blocks,
+        const float lane_sum = dot_iq1s_lane(row_data, input + static_cast<size_t>(t) * blocks,
                                               blocks, lane);
-        const float total = static_cast<float>(warp_sum_d(lane_sum));
+        const float total = static_cast<float>(warp_sum_f(lane_sum));
         if (lane == 0) output[static_cast<size_t>(t) * n_output + row] = total;
     }
 }
@@ -769,12 +931,12 @@ __device__ __forceinline__ uint64_t signed_grid64(uint64_t grid, uint8_t signs) 
 }
 
 template <int IQ2Kind>
-__device__ __forceinline__ double dot_iq2_lane(const uint8_t * row_data,
+__device__ __forceinline__ float dot_iq2_lane(const uint8_t * row_data,
                                               const quant::block_q8_K * q8,
                                               size_t blocks, size_t lane) {
     const size_t ib = lane >> 2;
     const size_t sub = lane & 3u;
-    double lane_sum = 0.0;
+    float lane_sum = 0.0f;
     for (size_t b = 0; b < blocks; ++b) {
         const uint8_t * base = row_data + b * (IQ2Kind == 0 ? 66 : (IQ2Kind == 1 ? 74 : 82));
         int8_t sign_byte = 0;
@@ -824,14 +986,14 @@ __global__ void gemv_q8k_iq2_warp(const uint8_t * weight, size_t row_bytes,
     const size_t blocks = n_input / 256;
     const uint8_t * row_data = weight + row * row_bytes;
     for (uint32_t t = 0; t < nt; ++t) {
-        const double lane_sum = dot_iq2_lane<IQ2Kind>(row_data,
+        const float lane_sum = dot_iq2_lane<IQ2Kind>(row_data,
             input + static_cast<size_t>(t) * blocks, blocks, lane);
-        const float total = static_cast<float>(warp_sum_d(lane_sum));
+        const float total = static_cast<float>(warp_sum_f(lane_sum));
         if (lane == 0) output[static_cast<size_t>(t) * n_output + row] = total;
     }
 }
 
-__device__ __forceinline__ double dot_q6k_lane(const uint8_t * row_data,
+__device__ __forceinline__ float dot_q6k_lane(const uint8_t * row_data,
                                               const quant::block_q8_1 * q8,
                                               size_t blocks, size_t n_input, size_t lane) {
     const size_t sec = lane >> 2;          // 0..7
@@ -839,7 +1001,7 @@ __device__ __forceinline__ double dot_q6k_lane(const uint8_t * row_data,
     const size_t group = sec >> 2;         // 0..1
     const size_t sec_in_group = sec & 3u;  // 0..3
     (void) n_input;
-    double lane_sum = 0.0;
+    float lane_sum = 0.0f;
     for (size_t b = 0; b < blocks; ++b) {
         const auto * w = reinterpret_cast<const quant::block_q6_K *>(row_data + b * 210);
         const float wd = half_to_float(w->d);
@@ -876,17 +1038,17 @@ __global__ void gemv_q81_q6k_warp(const uint8_t * weight, size_t row_bytes,
     const size_t blocks = n_input / 256;
     const uint8_t * row_data = weight + row * row_bytes;
     for (uint32_t t = 0; t < nt; ++t) {
-        const double lane_sum = dot_q6k_lane(row_data,
+        const float lane_sum = dot_q6k_lane(row_data,
             input + static_cast<size_t>(t) * (n_input / 32), blocks, n_input, lane);
-        const float total = static_cast<float>(warp_sum_d(lane_sum));
+        const float total = static_cast<float>(warp_sum_f(lane_sum));
         if (lane == 0) output[static_cast<size_t>(t) * n_output + row] = total;
     }
 }
 
-__device__ __forceinline__ double dot_q80_lane(const uint8_t * row_data,
+__device__ __forceinline__ float dot_q80_lane(const uint8_t * row_data,
                                               const quant::block_q8_1 * q8,
                                               size_t blocks, size_t lane) {
-    double lane_sum = 0.0;
+    float lane_sum = 0.0f;
     for (size_t b = lane; b < blocks; b += 32) {
         const auto * w = reinterpret_cast<const quant::block_q8_0 *>(row_data + b * 34);
         int acc = 0;
@@ -906,20 +1068,20 @@ __global__ void gemv_q81_q80_warp(const uint8_t * weight, size_t row_bytes,
     const size_t blocks = n_input / 32;
     const uint8_t * row_data = weight + row * row_bytes;
     for (uint32_t t = 0; t < nt; ++t) {
-        const double lane_sum = dot_q80_lane(row_data,
+        const float lane_sum = dot_q80_lane(row_data,
             input + static_cast<size_t>(t) * blocks, blocks, lane);
-        const float total = static_cast<float>(warp_sum_d(lane_sum));
+        const float total = static_cast<float>(warp_sum_f(lane_sum));
         if (lane == 0) output[static_cast<size_t>(t) * n_output + row] = total;
     }
 }
 
-__device__ __forceinline__ double dot_q5k_lane(const uint8_t * row_data,
+__device__ __forceinline__ float dot_q5k_lane(const uint8_t * row_data,
                                               const quant::block_q8_1 * q8,
                                               size_t blocks, size_t lane) {
     const size_t group = lane >> 3;         // 0..3
     const size_t sub_hi = (lane >> 2) & 1u; // 0/1
     const size_t sub = lane & 3u;
-    double lane_sum = 0.0;
+    float lane_sum = 0.0f;
     for (size_t b = 0; b < blocks; ++b) {
         const auto * w = reinterpret_cast<const quant::block_q5_K *>(row_data + b * 176);
         uint8_t scale, minimum;
@@ -964,9 +1126,9 @@ __global__ void gemv_q81_q5k_warp(const uint8_t * weight, size_t row_bytes,
     const size_t blocks = n_input / 256;
     const uint8_t * row_data = weight + row * row_bytes;
     for (uint32_t t = 0; t < nt; ++t) {
-        const double lane_sum = dot_q5k_lane(row_data,
+        const float lane_sum = dot_q5k_lane(row_data,
             input + static_cast<size_t>(t) * (n_input / 32), blocks, lane);
-        const float total = static_cast<float>(warp_sum_d(lane_sum));
+        const float total = static_cast<float>(warp_sum_f(lane_sum));
         if (lane == 0) output[static_cast<size_t>(t) * n_output + row] = total;
     }
 }
@@ -981,13 +1143,13 @@ __global__ void gemv_bf16_warp(const uint8_t * weight, size_t row_bytes,
     const uint16_t * wrow = reinterpret_cast<const uint16_t *>(weight + row * row_bytes);
     for (uint32_t t = 0; t < nt; ++t) {
         const float * x = input + static_cast<size_t>(t) * n_input;
-        double lane_sum = 0.0;
+        float lane_sum = 0.0f;
         for (size_t i = lane; i < n_input; i += 32) {
             const uint16_t bits = __ldg(wrow + i);
             const float w = __uint_as_float(static_cast<uint32_t>(bits) << 16);
             lane_sum += w * x[i];
         }
-        const float total = static_cast<float>(warp_sum_d(lane_sum));
+        const float total = static_cast<float>(warp_sum_f(lane_sum));
         if (lane == 0) output[static_cast<size_t>(t) * n_output + row] = total;
     }
 }
@@ -1036,7 +1198,7 @@ __device__ __forceinline__ bool moe_q8k_type(uint8_t type) {
     }
 }
 
-__device__ __forceinline__ double dot_q8k_any(uint8_t type, const uint8_t * row_data,
+__device__ __forceinline__ float dot_q8k_any(uint8_t type, const uint8_t * row_data,
                                               size_t n_input,
                                               const quant::block_q8_K * q8,
                                               size_t lane) {
@@ -1078,10 +1240,10 @@ __global__ void moe_gate_up_swiglu_kernel(const int32_t * top_ids,
     const uint8_t * up_row = entry.up + row * entry.up_row_bytes;
     const quant::block_q8_K * q8 =
         hidden_q8k + static_cast<size_t>(token) * (kEmbeddingDim / 256);
-    const float gate_total = static_cast<float>(warp_sum_d(
-        dot_q8k_any(entry.gate_type, gate_row, kEmbeddingDim, q8, lane)));
-    const float up_total = static_cast<float>(warp_sum_d(
-        dot_q8k_any(entry.up_type, up_row, kEmbeddingDim, q8, lane)));
+    const float gate_total = warp_sum_f(
+        dot_q8k_any(entry.gate_type, gate_row, kEmbeddingDim, q8, lane));
+    const float up_total = warp_sum_f(
+        dot_q8k_any(entry.up_type, up_row, kEmbeddingDim, q8, lane));
     if (lane == 0) {
         const float g = fminf(gate_total, 10.0f);
         const float u = fmaxf(-10.0f, fminf(10.0f, up_total));
@@ -1139,9 +1301,9 @@ __global__ void moe_down_accumulate_kernel(const int32_t * top_ids,
         const uint8_t * down_row = entry.down + row * entry.down_row_bytes;
         const quant::block_q8_K * q8 =
             act_q8k + static_cast<size_t>(slot_index) * (kExpertFfnDim / 256);
-        const double lane_sum =
+        const float lane_sum =
             dot_q8k_any(entry.down_type, down_row, kExpertFfnDim, q8, lane);
-        const float total = static_cast<float>(warp_sum_d(lane_sum));
+        const float total = warp_sum_f(lane_sum);
         if (lane == 0) acc += top_weights[slot_index] * total;
     }
     if (lane == 0) {
@@ -1384,12 +1546,13 @@ __global__ void hadamard_rotate_kernel(float * data, size_t n) {
     for (size_t i = threadIdx.x; i < n; i += blockDim.x) row[i] *= scale;
 }
 
-// キー単位で並列化する。Pass 1 は 1 warp が 1 キーを担当し、qrow を共有メモリへ
-// コアレスロード、k は __half2 でコアレスロードする。精度維持のため各レーンは
-// double で 512 次元ドットを部分累積し、__shfl_down_sync で double 縮約する。
-// スカラー参照と縮約順が異なっても最終出力は 1e-5 以内に収まる。
-// Pass 2 はキー順を保つ決定的な 2 パス softmax、Pass 3 は次元並列で
-// キー順のまま FP32 累積する。
+// キー単位で並列化する高速 FA。fp64 は使わず全て FP32。
+// Pass1: 1 warp = 1 key。q は共有メモリへコアレスコピーし、k は __half2 で
+// コアレスロードする。各レーンが 16 次元を Kahan 補正で蓄積し、TwoSum で
+// ワープ縮約する。木の順序がスカラー参考値と異なっても差は 1e-5 未満。
+// 無効キー (mask が非有限) はドット計算を省略して -inf を置く。
+// Pass2: キー順を保つ決定的な 2 パス softmax (sinks 込み、thread 0 が処理)。
+// Pass3: 次元並列、重み 0 のキーを飛ばしてキー順に FP32 累積。
 __global__ void flash_attention_kernel(const float * q, const __half * k,
                                        const float * mask, const float * sinks,
                                        float * output, uint32_t n_heads,
@@ -1720,9 +1883,17 @@ bool launch_hc_mixes(const float * input, const DeviceTensor & weight,
         weight.source->type != 0 || scale == nullptr || base == nullptr ||
         mixes == nullptr || nt == 0) return false;
     const size_t n = static_cast<size_t>(weight.source->ne[0]);
-    const dim3 grid(nt, 24);
-    hc_mixes_kernel<<<grid, 256, 0, stream>>>(input, reinterpret_cast<const float *>(weight.data),
-                                              scale, base, mixes, n, nt);
+    const float * w = reinterpret_cast<const float *>(weight.data);
+    float * partials = hc_mix_partial_address();
+    if (partials != nullptr && nt <= kHcMixMaxTokens) {
+        const dim3 split_grid(nt, 24, kHcMixSplits);
+        hc_mixes_split_kernel<<<split_grid, kHcMixThreads, 0, stream>>>(input, w, partials, n);
+        const dim3 grid(nt, 24);
+        hc_mixes_combine_kernel<<<grid, 256, 0, stream>>>(partials, mixes);
+    } else {
+        const dim3 grid(nt, 24);
+        hc_mixes_kernel<<<grid, 256, 0, stream>>>(input, w, mixes, n);
+    }
     return cudaGetLastError() == cudaSuccess;
 }
 

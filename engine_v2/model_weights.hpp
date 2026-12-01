@@ -58,6 +58,7 @@ struct LoadStats {
     std::array<uint32_t, 2> resident_counts = {0, 0};
     std::array<size_t, 2> free_bytes = {0, 0};
     std::array<size_t, 2> fixed_bytes = {0, 0};
+    std::array<size_t, 2> mirror_bytes = {0, 0};
     std::array<size_t, 2> expert_bytes = {0, 0};
     size_t mem_available_bytes = 0;
     size_t min_mem_available_bytes = 0;
@@ -89,6 +90,7 @@ private:
     bool check_ram_guard(uint64_t minimum, size_t & available);
 
     std::array<void *, 2> fixed_arena_ = {nullptr, nullptr};
+    void * mirror_arena_ = nullptr;  // GPU0 ローカルのホット固定重み複製
     std::array<void *, 2> expert_arena_ = {nullptr, nullptr};
     std::array<std::vector<ExpertRef>, kLayerCount> experts_;
     std::map<std::string, std::array<DeviceTensor, 2>> fixed_;

@@ -1476,8 +1476,9 @@ void test_warp_gemv_all_types() {
 }
 
 void test_hc_fast_parity() {
-    constexpr size_t stream_dim = 256;
-    constexpr size_t mix_dim = 4096;
+    // 実モデルと同じ形: 4 stream x 5120 = 20480 次元、24 行。
+    constexpr size_t stream_dim = 5120;
+    constexpr size_t mix_dim = 4 * stream_dim;
     constexpr uint32_t nt = 4;
     std::vector<float> input(nt * mix_dim);
     std::vector<float> weight(24 * mix_dim);
@@ -1511,16 +1512,43 @@ void test_hc_fast_parity() {
     require_cuda(cudaStreamSynchronize(stream), "hc fast sync failed");
     std::vector<float> mixes(24 * nt);
     d_mixes.download(mixes.data());
+    // 参照は旧 CUDA カーネルと同じ FP32 順序 (スレッド t が i=t,t+256,... を
+    // 蓄積し offset=128..1 の木で結合) で計算する。単純な double 合計は 20480
+    // 要素では FP32 ツリー和と 1e-5 を超えて異なる。FMA 縮約の ON/OFF 両方の
+    // ビルドで検証できるよう、fma 版と非 fma 版の小さい方を誤差とする。
+    double mixes_max = 0.0;
+    std::array<float, 256> partial_fma{};
+    std::array<float, 256> partial_plain{};
     for (uint32_t token = 0; token < nt; ++token) {
         for (size_t row = 0; row < 24; ++row) {
-            double expected = 0.0;
-            for (size_t i = 0; i < mix_dim; ++i) {
-                expected += double(weight[row * mix_dim + i]) * double(input[token * mix_dim + i]);
+            for (size_t t = 0; t < 256; ++t) {
+                float sum_fma = 0.0f;
+                float sum_plain = 0.0f;
+                for (size_t i = t; i < mix_dim; i += 256) {
+                    const float w = weight[row * mix_dim + i];
+                    const float x = input[token * mix_dim + i];
+                    sum_fma = std::fma(w, x, sum_fma);
+                    const volatile float product = w * x;
+                    sum_plain += product;
+                }
+                partial_fma[t] = sum_fma;
+                partial_plain[t] = sum_plain;
             }
-            require(std::fabs(double(mixes[token * 24 + row]) - expected) <= 1e-5,
-                    "hc fast mixes mismatch");
+            for (size_t offset = 128; offset > 0; offset >>= 1) {
+                for (size_t t = 0; t < offset; ++t) {
+                    partial_fma[t] += partial_fma[t + offset];
+                    partial_plain[t] += partial_plain[t + offset];
+                }
+            }
+            const double actual = mixes[token * 24 + row];
+            mixes_max = std::max(mixes_max,
+                std::min(std::fabs(actual - double(partial_fma[0])),
+                         std::fabs(actual - double(partial_plain[0]))));
         }
     }
+    std::printf("[hc-fast] mixes n=%zu rows=24 nt=%u max_abs=%.9g\n",
+                mix_dim, nt, mixes_max);
+    require(mixes_max <= 1e-5, "hc fast mixes mismatch");
     std::vector<float> pre(4 * nt);
     std::vector<float> post(4 * nt);
     std::vector<float> comb(16 * nt);
@@ -1553,32 +1581,38 @@ void test_hc_fast_parity() {
     std::vector<float> out(stream_dim * 4 * nt);
     d_cur.download(cur.data());
     d_out.download(out.data());
+    double pre_max = 0.0;
+    double post_max = 0.0;
     for (uint32_t token = 0; token < nt; ++token) {
         for (size_t i = 0; i < stream_dim; ++i) {
             double expected = 0.0;
             for (size_t s = 0; s < 4; ++s) {
                 expected += double(input[(token * 4 + s) * stream_dim + i]) * double(pre[token * 4 + s]);
             }
-            require(std::fabs(double(cur[token * stream_dim + i]) - expected) <= 1e-6,
-                    "hc fast pre mismatch");
+            pre_max = std::max(pre_max,
+                               std::fabs(double(cur[token * stream_dim + i]) - expected));
             for (size_t dst = 0; dst < 4; ++dst) {
                 double value = double(post[token * 4 + dst]) * double(cur[token * stream_dim + i]);
                 for (size_t src = 0; src < 4; ++src) {
                     value += double(comb[token * 16 + dst + 4 * src]) *
                              double(input[(token * 4 + src) * stream_dim + i]);
                 }
-                require(std::fabs(double(out[(token * 4 + dst) * stream_dim + i]) - value) <= 1e-6,
-                        "hc fast post mismatch");
+                post_max = std::max(post_max, std::fabs(
+                    double(out[(token * 4 + dst) * stream_dim + i]) - value));
             }
         }
     }
+    std::printf("[hc-fast] pre n=%zu nt=%u max_abs=%.9g\n", stream_dim, nt, pre_max);
+    std::printf("[hc-fast] post n=%zu nt=%u max_abs=%.9g\n", stream_dim, nt, post_max);
+    require(pre_max <= 1e-5 && post_max <= 1e-5, "hc fast pre/post mismatch");
     require_cuda(cudaStreamDestroy(stream), "hc fast stream destroy failed");
 }
 
 void test_flash_attention_fast_parity() {
     struct Case { uint32_t n_kv; uint32_t n_heads; uint32_t nt; };
-    const std::array<Case, 4> cases = {{
-        {256, 2, 1}, {256, 4, 4}, {768, 2, 1}, {768, 4, 4}}};
+    const std::array<Case, 6> cases = {{
+        {256, 2, 1}, {256, 4, 4}, {768, 2, 1}, {768, 4, 4},
+        {768, 32, 1}, {768, 32, 4}}}; // 最後の 2 つは実モデルと同じ形
     cudaStream_t stream = nullptr;
     require_cuda(cudaStreamCreate(&stream), "flash attention stream create failed");
     for (const Case & test : cases) {

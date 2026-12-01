@@ -695,3 +695,59 @@ HC の double 版は実モデルで精度を悪化させたため不採用。FA 
 GPU 71 ms の内訳は MOE_GPU 31 / FA 21 / HC 20 / QKV 16 / AR 30。25 ms には
 AR のランク不均衡是正、HC の精度を保った高速化、FA の FP32 高速化（1e-5 を
 満たす範囲）が残る。CPU 増分 24 ms は openmp 的な行分割の粒度見直しで短縮余地。
+
+---
+
+# V2-M2d 統合・実機検証（2026-12-01）
+
+2 サブエージェント（A: ホット mirrored 重みの GPU0 複製＋CPU dual/prefetch /
+B: FP32 FA・HC 高速化）を統合し、単独実機検証した。CUDA カーネル内 `double` は 0。
+
+## 1. 実装
+- ホット固定重み 5 種（`ffn_gate_inp` / `hc_attn_fn` / `hc_ffn_fn` /
+  `attn_q_a` / `attn_kv`、約 737 MiB）を GPU0 ローカルにも複製。
+  常駐エキスパートは GPU0=118 / GPU1=127 の合計 **245**（free GPU0 2591 /
+  GPU1 2558 MiB、予約 2501 MiB を維持）。
+- CPU MoE: IQ1_S/IQ2_* の dual 積和＋`_mm_prefetch`。チャンクは層単位投入に
+  合うよう 256/512 行へ調整。
+- FA: B の FP32 Kahan/TwoSum 版は実モデル CE-PPL 2.886 と悪化したため、
+  ビット一致の **float（非 double）版**を採用。HC は B の split-K（旧順序
+  ビット一致）を採用。
+- warp GEMV / MoE の `double` 蓄積を **すべて FP32 へ変換**（sm_86 の FP64
+  1/64 対策＋規約遵守）。
+
+## 2. 速度
+
+| モード | nt | M2c | M2d Graph OFF | M2d Graph ON | 目標 |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| GPU 単体 | 1 | 71.0 | 56.5 | **52.6** | 25.0 |
+| GPU 単体 | 4 | 86.4 | — | 69.1 | — |
+| Hybrid | 1 | 95.5 | — | **78.4** | 35.0 |
+| Hybrid | 4 | 100.0 | — | 82.6 | 30.0 |
+
+セクション（Graph OFF、GPU 単体 nt=1、GPU0/GPU1）: HC 7.8/6.9、QKV 4.9/4.2、
+COMP 1.9/1.0、FA 10.6/10.0、WO 5.1/4.8、AR1 0.6/8.9、MOE_GPU 13.0/10.0、
+SHEXP 2.7/2.2、AR2 1.1/5.3。GPU0 のミラー複製で QKV/MOE/HC の GPU0/GPU1
+差が縮小し、AR 待ちは 30.4 → 15.9 ms に減少。
+
+## 3. 精度（採用構成）
+
+| 指標 | 値 | ガード | 判定 |
+| :--- | ---: | ---: | :--- |
+| Avg Top-10 KLD | **0.02974** | ≤ 0.035 | 合格 |
+| CE-PPL | **2.77866** | ≤ 2.79 | 合格 |
+| Top-1 一致 | **61 / 64** | ≥ 61/64 | 合格 |
+
+B の FP32 Kahan FA は単体 ≤1e-5 だが実モデル CE-PPL 2.886 と悪化したため不採用。
+float ビット一致 FA で精度を維持した。
+
+## 4. テスト
+- `v2-test-loader --load`: PASS（118/127=245、free GPU0 2591 / GPU1 2558 MiB）
+- `ctest` 3/3、`--unit` PASS（実形状 FA/HC 含む）
+- `--verify-nt4` gpu-only/hybrid `max_abs = 0`
+- `--verify-graph` 12 ステップ `max_abs = 0`
+- `--eval-seq` 2 回連続ハングなし
+
+## 5. 次の手
+GPU 52.6 ms の内訳は FA 21 / MOE_GPU 23 / HC 15 / AR 16 / QKV 9 / WO 10。
+25 ms には FA の精度を保った FP32 高速化、AR の完全均衡、MOE_GPU の更なる短縮が必要。

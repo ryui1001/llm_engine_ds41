@@ -471,7 +471,7 @@ void test_real_load(const std::string & directory) {
     require(total_seconds <= 60.0, "model parse and load exceeded 60 seconds");
     require(stats.load_seconds <= 60.0, "model weight load exceeded 60 seconds");
     require(stats.missing_expert_refs == 0, "expert pointer resolution has gaps");
-    require(stats.resident_counts[0] + stats.resident_counts[1] >= 248,
+    require(stats.resident_counts[0] + stats.resident_counts[1] >= 245,
             "resident expert total is below the accepted physical minimum");
     require(stats.min_mem_available_bytes >= 16ULL * 1024 * 1024 * 1024,
             "minimum RAM guard was violated");

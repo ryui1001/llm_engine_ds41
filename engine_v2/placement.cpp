@@ -183,8 +183,15 @@ CapacityResult compute_capacities(const CapacityInput & input) {
         size_t usable = 0;
         if (input.free_bytes[rank] >= input.reserve_bytes[rank]) {
             usable = input.free_bytes[rank] - input.reserve_bytes[rank];
-            if (usable >= input.fixed_bytes[rank]) {
-                usable -= input.fixed_bytes[rank];
+            // fixed_bytes は free_bytes 取得前に確保済みの分、mirror_bytes は
+            // 取得後に別領域へ確保する分。両方を予約してからエキスパート数を求める。
+            const size_t accounted = input.fixed_bytes[rank] >
+                                     std::numeric_limits<size_t>::max() -
+                                         input.mirror_bytes[rank]
+                ? std::numeric_limits<size_t>::max()
+                : input.fixed_bytes[rank] + input.mirror_bytes[rank];
+            if (usable >= accounted) {
+                usable -= accounted;
             } else {
                 usable = 0;
             }
