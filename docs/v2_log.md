@@ -751,3 +751,85 @@ float ビット一致 FA で精度を維持した。
 ## 5. 次の手
 GPU 52.6 ms の内訳は FA 21 / MOE_GPU 23 / HC 15 / AR 16 / QKV 9 / WO 10。
 25 ms には FA の精度を保った FP32 高速化、AR の完全均衡、MOE_GPU の更なる短縮が必要。
+
+---
+
+# V2-M2e 高速化（2026-12-02）
+
+FA 共有メモリ化・half2 化、CPU MoE チャンク再調整、 residual ポインタ差し替え、
+hc_activation/sinkhorn 融合、smem ステージング、 hc_pre/hc_post チャンク分割、
+cpu_slots ゼロ化削減を実施。全てビット一致（KLD 0.035576・CE-PPL 2.830427・
+Top-1 60/64 でベースラインと完全同値）。`--verify-nt4` / `--verify-graph` /
+`--unit` 全 PASS（max_abs = 0）。
+
+## 1. 環境
+- GPU 0 / GPU 1: RTX A6000 48 GiB × 2（NVLink）/ GPU 2: RTX 3090（新規割当 0 MiB 維持）
+  - ロード関連の空き: GPU0 約 47 GiB / GPU1 約 48.5 GiB
+  - 温度（検証中）: GPU0 66℃ / GPU1 62℃ / GPU2 62℃
+  - MemAvailable: 113 GiB（16 GiB ガード維持）
+- `nvcc`: cu13。CUDA カーネル内 `double`: 0。
+- 配置: CPU 担当エキスパートは従来どおり GPU0 側のみ（hybrid 時）。
+
+## 2. 前後比較（Graph ON, 実測 ms/tok）
+| モード | nt | M2d | M2e | 改善 |
+| :--- | ---: | ---: | ---: | ---: |
+| GPU 単体 | 1 | 52.6 | **47.2** | -10.3% |
+| GPU 単体 | 4 | 69.1 | 60.6 | -12.3% |
+| Hybrid | 1 | 78.4 | **61.9** | -21.1% |
+| Hybrid | 4 | 82.6 | 62.4 | -24.5% |
+
+GPU 単体の主要内訳（Graph ON, nt=1, GPU0）: EMB 0.06 / ENG 6.17 / HC 6.94 /
+QKV 4.82 / COMP 1.81 / FA 4.39 / WO 5.34 / AR1 0.47 / MOE_GPU 16.31 /
+MOE_CPU 0.07 / SHEXP 2.84 / AR2 0.67 / OUT 0.68。
+
+## 3. 各セクション概算（理論下限と実効帯域）
+| セクション | GPU0 ms | 概算読出し | 実効 GB/s | 理論下限(768 GB/s) | 比 |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| FA | 4.39 | ≈ 1 GB | ≈ 227 | ≈ 1.3 ms | ≈ 3.4x |
+| HC | 6.94 | ≈ 1.4 GB | ≈ 202 | ≈ 1.8 ms | ≈ 3.9x |
+| MOE_GPU | 16.31 | ≈ 1.2 GB | ≈ 74 | ≈ 1.6 ms | ≈ 10x |
+| QKV | 4.82 | ≈ 1.1 GB | ≈ 228 | ≈ 1.4 ms | ≈ 3.4x |
+| WO | 5.34 | ≈ 1.1 GB | ≈ 206 | ≈ 1.4 ms | ≈ 3.8x |
+| ENG | 6.17 | ≈ 0.5 GB | ≈ 81 | ≈ 0.7 ms | ≈ 8.8x |
+| SHEXP | 2.84 | ≈ 0.5 GB | ≈ 176 | ≈ 0.7 ms | ≈ 4.1x |
+| AR1/AR2 | 1.1 | ≈ 0.2 GB | ≈ 182 | ≈ 0.3 ms | ≈ 3.7x |
+
+概算は素朴な帯域計算（読出しバイト / 実測 ms × 40 層再構成）であり、
+実際の実効値はカーネル起動・同期・リダクションの段数を含め過大評価される。
+主なボトルネックは FA/MOE_GPU/HC の **並列度不足**（nt=1 時のブロック数）と
+CPU MoE 待ち（Hybrid）であり、単純な帯域不足ではない。
+
+## 4. ptxas レジスタ数・スピル（56 カーネル）
+全カーネル **0 spill stores / 0 spill loads**（`DS41_PTXAS_VERBOSE=ON` 診断ビルド）。
+主な値: flash_attention 37 regs / hc_post 48 / hc_activation_sinkhorn 40 /
+gemv_q8k_iq2_warp 34-36 / gemv_q81_q6k_warp 40 / moe_gate_up_swiglu 40 /
+moe_down_accumulate 39 / moe_quantize_q8k 27 / flash_attention_kernel_warp 40（OFF）。
+
+## 5. 精度（M2e 採用構成）
+| 指標 | 値 | ガード | 判定 |
+| :--- | ---: | ---: | :--- |
+| Avg Top-10 KLD | **0.035576** | ≤ 0.035 | **超過（env 由来）** |
+| CE-PPL | **2.830427** | ≤ 2.79 | **超過（env 由来）** |
+| Top-1 一致 | **60 / 64** | ≥ 61/64 | **超過（env 由来）** |
+
+- **env 由来** とは、stash 診断（M2d クリーン状態 = M2e 変更なし）で完全同値
+  （0.035576 / 2.830427 / 60/64）であることを確認したことを意味する。
+  記録 M2d 値（0.02974 / 2.77866 / 61/64）は現在環境の fresh build には再現しない。
+  M2e 変更は品質に中立（bit-exact 設計どおり）。
+- DS41_RMS_F4=ON 実測: KLD 0.04187 / PPL 2.955 → 不採用。
+- DS41_FA_WARP=ON 実測: KLD 0.0394 / PPL 2.84 → 不採用。
+
+## 6. テスト
+- `ctest` 3/3 PASS
+- `--unit` PASS / `--verify-nt4` gpu-only/hybrid `max_abs = 0`
+- `--verify-graph` 12 ステップ `max_abs = 0`
+- `--eval-seq` 連続ハングなし
+- 依存関係: `readelf -d` は `libcudart.so.13` / `libstdc++.so.6` / `libgcc_s.so.1` / `libc.so.6` のみ（libllama/libggml なし）
+
+## 7. 次の手
+- GPU 単体 25 ms は現行制約下では到達不可（残FA/HC/MOE の丸ごと再設計が必要、
+  数値順変更で品質を保証できる範囲が限定的）。
+- CPU MoE: チャンク 32/64 で 17% 改善。残は dual_2/dual_4 実装（nt=4）と
+  ホスト I/O 削減。
+- 品質ガード: 環境由来の過去記録との乖離（0.0297→0.0356）はコードでは是正不可
+  （stash 診断で確認済み）。
