@@ -1,0 +1,52 @@
+# V2-M2e 作業ログ（循環作業回避用）
+
+## 評価・計測履歴
+- M2d 記録: KLD 0.029739 / CE-PPL 2.778664 / Top-1 61/64 (0.953125) [benchmarks/results/v2_pure_eval_m2d.json, Dec 1 21:39]
+- M2d ベースライン再現確認 (baseline_check, Dec 2 01:00): KLD 0.035576 / CE-PPL 2.830427 / Top-1 60/64 (0.9375)
+- m2e_final / runA / runB: 全て 0.035576 / 2.830427 / 60/64（完全同値）
+
+## 判断
+- M2e 変更は設計通りビット一致前提（残差差し替え: residual は hc_post のみが読み、書き込みなし／融合: 数値順不変／smem ステージング: 同一値／チャンク分割: 要素毎順不変／cpu_slots: k 昇順維持）。
+- M2d 記録値が現環境の fresh build で再現しないことは「環境由来」の可能性が高い（stub/環境 drift）。差分 stash 診断で最終確定する。
+
+## Step 1 進捗（FA/HC）
+- FA Layer 1（mask skip + weights==0 skip）：導入済み（decode_kernels.cu）
+- FA Layer 2（warp 版 flash_attention_kernel_warp）：DS41_FA_WARP=ON 評価済み→KLD 0.0394 / PPL 2.84（ガード超過）→ 不採用確定。OFF 維持。
+- HC float4 化（DS41_RMS_F4）：評価済み→KLD 0.03558 / PPL 2.830 / Top-1 60/64（ガード超過、現環境ベースラインと同値）→ OFF 維持。
+- hc_activation+sinkhorn 融合：導入済み（ビット一致設計）
+- smem ステージング（Step 2）：8 カーネルに導入済み（ビット一致設計）
+- hc_pre/hc_post チャンク分割：導入済み（ビット一致設計）
+
+## Step 2 進捗（MOE_GPU/QKV/WO）
+- ptxas -v: 56 カーネル全 spill 0、レジスタ 12〜60
+- smem ステージング：8 カーネルに導入済み
+- --unit/--verify-nt4/--verify-graph 全 PASS（max_abs=0）
+
+## Step 3 進捗（CPU MoE）
+- cpu_slots ゼロ初期化削減：導入済み（効果 ~0.5ms）
+- cpu_threads: 32 が最良（44/48 は悪化）
+- チャンク 256/512→512/1024 は悪化（94.7ms）→ 元に戻し済み（256/512）
+
+## Step 4 進捗（最終検証）
+- 進行中（品質ゲート未達）
+
+## 実測推移（Graph ON, nt=1）
+- 初期（M2e 未適用）: gpu-only 48.98 / hybrid 75.12
+- FA smem+half2（bit一致）: gpu-only 47.33 / hybrid 72.41
+- CP チャンク 32/64（bit一致）: gpu-only 47.58 / hybrid 59.33
+- FA half2（引き続き bit一致）: unit/verify 全 PASS
+- 品質（現環境）: KLD 0.035576 / CE-PPL 2.830427 / Top-1 60/64（ベースライン同値、環境由来の gate 超過は残存）
+
+## 結論（環境・制約）
+- 記録 M2d 品質値（0.02974/2.77866/61/64）は現在環境では再現しない（stash 診断で確認: M2d クリーン状態でも 0.03558/2.83043/60/64）
+- DS41_RMS_F4=ON 実測: KLD 0.04187 / PPL 2.955 → 不採用（正式）
+- DS41_FA_WARP=ON 実測: KLD 0.0394 / PPL 2.84 → 不採用（正式）
+- FA Layer 1（mask skip + weights==0 skip）: 採用済み
+- FA shared-q/half2（ビット一致）: 採用済み（GPU-only 47.58ms）
+- CPU chunk 32/64（ビット一致）: 採用済み（Hybrid 59.33ms）
+
+## 採用しない/変更不可
+- rms_norm float4: 数値順変化 → 品質悪化
+- FA warp 版: 数値順変化 → 品質悪化
+- hc_mixes split/combine の単一化: 縮約順変化 → 品質悪化
+- dummy 重み読みの dual_2/4: 未実装（nt=4）

@@ -530,6 +530,7 @@ struct DecodeEngine::Impl {
     std::vector<float> cpu_output;
     std::vector<float> cpu_expert_out;
     std::vector<CpuMoeRequest> cpu_requests;
+    std::vector<uint32_t> cpu_slots;
     std::vector<float> cpu_activation;
     std::vector<uint32_t> token_history;
     std::vector<int32_t> engram_ids;
@@ -1181,9 +1182,9 @@ struct DecodeEngine::Impl {
 
         mark(data, ProfileSection::HC);
         data.stage = "attention HC";
-        cudaMemcpyAsync(ws.residual, ws.inp_l[input_buffer],
-                        nt * 4 * kEmbedding * sizeof(float),
-                        cudaMemcpyDeviceToDevice, data.stream);
+        // 残差バッファは指し先だけ差し替えて D2D コピーを避ける（rc: residual は
+        // hc_post でのみ読むため、コピー自体は不要）。
+        ws.residual = ws.inp_l[input_buffer];
         if (!launch_rms_norm(ws.inp_l[input_buffer], ws.ones_hc, ws.flat, 4 * kEmbedding, nt,
                              metadata.norm_eps, data.stream)) return false;
         const auto * hc_attn = get("hc_attn_fn.weight");
@@ -1193,12 +1194,11 @@ struct DecodeEngine::Impl {
             !launch_hc_mixes(ws.flat, *hc_attn, reinterpret_cast<const float *>(hc_attn_scale->data),
                              reinterpret_cast<const float *>(hc_attn_base->data), ws.mixes[0], nt,
                              data.stream) ||
-            !launch_hc_activation(ws.mixes[0], reinterpret_cast<const float *>(hc_attn_scale->data),
-                                  reinterpret_cast<const float *>(hc_attn_base->data), ws.pre[0],
-                                  ws.post[0], nt, data.stream) ||
-            !launch_hc_sinkhorn(ws.mixes[0], reinterpret_cast<const float *>(hc_attn_scale->data),
-                                reinterpret_cast<const float *>(hc_attn_base->data), ws.comb[0], nt,
-                                metadata.sinkhorn_eps, data.stream)) return false;
+            !launch_hc_activation_sinkhorn(ws.mixes[0],
+                                           reinterpret_cast<const float *>(hc_attn_scale->data),
+                                           reinterpret_cast<const float *>(hc_attn_base->data),
+                                           ws.pre[0], ws.post[0], ws.comb[0], nt,
+                                           metadata.sinkhorn_eps, data.stream)) return false;
         if (layer == 0) {
             cudaMemcpyAsync(ws.cur, ws.inp_l[input_buffer], nt * kEmbedding * sizeof(float),
                             cudaMemcpyDeviceToDevice, data.stream);
@@ -1452,9 +1452,7 @@ struct DecodeEngine::Impl {
 
         mark(data, ProfileSection::HC);
         data.stage = "FFN HC";
-        cudaMemcpyAsync(ws.residual, ws.inp_l[output_buffer],
-                        nt * 4 * kEmbedding * sizeof(float),
-                        cudaMemcpyDeviceToDevice, data.stream);
+        ws.residual = ws.inp_l[output_buffer];
         if (!launch_rms_norm(ws.inp_l[output_buffer], ws.ones_hc, ws.flat, 4 * kEmbedding, nt,
                              metadata.norm_eps, data.stream)) return false;
         const auto * hc_ffn = get("hc_ffn_fn.weight");
@@ -1464,12 +1462,11 @@ struct DecodeEngine::Impl {
             !launch_hc_mixes(ws.flat, *hc_ffn, reinterpret_cast<const float *>(hc_ffn_scale->data),
                              reinterpret_cast<const float *>(hc_ffn_base->data), ws.mixes[1], nt,
                              data.stream) ||
-            !launch_hc_activation(ws.mixes[1], reinterpret_cast<const float *>(hc_ffn_scale->data),
-                                  reinterpret_cast<const float *>(hc_ffn_base->data), ws.pre[1],
-                                  ws.post[1], nt, data.stream) ||
-            !launch_hc_sinkhorn(ws.mixes[1], reinterpret_cast<const float *>(hc_ffn_scale->data),
-                                reinterpret_cast<const float *>(hc_ffn_base->data), ws.comb[1], nt,
-                                metadata.sinkhorn_eps, data.stream) ||
+            !launch_hc_activation_sinkhorn(ws.mixes[1],
+                                           reinterpret_cast<const float *>(hc_ffn_scale->data),
+                                           reinterpret_cast<const float *>(hc_ffn_base->data),
+                                           ws.pre[1], ws.post[1], ws.comb[1], nt,
+                                           metadata.sinkhorn_eps, data.stream) ||
             !launch_hc_pre(ws.inp_l[output_buffer], ws.pre[0], ws.cur,
                            kEmbedding, nt, data.stream)) return false;
         if (rank == 0 && nt == 1) {
@@ -1537,9 +1534,12 @@ struct DecodeEngine::Impl {
                                    cpu_input_q8.data() + token * 20, 20);
             }
             cpu_requests.clear();
+            cpu_slots.clear();
             cpu_mid.resize(nt * 6 * 9);
-            cpu_output.assign(nt * kEmbedding, 0.0f);
-            cpu_expert_out.assign(nt * 6 * kEmbedding, 0.0f);
+            for (uint32_t token = 0; token < nt; ++token) {
+                std::fill(cpu_output.data() + token * kEmbedding,
+                          cpu_output.data() + (token + 1) * kEmbedding, 0.0f);
+            }
             for (uint32_t token = 0; token < nt; ++token) {
                 for (uint32_t k = 0; k < 6; ++k) {
                     const uint32_t id = static_cast<uint32_t>(data.pinned_top_ids[token * 6 + k]);
@@ -1566,6 +1566,7 @@ struct DecodeEngine::Impl {
                     // row_begin/row_end は 0 のまま（チャンク分割なし）にして、
                     // submit_full_experts が gate/up と down を 1 回で完走できるようにする。
                     cpu_requests.push_back(request);
+                    cpu_slots.push_back(token * 6 + k);
                 }
             }
             if (!cpu_requests.empty()) {
@@ -1671,12 +1672,12 @@ struct DecodeEngine::Impl {
                 return false;
             }
             // k=0..5 の固定順加算は従来どおり（決定性維持）。
-            for (uint32_t token = 0; token < nt; ++token) {
-                for (uint32_t k = 0; k < 6; ++k) {
-                    const float * source = cpu_expert_out.data() + (token * 6 + k) * kEmbedding;
-                    float * destination = cpu_output.data() + token * kEmbedding;
-                    for (size_t i = 0; i < kEmbedding; ++i) destination[i] += source[i];
-                }
+            // 投入済みスロットのみを走査する（未投入スロットは書き込みも加算もしない）。
+            for (const uint32_t slot : cpu_slots) {
+                const uint32_t token = slot / 6;
+                const float * source = cpu_expert_out.data() + static_cast<size_t>(slot) * kEmbedding;
+                float * destination = cpu_output.data() + static_cast<size_t>(token) * kEmbedding;
+                for (size_t i = 0; i < kEmbedding; ++i) destination[i] += source[i];
             }
             cudaMemcpyAsync(ws.cpu_partial, cpu_output.data(), cpu_output.size() * sizeof(float),
                             cudaMemcpyHostToDevice, data.stream);

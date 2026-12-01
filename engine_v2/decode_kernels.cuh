@@ -39,6 +39,10 @@ bool launch_hc_mixes(const float * input, const DeviceTensor & weight,
 bool launch_hc_sinkhorn(const float * mixes, const float * scale,
                         const float * base, float * comb, uint32_t nt,
                         float eps, cudaStream_t stream);
+bool launch_hc_activation_sinkhorn(const float * mixes, const float * scale,
+                                   const float * base, float * pre, float * post,
+                                   float * comb, uint32_t nt, float eps,
+                                   cudaStream_t stream);
 bool launch_hc_pre(const float * input, const float * pre, float * output,
                    size_t n, uint32_t nt, cudaStream_t stream);
 bool launch_hc_post(const float * current, const float * residual,

@@ -34,6 +34,34 @@ if(NOT DS41_CUDA_FMAD)
     message(STATUS "DS41_CUDA_FMAD=OFF: adding --fmad=false to CUDA compiles")
 endif()
 
+# DS41_PTXAS_VERBOSE (default OFF)
+#   ON  : CUDA コンパイルに `-Xptxas -v` を追加し、レジスタ数・スピル量を
+#         ビルドログに出力する（診断用）。
+option(DS41_PTXAS_VERBOSE "Print ptxas register/spill info at build (diagnostic)" OFF)
+if(DS41_PTXAS_VERBOSE)
+    add_compile_options($<$<COMPILE_LANGUAGE:CUDA>:-Xptxas=-v>)
+    message(STATUS "DS41_PTXAS_VERBOSE=ON: adding -Xptxas -v to CUDA compiles")
+endif()
+
+# DS41_RMS_F4 (default OFF)
+#   ON  : rms_norm_kernel を float4 版にする。累積順が変わるためビット一致では
+#         ない。実モデル評価で品質ガードを通ることを確認してから有効化する。
+option(DS41_RMS_F4 "Use float4 rms_norm kernel (non-bit-exact FP32 order)" OFF)
+if(DS41_RMS_F4)
+    add_compile_options($<$<COMPILE_LANGUAGE:CUDA>:-DDS41_RMS_F4=1>)
+    message(STATUS "DS41_RMS_F4=ON: using float4 rms_norm kernel")
+endif()
+
+# DS41_FA_WARP (default OFF)
+#   ON  : flash_attention_kernel_warp（warp=1 キー・shared q・half2 コアレス）を
+#         FA の実装として採用。FP32 縮約順が変わるためビット一致ではない。
+#         実モデル評価で品質ガードを通ることを確認してから有効化する。
+option(DS41_FA_WARP "Use warp-parallel FA kernel (non-bit-exact FP32 order)" OFF)
+if(DS41_FA_WARP)
+    add_compile_options($<$<COMPILE_LANGUAGE:CUDA>:-DDS41_FA_WARP=1>)
+    message(STATUS "DS41_FA_WARP=ON: using warp-parallel FA kernel")
+endif()
+
 # Do not enable -use_fast_math: the reference relies on precise expf/rsqrtf/RoPE
 # rounding, and fast intrinsics move intermediate values by more than 1e-4.
 

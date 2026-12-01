@@ -811,8 +811,8 @@ namespace {
 // フルエキスパート投入時の行チャンク幅。32 スレッドで 6*nt エキスパートが
 // 同時に走るとき、1 タスクが 1 エキスパートの全行を担当するようにして
 // 出力バッファの false sharing を避ける。
-constexpr size_t kFullGateChunkRows = 256;
-constexpr size_t kFullDownChunkRows = 512;
+constexpr size_t kFullGateChunkRows = 32;
+constexpr size_t kFullDownChunkRows = 64;
 
 // 事前確保する固定配列の上限。エキスパート 1 個あたり gate 1 + down 1 = 2 タスク
 // なので、kMaxExperts=512 でも 1024 タスクに収まる。

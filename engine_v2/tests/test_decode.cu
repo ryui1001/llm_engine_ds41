@@ -2081,6 +2081,10 @@ void test_bench_entry(bool profile) {
             ds41::DecodeOptions options;
             options.use_graph = std::getenv("V2_BENCH_GRAPH") != nullptr;
             options.enable_cpu_moe = cpu_moe;
+            if (const char * threads = std::getenv("V2_CPU_THREADS")) {
+                const uint32_t parsed = static_cast<uint32_t>(std::stoul(threads));
+                if (parsed > 0 && parsed <= 64) options.cpu_threads = parsed;
+            }
             options.max_seq_len = 204800;
             options.profile = profile;
             ds41::DecodeEngine engine;
