@@ -588,7 +588,7 @@ __global__ void indexer_score_kernel(const float * iq, const __half * ik,
     float dot = 0.0f;
     if (head < 32) {
         for (size_t dim = 0; dim < 128; ++dim) {
-            dot += iq[(token * 32 + head) * 128 + dim] * __half2float(ik[comp * 128 + dim]);
+            dot += iq[(token * 32 + head) * 128 + dim] * __half2float(ik[comp * 640 + 512 + dim]);
         }
         head_scores[head] = fmaxf(0.0f, dot) * iw[token * 32 + head];
     }
@@ -656,8 +656,8 @@ __global__ void candidate_blocks_kernel(const float * score, uint32_t n_visible,
 }
 
 __global__ void topk_rows_kernel(const float * score, const uint8_t * candidate_mask,
-                                 uint32_t n_visible, uint32_t k, int32_t * ids,
-                                 uint32_t nt) {
+                                 uint32_t n_visible, uint32_t k, uint32_t block_size,
+                                 int32_t * ids, uint32_t nt) {
     if (threadIdx.x != 0) return;
     const size_t token = blockIdx.x;
     int32_t selected[512];
@@ -666,7 +666,8 @@ __global__ void topk_rows_kernel(const float * score, const uint8_t * candidate_
     const uint32_t wanted = k < n_visible ? k : n_visible;
     for (uint32_t i = 0; i < k; ++i) ids[i * nt + token] = -1;
     for (uint32_t row = 0; row < n_visible; ++row) {
-        if (candidate_mask != nullptr && candidate_mask[row * nt + token] == 0) continue;
+        if (candidate_mask != nullptr &&
+            candidate_mask[(row / block_size) * nt + token] == 0) continue;
         const float value = score[row * nt + token];
         if (!isfinite(value)) continue;
         if (count < wanted) {
@@ -1295,10 +1296,12 @@ bool launch_candidate_blocks(const float * score, uint32_t n_visible,
 }
 
 bool launch_topk_rows(const float * score, const uint8_t * candidate_mask,
-                      uint32_t n_visible, uint32_t k, int32_t * ids,
-                      uint32_t nt, cudaStream_t stream) {
-    if (score == nullptr || ids == nullptr || n_visible == 0 || k == 0 || k > 512 || nt == 0) return false;
-    topk_rows_kernel<<<nt, 1, 0, stream>>>(score, candidate_mask, n_visible, k, ids, nt);
+                      uint32_t n_visible, uint32_t k, uint32_t block_size,
+                      int32_t * ids, uint32_t nt, cudaStream_t stream) {
+    if (score == nullptr || ids == nullptr || n_visible == 0 || k == 0 || k > 512 ||
+        (candidate_mask != nullptr && block_size == 0) || nt == 0) return false;
+    topk_rows_kernel<<<nt, 1, 0, stream>>>(score, candidate_mask, n_visible, k, block_size,
+                                          ids, nt);
     return cudaGetLastError() == cudaSuccess;
 }
 

@@ -82,3 +82,57 @@ GPU 0 / GPU 1 の最終空きは、それぞれ必要予約 2501 MiB を上回�
 ## 6. 結論
 
 V2-M1 の実機合格条件を満たした。ロード時間、常駐数、ポインタ欠損、VRAM 予約、RAM ガード、`llama.cpp` 非依存を確認した。RTX 3090 は V2-M1 ジョブから使用していない。
+
+---
+
+# V2-M2a 実測記録（2026-12-01）
+
+## 1. 標準設定
+
+- MoE の `IQ1_S` / `IQ1_M` / `IQ2_XXS` / `IQ2_XS` / `IQ2_S` は Q8_K（256 要素ブロック）入力。
+- Dense の `Q6_K` / `Q5_K` は Q8_1（32 要素ブロック）入力のまま。
+- CPU MoE はリクエストごとに独立バッファへ書き出し、`wait_idle()` 後に `k = 0..5` の固定順序で合算して決定化。
+- `V2_Q8K_EXPERTS=1` を標準とし、`V2_Q8K_ALL=1`（Dense も Q8_K）は実験用で採用しない。
+
+## 2. 品質ゲート（Pure TP=1 参照）
+
+`scripts/eval_v2_pure.py`、`benchmarks/results/v2_pure_eval_qa.json`:
+
+| 指標 | 値 | 上限 |
+| :--- | :--- | :--- |
+| Avg Top-10 KLD | 0.0280 | 0.02 |
+| CE-PPL | 2.7915（+0.99%） | +0.5% |
+| Top-1 一致 | 61 / 64 | — |
+
+参考: `V2_FORCE_GEMV_FP32=1` では KLD 0.0476 / CE-PPL 2.8488（+3.06%）/ Top-1 59/64 で、FP32 活性化は採用しない。
+
+## 3. CUDA Graph
+
+- `options.use_graph` で切替。出力ヘッド（hc_pre → RMSNorm → `output.weight` GEMV）を rank ごとに capture / replay。
+- `build_v2/v2-test-decode --verify-graph`: `nt=1` の 2 ステップ連続で OFF/ON `max_abs = 0`（<= 1e-5）。
+- `nt=4` は既存の実行間非決定性により比較不能。40 層全体の単一 Graph 化は M2b 以降の課題。
+
+## 4. 速度（`numactl --interleave=all --bench`）
+
+| モード | nt | ms/tok | tok/s |
+| :--- | :--- | :--- | :--- |
+| GPU 単体（CPU MoE スキップ） | 1 | 450.1 | 2.22 |
+| GPU 単体 | 4 | 500.0 | 2.00 |
+| CPU+GPU ハイブリッド | 1 | 860.7 | 1.16 |
+| CPU+GPU ハイブリッド | 4 | 953.4 | 1.05 |
+
+層別プロファイルの計測器は未実装。mirrored 固定重みの NVLink P2P 読出しが支配的かどうかは未検証。
+
+## 5. 依存関係とリソース
+
+- `readelf -d` / `ldd` に `libllama` / `libggml` なし。NEEDED は `libcudart.so.13`、`libstdc++.so.6`、`libm.so.6`、`libgcc_s.so.1`、`libc.so.6` のみ。
+- 実行中空き VRAM: GPU 0 = 2.74 GiB、GPU 1 = 2.56 GiB（各 1.5 GiB 以上）。
+- RTX 3090（GPU 2）: V2 の新規割当 0 MiB。システム表示 39 MiB は既存デスクトップ用途。
+- `MemAvailable` = 113 GiB（16 GiB 以上）。待機時アイドル CPU 98.5%。
+
+## 6. テスト
+
+- `v2-test-loader --smoke` / `--unit` / `--metadata`: PASS
+- `v2-test-decode --unit`: PASS
+- `ctest --test-dir build_v2 --output-on-failure`: 2 / 2 PASS
+- `v2-test-decode --verify-graph` (`nt=1`): PASS

@@ -264,6 +264,7 @@ struct RankWorkspace {
     __half * combined_k = nullptr;
     float * combined_mask = nullptr;
     quant::block_q8_1 * q8_input = nullptr;
+    quant::block_q8_K * q8_k_input = nullptr;
 
     void layout(BumpAllocator & allocator, uint32_t nt, uint32_t local_heads,
                 uint32_t local_groups, size_t local_vocab,
@@ -331,6 +332,7 @@ struct RankWorkspace {
         combined_k = allocator.allocate<__half>(8 * 768 * 512);
         combined_mask = allocator.allocate<float>(768 * 8);
         q8_input = allocator.allocate<quant::block_q8_1>(8192 / 32);
+        q8_k_input = allocator.allocate<quant::block_q8_K>(8192 / 256);
         (void) nt;
         (void) local_heads;
         (void) local_groups;
@@ -347,6 +349,10 @@ struct RankData {
     std::vector<float> host_top_weights;
     std::string stage;
     uint32_t layer = 0;
+    cudaGraph_t output_graph = nullptr;
+    cudaGraphExec_t output_exec = nullptr;
+    cudaStream_t graph_stream = nullptr;
+    cudaStream_t active_stream = nullptr;
 };
 
 __global__ void repeat_embedding_kernel(const float * embedding, float * inp_l,
@@ -400,6 +406,7 @@ struct DecodeEngine::Impl {
     std::vector<quant::block_q8_K> cpu_input_q8;
     std::vector<quant::block_q8_K> cpu_mid;
     std::vector<float> cpu_output;
+    std::vector<float> cpu_expert_out;
     std::vector<CpuMoeRequest> cpu_requests;
     std::vector<uint32_t> token_history;
     std::vector<int32_t> engram_ids;
@@ -418,11 +425,14 @@ struct DecodeEngine::Impl {
         if (request_sequence != nullptr) cudaFreeHost(request_sequence);
         if (done_sequence != nullptr) cudaFreeHost(done_sequence);
         for (auto & rank : ranks) {
+            if (rank.output_exec != nullptr) cudaGraphExecDestroy(rank.output_exec);
+            if (rank.output_graph != nullptr) cudaGraphDestroy(rank.output_graph);
             if (rank.allocator.base != nullptr) {
                 cudaSetDevice(rank.rank);
                 cudaFree(rank.allocator.base);
                 rank.allocator.base = nullptr;
             }
+            if (rank.graph_stream != nullptr) cudaStreamDestroy(rank.graph_stream);
             if (rank.stream != nullptr) cudaStreamDestroy(rank.stream);
         }
     }
@@ -516,10 +526,12 @@ struct DecodeEngine::Impl {
                 error = "quantization table init failed";
                 return false;
             }
-            if (cudaSetDevice(data.rank) != cudaSuccess || cudaStreamCreate(&data.stream) != cudaSuccess) {
+            if (cudaSetDevice(data.rank) != cudaSuccess || cudaStreamCreate(&data.stream) != cudaSuccess ||
+                cudaStreamCreate(&data.graph_stream) != cudaSuccess) {
                 error = "Decode stream init failed";
                 return false;
             }
+            data.active_stream = data.stream;
             data.allocator.capacity = kWorkspaceLimit;
             data.allocator.used = workspace_bytes[rank];
             if (cudaMalloc(&data.allocator.base, workspace_bytes[rank]) != cudaSuccess) {
@@ -577,6 +589,17 @@ struct DecodeEngine::Impl {
         return true;
     }
 
+    void dump_host_debug(const std::string & name, const void * host, size_t bytes) {
+        const char * directory = std::getenv("V2_DUMP_DIR");
+        if (directory == nullptr) return;
+        std::filesystem::create_directories(directory);
+        const std::string file =
+            (std::getenv("V2_DUMP_POS") != nullptr ? "p" + std::to_string(dump_position) + "-" : "") +
+            name + ".bin";
+        std::ofstream stream(std::filesystem::path(directory) / file, std::ios::binary);
+        stream.write(reinterpret_cast<const char *>(host), static_cast<std::streamsize>(bytes));
+    }
+
     void dump_debug(const std::string & name, const float * device, size_t count) {
         const char * directory = std::getenv("V2_DUMP_DIR");
         if (directory == nullptr) return;
@@ -632,6 +655,10 @@ struct DecodeEngine::Impl {
                     }
                 }
             }
+            if (tokens.size() == 1) {
+                dump_host_debug("engram_ids-" + std::to_string(metadata.engram_layers[e]),
+                                engram_ids.data(), engram_ids.size() * sizeof(int32_t));
+            }
             for (auto & rank : ranks) {
                 cudaSetDevice(rank.rank);
                 if (!launch_engram_gather(table->data, engram_ids.data(), engram_host_rows.data(),
@@ -652,14 +679,26 @@ struct DecodeEngine::Impl {
         if (type == quant::QuantType::F32 || type == quant::QuantType::F16 ||
             type == quant::QuantType::BF16 ||
             std::getenv("V2_FORCE_GEMV_FP32") != nullptr) {
-            return launch_gemv(weight, input, output, nt, data.stream);
+            return launch_gemv(weight, input, output, nt, data.active_stream);
         }
         const size_t n = static_cast<size_t>(weight.ne[0]);
-        // CUDA MMVQ always quantizes the activation to Q8_1 blocks, including
-        // Q6_K/Q5_K/IQ types. Keep the same 32-element quantized input.
-        return launch_quantize_q8_1(input, data.workspace.q8_input, n, nt, data.stream) &&
+        const auto traits = quant::traits(type);
+        const bool expert_type = type == quant::QuantType::IQ1_S ||
+                                 type == quant::QuantType::IQ1_M ||
+                                 type == quant::QuantType::IQ2_XXS ||
+                                 type == quant::QuantType::IQ2_XS ||
+                                 type == quant::QuantType::IQ2_S;
+        const bool use_q8_k = traits.block_size == 256 &&
+            (std::getenv("V2_Q8K_ALL") != nullptr ||
+             (std::getenv("V2_Q8K_EXPERTS") != nullptr && expert_type));
+        if (use_q8_k) {
+            return launch_quantize_q8_K(input, data.workspace.q8_k_input, n, nt, data.active_stream) &&
+                   launch_gemv_q8_K(weight, input, data.workspace.q8_k_input, output, nt,
+                                    data.active_stream);
+        }
+        return launch_quantize_q8_1(input, data.workspace.q8_input, n, nt, data.active_stream) &&
                launch_gemv_q8_1(weight, input, data.workspace.q8_input, output, nt,
-                                data.stream);
+                                data.active_stream);
     }
 
     bool run_layer(uint32_t layer, uint32_t rank, uint32_t nt, uint32_t position) {
@@ -856,21 +895,26 @@ struct DecodeEngine::Impl {
         const __half * attention_k = ws.raw_gather;
         const float * attention_mask = ws.raw_mask;
         uint32_t n_kv = kRawCells;
-        if (layer >= 2 && position > 0) {
+        uint32_t topk_source = 2;
+        size_t topk_slot = 0;
+        for (size_t i = 0; i < metadata.indexer_sources.size(); ++i) {
+            if (metadata.indexer_sources[i] <= layer) {
+                topk_source = metadata.indexer_sources[i];
+                topk_slot = i;
+            }
+        }
+        uint32_t owner = 2;
+        for (uint32_t source : metadata.kv_sources) {
+            if (source <= topk_source) owner = source;
+        }
+        const uint32_t owner_ratio = metadata.compress_ratios[owner];
+        const uint32_t last_position = position + nt - 1;
+        // V1: n_visible = (pos + 1) / ratio for both CSA and HCA.
+        const uint32_t visible = owner_ratio == 2
+            ? std::min<uint32_t>(kv_layout.csa_cells, (last_position + 1) / 2)
+            : std::min<uint32_t>(kv_layout.hca_cells, last_position + 1);
+        if (layer >= 2 && visible > 0) {
             data.stage = "Lightning Indexer";
-            uint32_t topk_source = 2;
-            size_t topk_slot = 0;
-            for (size_t i = 0; i < metadata.indexer_sources.size(); ++i) {
-                if (metadata.indexer_sources[i] <= layer) {
-                    topk_source = metadata.indexer_sources[i];
-                    topk_slot = i;
-                }
-            }
-            uint32_t owner = 2;
-            for (uint32_t source : metadata.kv_sources) {
-                if (source <= topk_source) owner = source;
-            }
-            const uint32_t owner_ratio = metadata.compress_ratios[owner];
             if (layer == topk_source) {
                 data.stage = "Lightning Indexer projection";
                 const auto * indexer_q = get("indexer.attn_q_b.weight");
@@ -882,10 +926,6 @@ struct DecodeEngine::Impl {
                                          data.stream) ||
                     !gemv(*indexer_proj, ws.cur, ws.indexer_w, nt, data) ||
                     !launch_scale(ws.indexer_w, 1.0f / 64.0f, nt * 32, data.stream)) return false;
-                const uint32_t last_position = position + nt - 1;
-                const uint32_t visible = owner_ratio == 2
-                    ? std::min<uint32_t>(kv_layout.csa_cells, (last_position + 1) / 2)
-                    : std::min<uint32_t>(kv_layout.hca_cells, last_position + 1);
                 std::vector<float> host_mask(static_cast<size_t>(visible) * nt, 0.0f);
                 cudaMemcpy(ws.indexer_mask, host_mask.data(),
                            host_mask.size() * sizeof(float), cudaMemcpyHostToDevice);
@@ -900,6 +940,8 @@ struct DecodeEngine::Impl {
                 const uint8_t * candidate = nullptr;
                 if (topk_source == 20) {
                     data.stage = "Lightning Indexer candidate";
+                    cudaMemsetAsync(ws.candidate_mask, 0,
+                                    ((kv_layout.hca_cells + 7) / 8) * 8, data.stream);
                     const uint32_t block_count =
                         (visible + metadata.candidate_block_size - 1) / metadata.candidate_block_size;
                     if (block_count <= metadata.candidate_blocks) {
@@ -918,6 +960,7 @@ struct DecodeEngine::Impl {
                 // entries and unselected rows must stay masked as -1.
                 if (!launch_topk_rows(ws.indexer_score, candidate, visible,
                                       std::min(metadata.indexer_topk, 512u),
+                                      metadata.candidate_block_size,
                                       ws.topk_cache[topk_slot], nt, data.stream)) return false;
             }
             data.stage = "Lightning Indexer gather";
@@ -970,11 +1013,11 @@ struct DecodeEngine::Impl {
         if (!gemv(*output_b, ws.output_a, ws.attention_partial, nt, data) ||
             !data.allreduce->launch(ws.attention_partial, ws.attention_reduced, nt * kEmbedding,
                                     layer * 2, data.stream)) return false;
-        if (rank == 0 && nt == 1) {
-            dump_debug("o_lora-" + std::to_string(layer), ws.output_a,
+        if (nt == 1) {
+            const std::string tag = std::to_string(layer) + (rank == 0 ? "" : "-gpu1");
+            dump_debug("o_lora-" + tag, ws.output_a,
                        static_cast<size_t>(output_a->ne[1]) * output_a->ne[2]);
-            dump_debug("attn_partial-" + std::to_string(layer), ws.attention_partial,
-                       kEmbedding);
+            dump_debug("attn_partial-" + tag, ws.attention_partial, kEmbedding);
         }
         if (!launch_hc_post(ws.attention_reduced, ws.residual, ws.post[0], ws.comb[0],
                             ws.inp_l[output_buffer], kEmbedding, nt, data.stream)) return false;
@@ -1136,6 +1179,7 @@ struct DecodeEngine::Impl {
             cpu_mid.clear();
             cpu_mid.reserve(nt * 6 * 9);
             cpu_output.assign(nt * kEmbedding, 0.0f);
+            cpu_expert_out.assign(nt * 6 * kEmbedding, 0.0f);
             for (uint32_t token = 0; token < nt; ++token) {
                 for (uint32_t k = 0; k < 6; ++k) {
                     const uint32_t id = static_cast<uint32_t>(data.host_top_ids[token * 6 + k]);
@@ -1157,7 +1201,7 @@ struct DecodeEngine::Impl {
                     request.timeout = nullptr;
                     cpu_mid.resize(cpu_mid.size() + 9);
                     request.mid = cpu_mid.data() + cpu_mid.size() - 9;
-                    request.output = cpu_output.data() + token * kEmbedding;
+                    request.output = cpu_expert_out.data() + (token * 6 + k) * kEmbedding;
                     cpu_requests.push_back(request);
                 }
             }
@@ -1171,6 +1215,13 @@ struct DecodeEngine::Impl {
             if (!cpu_ok) {
                 set_error("CPU MoE timeout");
                 return false;
+            }
+            for (uint32_t token = 0; token < nt; ++token) {
+                for (uint32_t k = 0; k < 6; ++k) {
+                    const float * source = cpu_expert_out.data() + (token * 6 + k) * kEmbedding;
+                    float * destination = cpu_output.data() + token * kEmbedding;
+                    for (size_t i = 0; i < kEmbedding; ++i) destination[i] += source[i];
+                }
             }
             cudaMemcpyAsync(ws.cpu_partial, cpu_output.data(), cpu_output.size() * sizeof(float),
                             cudaMemcpyHostToDevice, data.stream);
@@ -1212,21 +1263,46 @@ struct DecodeEngine::Impl {
         if (cudaGetLastError() != cudaSuccess) return false;
         if (nt == 1) {
             dump_debug("hc_init-gpu" + std::to_string(rank), ws.inp_l[0], 4 * kEmbedding);
+            if (rank == 0) dump_debug("token_embed", ws.embedding, kEmbedding);
         }
         for (uint32_t layer = 0; layer < 40; ++layer) {
             if (!run_layer(layer, rank, nt, position)) return false;
         }
         data.stage = "output head";
         const uint32_t final_buffer = 1u - (39u & 1u);
-        if (!launch_hc_pre(ws.inp_l[final_buffer], ws.pre_prev[0], ws.cur,
-                           kEmbedding, nt, data.stream)) return false;
         const auto * output_norm = weights->global_tensor(rank, "output_norm.weight");
         const auto * output = weights->global_tensor(rank, "output.weight");
-        if (!output_norm ||
-            !launch_rms_norm(ws.cur, reinterpret_cast<const float *>(output_norm->data), ws.cur,
-                             kEmbedding, nt, metadata.norm_eps, data.stream)) return false;
+        if (!output_norm || !output) return false;
+        const auto launch_head = [&]() -> bool {
+            return launch_hc_pre(ws.inp_l[final_buffer], ws.pre_prev[0], ws.cur,
+                                 kEmbedding, nt, data.active_stream) &&
+                   launch_rms_norm(ws.cur, reinterpret_cast<const float *>(output_norm->data),
+                                   ws.cur, kEmbedding, nt, metadata.norm_eps, data.active_stream) &&
+                   gemv(*output, ws.cur, ws.local_logits, nt, data);
+        };
+        if (options.use_graph) {
+            if (data.output_exec == nullptr) {
+                data.active_stream = data.graph_stream;
+                const bool captured =
+                    cudaStreamBeginCapture(data.graph_stream, cudaStreamCaptureModeRelaxed) == cudaSuccess &&
+                    launch_head() &&
+                    cudaStreamEndCapture(data.graph_stream, &data.output_graph) == cudaSuccess &&
+                    cudaGraphInstantiate(&data.output_exec, data.output_graph, nullptr, nullptr, 0) ==
+                        cudaSuccess;
+                data.active_stream = data.stream;
+                if (!captured) {
+                    set_error("output head graph capture failed");
+                    return false;
+                }
+            }
+            if (cudaGraphLaunch(data.output_exec, data.stream) != cudaSuccess) {
+                set_error("output head graph replay failed");
+                return false;
+            }
+        } else if (!launch_head()) {
+            return false;
+        }
         if (rank == 0 && nt == 1) dump_debug("output_hidden", ws.cur, kEmbedding);
-        if (!output || !gemv(*output, ws.cur, ws.local_logits, nt, data)) return false;
         return true;
     }
 
@@ -1339,6 +1415,26 @@ bool DecodeEngine::forward(const std::vector<uint32_t> & tokens, uint32_t positi
 bool DecodeEngine::reset_sequence() {
     if (impl_ == nullptr) return false;
     impl_->token_history.clear();
+    for (auto & cache : impl_->kv_cache) {
+        if (!cache.clear()) {
+            impl_->set_error("KV cache clear failed");
+            return false;
+        }
+    }
+    for (auto & data : impl_->ranks) {
+        if (cudaSetDevice(data.rank) != cudaSuccess) {
+            impl_->set_error("KV reset device select failed");
+            return false;
+        }
+        for (auto * topk : data.workspace.topk_cache) {
+            if (topk == nullptr ||
+                cudaMemsetAsync(topk, 0, 512 * 8 * sizeof(int32_t), data.stream) != cudaSuccess ||
+                cudaStreamSynchronize(data.stream) != cudaSuccess) {
+                impl_->set_error("top-k cache clear failed");
+                return false;
+            }
+        }
+    }
     return true;
 }
 

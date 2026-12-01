@@ -1039,7 +1039,7 @@ void test_engram_and_attention() {
     constexpr size_t heads = 32;
     constexpr size_t index_dim = 128;
     std::vector<float> iq(nt * heads * index_dim);
-    std::vector<__half> ik(n_comp * index_dim);
+    std::vector<__half> ik(n_comp * 640);
     std::vector<float> iw(nt * heads);
     std::vector<float> mask(n_comp * nt, 0.0f);
     for (size_t i = 0; i < iq.size(); ++i) iq[i] = std::sin(static_cast<float>(i) * 0.03f);
@@ -1066,7 +1066,7 @@ void test_engram_and_attention() {
             for (size_t head = 0; head < heads; ++head) {
                 float dot = 0.0f;
                 for (size_t dim = 0; dim < index_dim; ++dim) {
-                    dot += iq[(token * heads + head) * index_dim + dim] * __half2float(ik[comp * index_dim + dim]);
+                    dot += iq[(token * heads + head) * index_dim + dim] * __half2float(ik[comp * 640 + 512 + dim]);
                 }
                 expected += std::max(0.0f, dot) * iw[token * heads + head];
             }
@@ -1097,7 +1097,7 @@ void test_engram_and_attention() {
 
     DeviceBuffer<int32_t> d_topk(8);
     require(ds41::launch_topk_rows(d_candidate_score.data(), nullptr, n_comp_candidate, 8,
-                                   d_topk.data(), 1, stream), "top-k launch failed");
+                                   8, d_topk.data(), 1, stream), "top-k launch failed");
     require_cuda(cudaStreamSynchronize(stream), "top-k sync failed");
     std::array<int32_t, 8> topk{};
     d_topk.download(topk.data());
@@ -1300,6 +1300,89 @@ void test_verify_seq_entry() {
     }
 }
 
+void test_graph_entry() {
+    ds41::GgufLoader loader;
+    require(loader.open(decode_model_paths("models/UD-IQ1_M")), "graph model open failed");
+    ds41::LoadOptions load_options;
+    load_options.placement_json = "models/UD-IQ1_M/ds41_expert_placement.json";
+    ds41::ModelWeights weights;
+    require(weights.load(loader, load_options), "graph weight load failed: " + weights.error());
+    const std::vector<uint32_t> tokens = {24414, 31759, 3977, 2231};
+    const auto run = [&](uint32_t nt, bool use_graph) {
+        ds41::DecodeOptions options;
+        options.use_graph = use_graph;
+        options.enable_cpu_moe = false;
+        options.max_seq_len = 204800;
+        ds41::DecodeEngine engine;
+        require(engine.initialize(loader, weights, options), "graph engine init failed: " + engine.error());
+        std::vector<std::vector<float>> logits;
+        for (uint32_t step = 0; step < 2; ++step) {
+            std::vector<uint32_t> batch(tokens.begin(), tokens.begin() + nt);
+            ds41::DecodeResult result;
+            require(engine.forward(batch, step * nt, result), "graph decode failed: " + engine.error());
+            logits.push_back(result.logits);
+        }
+        return logits;
+    };
+    for (uint32_t nt : {1u}) {
+        const auto off = run(nt, false);
+        const auto on = run(nt, true);
+        for (size_t step = 0; step < off.size(); ++step) {
+            double maximum = 0.0;
+            for (size_t i = 0; i < off[step].size(); ++i) {
+                maximum = std::max(maximum, std::fabs(double(off[step][i]) - double(on[step][i])));
+            }
+            std::printf("[graph] nt=%u step=%zu max_abs=%.9g\n", nt, step, maximum);
+            require(maximum <= 1e-5, "graph OFF/ON logits mismatch");
+        }
+    }
+}
+
+void test_bench_entry() {
+    ds41::GgufLoader loader;
+    require(loader.open(decode_model_paths("models/UD-IQ1_M")), "bench model open failed");
+    ds41::LoadOptions load_options;
+    load_options.placement_json = "models/UD-IQ1_M/ds41_expert_placement.json";
+    ds41::ModelWeights weights;
+    require(weights.load(loader, load_options), "bench weight load failed: " + weights.error());
+
+    for (bool cpu_moe : {false, true}) {
+        for (uint32_t nt : {1u, 4u}) {
+            ds41::DecodeOptions options;
+            options.use_graph = false;
+            options.enable_cpu_moe = cpu_moe;
+            options.max_seq_len = 204800;
+            ds41::DecodeEngine engine;
+            require(engine.initialize(loader, weights, options), "bench engine init failed: " + engine.error());
+            const std::vector<uint32_t> tokens = nt == 1
+                ? std::vector<uint32_t>{19923}
+                : std::vector<uint32_t>{24414, 31759, 3977, 2231};
+            const int iterations = nt == 1 ? 10 : 5;
+            for (int i = 0; i < 2; ++i) {
+                require(engine.reset_sequence(), "bench reset failed");
+                for (uint32_t p = 0; p < nt; ++p) {
+                    ds41::DecodeResult ignored;
+                    require(engine.forward({tokens[p]}, p, ignored), "bench warmup failed: " + engine.error());
+                }
+            }
+            const auto begin = std::chrono::steady_clock::now();
+            for (int i = 0; i < iterations; ++i) {
+                require(engine.reset_sequence(), "bench reset failed");
+                for (uint32_t p = 0; p < nt; ++p) {
+                    ds41::DecodeResult ignored;
+                    require(engine.forward({tokens[p]}, p, ignored), "bench decode failed: " + engine.error());
+                }
+            }
+            const auto end = std::chrono::steady_clock::now();
+            const double seconds = std::chrono::duration<double>(end - begin).count();
+            const double ms_per_token = seconds * 1000.0 / (iterations * nt);
+            std::printf("[bench] mode=%s nt=%u iters=%d ms/tok=%.3f tok/s=%.2f\n",
+                        cpu_moe ? "hybrid" : "gpu-only", nt, iterations,
+                        ms_per_token, 1000.0 / ms_per_token);
+        }
+    }
+}
+
 void test_eval_seq_entry(const char * input_path, const char * output_path) {
     ds41::GgufLoader loader;
     require(loader.open(decode_model_paths("models/UD-IQ1_M")), "eval-seq model open failed");
@@ -1349,7 +1432,7 @@ void test_eval_seq_entry(const char * input_path, const char * output_path) {
             for (size_t v = 0; v < n; ++v) denominator += std::exp(double(logits[v] - maximum));
             std::vector<size_t> ranking(n);
             for (size_t v = 0; v < n; ++v) ranking[v] = v;
-            std::partial_sort(ranking.begin(), ranking.begin() + 10, ranking.end(),
+            std::partial_sort(ranking.begin(), ranking.begin() + 20, ranking.end(),
                               [&](size_t a, size_t b) { return logits[a] > logits[b]; });
             const int64_t target = i + 1 < tokens.size()
                 ? static_cast<int64_t>(tokens[i + 1]) : -1;
@@ -1357,8 +1440,8 @@ void test_eval_seq_entry(const char * input_path, const char * output_path) {
                 ? double(logits[target] - maximum) - std::log(denominator) : 0.0;
             output << (i == 0 ? "" : ",") << "{\"position\":" << i
                    << ",\"token\":" << tokens[i] << ",\"target\":" << target
-                   << ",\"target_logprob\":" << target_logprob << ",\"top10\":[";
-            for (size_t k = 0; k < 10; ++k) {
+                   << ",\"target_logprob\":" << target_logprob << ",\"top20\":[";
+            for (size_t k = 0; k < 20; ++k) {
                 const size_t id = ranking[k];
                 const double prob = std::exp(double(logits[id] - maximum)) / denominator;
                 output << (k == 0 ? "" : ",") << "[" << id << "," << prob << "]";
@@ -1402,9 +1485,13 @@ int main(int argc, char ** argv) {
             test_verify_ref_entry();
             return 0;
         }
+        if (argc == 2 && std::string(argv[1]) == "--verify-graph") {
+            test_graph_entry();
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--bench") {
-            std::puts("v2-test-decode: bench not implemented");
-            return 1;
+            test_bench_entry();
+            return 0;
         }
         std::puts("v2-test-decode: no test selected");
         return 0;

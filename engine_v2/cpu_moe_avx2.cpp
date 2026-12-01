@@ -332,7 +332,6 @@ struct CpuMoePool::Impl {
     std::atomic<bool> stop{false};
     std::atomic<size_t> pending{0};
     bool failed = false;
-    std::mutex output_mutex;
 
     void process(const CpuMoeRequest & request) {
         if (request.timeout != nullptr && request.timeout->load(std::memory_order_acquire)) {
@@ -362,11 +361,10 @@ struct CpuMoePool::Impl {
         }
         quantize_q8_k(activation.data(), request.mid, request.mid_blocks);
         const size_t down_stride = request.mid_blocks * quant::block_bytes(request.down_type);
-        std::lock_guard<std::mutex> output_lock(output_mutex);
         for (size_t row = 0; row < request.down_rows; ++row) {
             const float value = dot_by_type(request.down_type, request.down + row * down_stride,
                                             request.mid, request.mid_blocks);
-            request.output[row] += request.weight * value;
+            request.output[row] = request.weight * value;
         }
     }
 

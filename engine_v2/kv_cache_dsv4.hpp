@@ -41,6 +41,7 @@ public:
     Dsv4KvCache & operator=(const Dsv4KvCache &) = delete;
 
     bool initialize(int rank, const Dsv4KvConfig & config);
+    bool clear();
     size_t bytes() const { return layout_.total_bytes; }
     cudaStream_t stream() const { return stream_; }
 

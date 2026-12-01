@@ -106,6 +106,13 @@ bool Dsv4KvCache::initialize(int rank, const Dsv4KvConfig & config) {
     return true;
 }
 
+bool Dsv4KvCache::clear() {
+    if (storage_ == nullptr || stream_ == nullptr) return false;
+    if (cudaSetDevice(rank_) != cudaSuccess) return false;
+    if (cudaMemsetAsync(storage_, 0, layout_.total_bytes, stream_) != cudaSuccess) return false;
+    return cudaStreamSynchronize(stream_) == cudaSuccess;
+}
+
 __half * Dsv4KvCache::raw_k(uint32_t layer) {
     return layer < layout_.raw_offsets.size() && storage_ != nullptr
         ? reinterpret_cast<__half *>(storage_ + layout_.raw_offsets[layer]) : nullptr;

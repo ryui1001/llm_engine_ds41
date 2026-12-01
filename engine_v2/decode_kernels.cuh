@@ -83,8 +83,8 @@ bool launch_candidate_blocks(const float * score, uint32_t n_visible,
                              int32_t * ids, uint8_t * mask, uint32_t nt,
                              cudaStream_t stream);
 bool launch_topk_rows(const float * score, const uint8_t * candidate_mask,
-                      uint32_t n_visible, uint32_t k, int32_t * ids,
-                      uint32_t nt, cudaStream_t stream);
+                      uint32_t n_visible, uint32_t k, uint32_t block_size,
+                      int32_t * ids, uint32_t nt, cudaStream_t stream);
 bool launch_gather_compressed_k(const __half * cache, const int32_t * ids,
                                 float * output, size_t n_comp, uint32_t nt,
                                 uint32_t k, cudaStream_t stream);

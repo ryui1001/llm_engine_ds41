@@ -7,6 +7,7 @@ V2 logits are produced by `v2-test-decode --eval-seq`.
 
 import json
 import math
+import os
 import re
 import subprocess
 import sys
@@ -78,15 +79,32 @@ def build_byte_decoder() -> dict:
     return {chr(c): b for b, c in zip(bs, cs)}
 
 
+def bos_token_id() -> int:
+    sys.path.insert(0, str(ROOT / "third_party/llama.cpp/gguf-py"))
+    import gguf  # noqa: PLC0415
+
+    reader = gguf.GGUFReader(str(MODEL))
+    value = reader.fields["tokenizer.ggml.bos_token_id"].contents()
+    try:
+        return int(list(value)[0])
+    except TypeError:
+        return int(value)
+
+
 def load_vocab_strings() -> list[str]:
     sys.path.insert(0, str(ROOT / "third_party/llama.cpp/gguf-py"))
     import gguf  # noqa: PLC0415
 
     reader = gguf.GGUFReader(str(MODEL))
     tokens = list(reader.fields["tokenizer.ggml.tokens"].contents())
+    types = list(reader.fields["tokenizer.ggml.token_type"].contents())
     decoder = build_byte_decoder()
     out = []
-    for token in tokens:
+    for token, token_type in zip(tokens, types):
+        # llama-server detokenizes control tokens (type 3) to an empty string.
+        if int(token_type) == 3:
+            out.append("")
+            continue
         raw = bytearray()
         for ch in token:
             raw.append(decoder.get(ch, ord(ch) & 0xFF))
@@ -110,6 +128,9 @@ def calculate_kld(ref_probs: dict[str, float], cand_probs: dict[str, float]) -> 
 
 
 def main() -> int:
+    add_bos = os.environ.get("EVAL_ADD_BOS") == "1"
+    bos = bos_token_id() if add_bos else None
+    suffix = ("_bos" if add_bos else "") + os.environ.get("EVAL_TAG", "")
     ref = json.loads(REF_JSON.read_text())
     ref_results = ref["tf_results"]
     ref_ppl = float(ref["ppl"])
@@ -119,6 +140,8 @@ def main() -> int:
     total = 0
     for domain, text in EVAL_TEXTS:
         tokens = tokenize(text)
+        if bos is not None:
+            tokens = [bos] + tokens
         if len(tokens) < 4:
             continue
         eval_end = min(len(tokens), PREFIX_LEN + max(1, MAX_EVAL_TOKENS // len(EVAL_TEXTS) + 2))
@@ -136,9 +159,9 @@ def main() -> int:
     if total != len(ref_results):
         print(f"warning: schedule {total} entries but reference has {len(ref_results)}")
 
-    input_path = Path("/tmp/v2_eval_seq.txt")
+    input_path = Path(f"/tmp/v2_eval_seq{suffix}.txt")
     input_path.write_text("\n".join(",".join(map(str, s)) for s in sequences) + "\n")
-    output_path = Path("/tmp/v2_eval_seq.json")
+    output_path = Path(f"/tmp/v2_eval_seq{suffix}.json")
     subprocess.run([str(V2_BIN), "--eval-seq", str(input_path), str(output_path)], check=True)
 
     cand = json.loads(output_path.read_text())
@@ -150,10 +173,19 @@ def main() -> int:
     top1_matches = 0
     for (index, seq_index, step, target, domain), ref_entry in zip(schedule, ref_results):
         step_entry = cand_sequences[seq_index]["steps"][step]
-        logprobs.append(float(step_entry["target_logprob"]))
+        probs20 = [(int(tid), float(p)) for tid, p in
+                   step_entry.get("top20", step_entry.get("top10", []))]
+        c_sum = sum(prob for _, prob in probs20)
+        tail_floor = max(
+            min((prob for _, prob in probs20), default=1e-6) * 0.5,
+            min(max(1.0 - c_sum, 1e-6) * 0.01, 1e-4),
+        )
+        target_prob = max(
+            next((prob for tid, prob in probs20 if tid == target), tail_floor), 1e-7)
+        logprobs.append(math.log(target_prob))
         cand_top = {}
         top1_text = ""
-        for rank, (token_id, prob) in enumerate(step_entry["top10"]):
+        for rank, (token_id, prob) in enumerate(probs20[:10]):
             text = vocab[int(token_id)] if int(token_id) < len(vocab) else ""
             cand_top[text] = cand_top.get(text, 0.0) + float(prob)
             if rank == 0:
@@ -180,7 +212,7 @@ def main() -> int:
         "per_step_kld": klds,
     }
     print(json.dumps(result, indent=2))
-    (ROOT / "benchmarks/results/v2_pure_eval.json").write_text(json.dumps(result, indent=2))
+    (ROOT / f"benchmarks/results/v2_pure_eval{suffix}.json").write_text(json.dumps(result, indent=2))
     return 0 if passed else 1
 
 

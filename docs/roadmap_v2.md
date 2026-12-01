@@ -54,11 +54,13 @@
 
 ## 4. V2-M2: 自前 Decode
 
-- 40 層 CUDA Graph
+- 40 層 CUDA Graph（M2a では出力ヘッドを Graph 化。40 層全体の単一 Graph は未完了）
 - NVLink P2P FP32 AllReduce
 - Zen 2 AVX2 の 1 / 2 / 4-token カーネル
 - 動的 LRU エキスパートキャッシュ
+- M2a の標準設定: MoE の `IQ*` 系は Q8_K 入力、Dense の `Q6_K` / `Q5_K` は Q8_1、CPU MoE は固定順序加算
 - 目標: DSpark なし単独 Decode 80+ tok/s、品質ゲート PASS
+- 現状: Pure TP=1 に対して KLD 0.0280 / CE-PPL +0.99% で未達。速度は GPU 単体 `nt=1` で 2.22 tok/s。M2b 以降で高速化とゲート突破を行う。
 
 ## 5. V2-M3: CED 専用 Prefill と 200K DSV4 KV
 
