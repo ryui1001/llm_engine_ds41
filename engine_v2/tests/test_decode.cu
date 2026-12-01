@@ -926,7 +926,7 @@ void test_typed_gemv_parity() {
         require(maximum <= 1e-3, "typed GEMV parity mismatch");
     }
     // 本番経路 (量子化入力) でも型別カーネルの一致を確認する。
-    const std::array<QuantType, 1> q8k_types = {QuantType::IQ1_S};
+    const std::array<QuantType, 4> q8k_types = {QuantType::IQ1_S, QuantType::IQ2_XXS, QuantType::IQ2_XS, QuantType::IQ2_S};
     for (QuantType type : q8k_types) {
         const size_t rows = 4;
         std::vector<uint8_t> weights = make_cpu_weights(type, rows);

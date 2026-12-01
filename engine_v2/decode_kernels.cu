@@ -33,6 +33,10 @@ __device__ __forceinline__ float warp_sum_f(float v) {
     for (int offset = 16; offset > 0; offset >>= 1) v += __shfl_down_sync(0xffffffffu, v, offset);
     return v;
 }
+__device__ __forceinline__ double warp_sum_d(double v) {
+    for (int offset = 16; offset > 0; offset >>= 1) v += __shfl_down_sync(0xffffffffu, v, offset);
+    return v;
+}
 __device__ __forceinline__ int dot4(int8_t a0, int8_t a1, int8_t a2, int8_t a3,
                                     int8_t b0, int8_t b1, int8_t b2, int8_t b3) {
     const int a = static_cast<int>(static_cast<uint8_t>(a0)) |
@@ -703,7 +707,7 @@ __global__ void gemv_q8k_iq1s_warp(const uint8_t * weight, size_t row_bytes,
     const size_t ib = lane >> 2;
     const size_t sub = lane & 3u;
     for (uint32_t t = 0; t < nt; ++t) {
-        float lane_sum = 0.0f;
+        double lane_sum = 0.0;
         const quant::block_q8_K * q8 = input + static_cast<size_t>(t) * blocks;
         for (size_t b = 0; b < blocks; ++b) {
             const auto * w = reinterpret_cast<const quant::block_iq1_s *>(row_data + b * 50);
@@ -718,14 +722,22 @@ __global__ void gemv_q8k_iq1s_warp(const uint8_t * weight, size_t row_bytes,
                         (static_cast<float>(scale * gsum) +
                          0.125f * static_cast<float>(scale * sign * qsum));
         }
-        const float total = warp_sum_f(lane_sum);
+        const float total = static_cast<float>(warp_sum_d(lane_sum));
         if (lane == 0) output[static_cast<size_t>(t) * n_output + row] = total;
     }
 }
 
 __device__ __forceinline__ uint64_t signed_grid64(uint64_t grid, uint8_t signs) {
+    // バイト単位の符号反転を __vsub4 (バイト毎減算, 桁上がりなし) で行う。
+    // (x^mask)-mask は 64-bit 減算のボローが隣接バイトへ伝播するため不可。
     const uint64_t mask = __ldg(d_signmask8 + signs);
-    return (grid ^ mask) - mask;
+    const uint32_t lo = static_cast<uint32_t>(grid);
+    const uint32_t hi = static_cast<uint32_t>(grid >> 32);
+    const uint32_t mlo = static_cast<uint32_t>(mask);
+    const uint32_t mhi = static_cast<uint32_t>(mask >> 32);
+    const uint32_t rlo = __vsub4(lo ^ mlo, mlo);
+    const uint32_t rhi = __vsub4(hi ^ mhi, mhi);
+    return (static_cast<uint64_t>(rhi) << 32) | rlo;
 }
 
 template <int IQ2Kind>
@@ -741,7 +753,7 @@ __global__ void gemv_q8k_iq2_warp(const uint8_t * weight, size_t row_bytes,
     const size_t ib = lane >> 2;
     const size_t sub = lane & 3u;
     for (uint32_t t = 0; t < nt; ++t) {
-        float lane_sum = 0.0f;
+        double lane_sum = 0.0;
         const quant::block_q8_K * q8 = input + static_cast<size_t>(t) * blocks;
         for (size_t b = 0; b < blocks; ++b) {
             const uint8_t * base = row_data + b * (IQ2Kind == 0 ? 66 : (IQ2Kind == 1 ? 74 : 82));
@@ -776,7 +788,7 @@ __global__ void gemv_q8k_iq2_warp(const uint8_t * weight, size_t row_bytes,
             const int8_t * qs = q8[b].qs + ib * 32 + sub * 8;
             lane_sum += db * q8[b].d * static_cast<float>(grid_dot8(sg, qs));
         }
-        const float total = warp_sum_f(lane_sum);
+        const float total = static_cast<float>(warp_sum_d(lane_sum));
         if (lane == 0) output[static_cast<size_t>(t) * n_output + row] = total;
     }
 }
@@ -795,7 +807,7 @@ __global__ void gemv_q81_q6k_warp(const uint8_t * weight, size_t row_bytes,
     const size_t group = sec >> 2;         // 0..1
     const size_t sec_in_group = sec & 3u;  // 0..3
     for (uint32_t t = 0; t < nt; ++t) {
-        float lane_sum = 0.0f;
+        double lane_sum = 0.0;
         const quant::block_q8_1 * q8 = input + static_cast<size_t>(t) * (n_input / 32);
         for (size_t b = 0; b < blocks; ++b) {
             const auto * w = reinterpret_cast<const quant::block_q6_K *>(row_data + b * 210);
@@ -822,7 +834,7 @@ __global__ void gemv_q81_q6k_warp(const uint8_t * weight, size_t row_bytes,
             lane_sum += half_to_float(w->d) * half_to_float(q8[b * 8 + sec].d) *
                         static_cast<float>(scale) * static_cast<float>(acc);
         }
-        const float total = warp_sum_f(lane_sum);
+        const float total = static_cast<float>(warp_sum_d(lane_sum));
         if (lane == 0) output[static_cast<size_t>(t) * n_output + row] = total;
     }
 }
@@ -837,15 +849,15 @@ __global__ void gemv_q81_q80_warp(const uint8_t * weight, size_t row_bytes,
     const size_t blocks = n_input / 32;
     const uint8_t * row_data = weight + row * row_bytes;
     for (uint32_t t = 0; t < nt; ++t) {
-        float lane_sum = 0.0f;
+        double lane_sum = 0.0;
         const quant::block_q8_1 * q8 = input + static_cast<size_t>(t) * blocks;
         for (size_t b = lane; b < blocks; b += 32) {
             const auto * w = reinterpret_cast<const quant::block_q8_0 *>(row_data + b * 34);
             int acc = 0;
-            for (int j = 0; j < 4; ++j) acc = __dp4a(load_i32(w->qs + j * 4), load_i32(q8[b].qs + j * 4), acc);
+            for (int j = 0; j < 8; ++j) acc = __dp4a(load_i32(w->qs + j * 4), load_i32(q8[b].qs + j * 4), acc);
             lane_sum += half_to_float(w->d) * half_to_float(q8[b].d) * static_cast<float>(acc);
         }
-        const float total = warp_sum_f(lane_sum);
+        const float total = static_cast<float>(warp_sum_d(lane_sum));
         if (lane == 0) output[static_cast<size_t>(t) * n_output + row] = total;
     }
 }
@@ -863,7 +875,7 @@ __global__ void gemv_q81_q5k_warp(const uint8_t * weight, size_t row_bytes,
     const size_t sub_hi = (lane >> 2) & 1u; // 0/1
     const size_t sub = lane & 3u;
     for (uint32_t t = 0; t < nt; ++t) {
-        float lane_sum = 0.0f;
+        double lane_sum = 0.0;
         const quant::block_q8_1 * q8 = input + static_cast<size_t>(t) * (n_input / 32);
         for (size_t b = 0; b < blocks; ++b) {
             const auto * w = reinterpret_cast<const quant::block_q5_K *>(row_data + b * 176);
@@ -896,7 +908,7 @@ __global__ void gemv_q81_q5k_warp(const uint8_t * weight, size_t row_bytes,
                               half_to_float(w->dmin) * static_cast<float>(minimum) *
                                   static_cast<float>(qsum));
         }
-        const float total = warp_sum_f(lane_sum);
+        const float total = static_cast<float>(warp_sum_d(lane_sum));
         if (lane == 0) output[static_cast<size_t>(t) * n_output + row] = total;
     }
 }
@@ -911,13 +923,13 @@ __global__ void gemv_bf16_warp(const uint8_t * weight, size_t row_bytes,
     const uint16_t * wrow = reinterpret_cast<const uint16_t *>(weight + row * row_bytes);
     for (uint32_t t = 0; t < nt; ++t) {
         const float * x = input + static_cast<size_t>(t) * n_input;
-        float lane_sum = 0.0f;
+        double lane_sum = 0.0;
         for (size_t i = lane; i < n_input; i += 32) {
             const uint16_t bits = __ldg(wrow + i);
             const float w = __uint_as_float(static_cast<uint32_t>(bits) << 16);
             lane_sum += w * x[i];
         }
-        const float total = warp_sum_f(lane_sum);
+        const float total = static_cast<float>(warp_sum_d(lane_sum));
         if (lane == 0) output[static_cast<size_t>(t) * n_output + row] = total;
     }
 }
@@ -926,6 +938,12 @@ __global__ void gemv_bf16_warp(const uint8_t * weight, size_t row_bytes,
     do {                                                                                   \
         if (type == quant::QuantType::IQ1_S) {                                             \
             gemv_q8k_iq1s_warp<<<GRID, 256, 0, stream>>>(__VA_ARGS__);                     \
+        } else if (type == quant::QuantType::IQ2_XXS) {                                    \
+            gemv_q8k_iq2_warp<0><<<GRID, 256, 0, stream>>>(__VA_ARGS__);                   \
+        } else if (type == quant::QuantType::IQ2_XS) {                                     \
+            gemv_q8k_iq2_warp<1><<<GRID, 256, 0, stream>>>(__VA_ARGS__);                   \
+        } else if (type == quant::QuantType::IQ2_S) {                                      \
+            gemv_q8k_iq2_warp<2><<<GRID, 256, 0, stream>>>(__VA_ARGS__);                   \
         } else {                                                                           \
             gemv_q8_K_kernel<<<static_cast<unsigned int>(n_output * nt), 256, 0, stream>>>(__VA_ARGS__, traits.block_bytes, type); \
         }                                                                                  \
