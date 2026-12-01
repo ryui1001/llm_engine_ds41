@@ -1338,7 +1338,77 @@ void test_graph_entry() {
     }
 }
 
-void test_bench_entry() {
+void test_dump_nt4_entry() {
+    ds41::GgufLoader loader;
+    require(loader.open(decode_model_paths("models/UD-IQ1_M")), "dump model open failed");
+    ds41::LoadOptions load_options;
+    load_options.placement_json = "models/UD-IQ1_M/ds41_expert_placement.json";
+    ds41::ModelWeights weights;
+    require(weights.load(loader, load_options), "dump weight load failed: " + weights.error());
+    ds41::DecodeOptions options;
+    options.use_graph = false;
+    options.enable_cpu_moe = false;
+    options.max_seq_len = 204800;
+    ds41::DecodeEngine engine;
+    require(engine.initialize(loader, weights, options), "dump engine init failed: " + engine.error());
+    require(engine.reset_sequence(), "dump reset failed");
+    ds41::DecodeResult result;
+    require(engine.forward({24414, 31759, 3977, 2231}, 0, result), "dump decode failed: " + engine.error());
+}
+
+void test_nt4_entry() {
+    ds41::GgufLoader loader;
+    require(loader.open(decode_model_paths("models/UD-IQ1_M")), "nt4 model open failed");
+    ds41::LoadOptions load_options;
+    load_options.placement_json = "models/UD-IQ1_M/ds41_expert_placement.json";
+    ds41::ModelWeights weights;
+    require(weights.load(loader, load_options), "nt4 weight load failed: " + weights.error());
+    const std::vector<uint32_t> tokens = {24414, 31759, 3977, 2231};
+    const auto run = [&](bool cpu_moe) {
+        ds41::DecodeOptions options;
+        options.use_graph = false;
+        options.enable_cpu_moe = cpu_moe;
+        options.max_seq_len = 204800;
+        ds41::DecodeEngine engine;
+        require(engine.initialize(loader, weights, options), "nt4 engine init failed: " + engine.error());
+        require(engine.reset_sequence(), "nt4 reset failed");
+        ds41::DecodeResult result;
+        require(engine.forward(tokens, 0, result), "nt4 decode failed: " + engine.error());
+        require(result.logits.size() == tokens.size() * 129280, "nt4 logits size mismatch");
+        return result.logits;
+    };
+    for (bool cpu_moe : {false, true}) {
+        const auto first = run(cpu_moe);
+        const auto second = run(cpu_moe);
+        double maximum = 0.0;
+        size_t mismatches = 0;
+        for (size_t i = 0; i < first.size(); ++i) {
+            const double difference = std::fabs(double(first[i]) - double(second[i]));
+            maximum = std::max(maximum, difference);
+            if (difference != 0.0) ++mismatches;
+        }
+        std::printf("[nt4] mode=%s elements=%zu mismatches=%zu max_abs=%.9g\n",
+                    cpu_moe ? "hybrid" : "gpu-only", first.size(), mismatches, maximum);
+        require(maximum == 0.0, "nt=4 logits are non-deterministic");
+    }
+}
+
+void print_profile(const ds41::ProfileData & profile, const char * mode, uint32_t nt) {
+    if (profile.tokens == 0) return;
+    const double tokens = static_cast<double>(profile.tokens);
+    std::printf("[profile] mode=%s nt=%u tokens=%llu overflow=%llu  (ms/tok)\n",
+                mode, nt, static_cast<unsigned long long>(profile.tokens),
+                static_cast<unsigned long long>(profile.overflow));
+    std::printf("  %-9s %12s %12s %12s\n", "section", "GPU0", "GPU1", "sum");
+    for (size_t i = 0; i < ds41::kProfileSectionCount; ++i) {
+        const double gpu0 = profile.gpu0[i] / tokens;
+        const double gpu1 = profile.gpu1[i] / tokens;
+        std::printf("  %-9s %12.4f %12.4f %12.4f\n",
+                    ds41::kProfileSectionNames[i], gpu0, gpu1, gpu0 + gpu1);
+    }
+}
+
+void test_bench_entry(bool profile) {
     ds41::GgufLoader loader;
     require(loader.open(decode_model_paths("models/UD-IQ1_M")), "bench model open failed");
     ds41::LoadOptions load_options;
@@ -1346,12 +1416,21 @@ void test_bench_entry() {
     ds41::ModelWeights weights;
     require(weights.load(loader, load_options), "bench weight load failed: " + weights.error());
 
+    const char * filter = std::getenv("V2_BENCH_MODE");
     for (bool cpu_moe : {false, true}) {
         for (uint32_t nt : {1u, 4u}) {
+            if (filter != nullptr) {
+                const bool matches = (cpu_moe && std::string(filter) == "hyb4" && nt == 4) ||
+                                     (cpu_moe && std::string(filter) == "hyb1" && nt == 1) ||
+                                     (!cpu_moe && std::string(filter) == "gpu4" && nt == 4) ||
+                                     (!cpu_moe && std::string(filter) == "gpu1" && nt == 1);
+                if (!matches) continue;
+            }
             ds41::DecodeOptions options;
             options.use_graph = false;
             options.enable_cpu_moe = cpu_moe;
             options.max_seq_len = 204800;
+            options.profile = profile;
             ds41::DecodeEngine engine;
             require(engine.initialize(loader, weights, options), "bench engine init failed: " + engine.error());
             const std::vector<uint32_t> tokens = nt == 1
@@ -1379,6 +1458,7 @@ void test_bench_entry() {
             std::printf("[bench] mode=%s nt=%u iters=%d ms/tok=%.3f tok/s=%.2f\n",
                         cpu_moe ? "hybrid" : "gpu-only", nt, iterations,
                         ms_per_token, 1000.0 / ms_per_token);
+            if (profile) print_profile(engine.profile(), cpu_moe ? "hybrid" : "gpu-only", nt);
         }
     }
 }
@@ -1489,8 +1569,17 @@ int main(int argc, char ** argv) {
             test_graph_entry();
             return 0;
         }
-        if (argc == 2 && std::string(argv[1]) == "--bench") {
-            test_bench_entry();
+        if (argc == 2 && std::string(argv[1]) == "--verify-nt4") {
+            test_nt4_entry();
+            return 0;
+        }
+        if (argc == 2 && std::string(argv[1]) == "--dump-nt4") {
+            test_dump_nt4_entry();
+            return 0;
+        }
+        if ((argc == 2 || (argc == 3 && std::string(argv[2]) == "--profile")) &&
+            std::string(argv[1]) == "--bench") {
+            test_bench_entry(argc == 3);
             return 0;
         }
         std::puts("v2-test-decode: no test selected");

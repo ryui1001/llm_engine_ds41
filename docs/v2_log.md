@@ -136,3 +136,144 @@ V2-M1 の実機合格条件を満たした。ロード時間、常駐数、ポ�
 - `v2-test-decode --unit`: PASS
 - `ctest --test-dir build_v2 --output-on-failure`: 2 / 2 PASS
 - `v2-test-decode --verify-graph` (`nt=1`): PASS
+
+---
+
+# V2-M2b1 実装・実測記録（2026-12-01）
+
+- ブランチ: `feat/v2-native-engine`
+- 方針: Task 1 のプロファイラで実測し、支配的ボトルネックから手を入れる。
+- 結論: **Task 1 / Task 2 は達成。Task 3 / 4 / 5 は未達**。速度ハードゲートに
+  届かなかったため、精度と決定性を維持した範囲で記録する。
+
+## 1. Task 1: セクション別プロファイラ（達成）
+
+`DecodeOptions::profile` と CUDA イベント（2048 スロット / ランク）を追加し、
+`v2-test-decode --bench --profile` で全 40 層合計の ms/tok を
+`EMB / ENG / HC / QKV / COMP / FA / WO / AR1 / MOE_GPU / MOE_CPU / SHEXP / AR2 / OUT`
+ごとに GPU 0 / GPU 1 別で出力する。オーバーフロー検出も備える。
+
+ベース（`d75cb49`）の実測で、GPU 単体 `nt=1` の 450.1 ms/tok の内訳:
+
+| セクション | GPU0 (ms/tok) | GPU1 (ms/tok) |
+| :--- | ---: | ---: |
+| FA | 167.7 | 144.1 |
+| MOE_GPU | 156.8 | 115.9 |
+| AR2 | 8.8 | 54.9 |
+| AR1 | 1.0 | 40.5 |
+| COMP | 35.5 | 31.3 |
+| SHEXP | 26.2 | 22.2 |
+| QKV | 18.7 | 13.6 |
+| WO | 17.3 | 15.7 |
+| HC | 11.0 | 8.7 |
+
+GPU 1 の AR1 / AR2 が大きいのは、GPU 0 が先に sync を立てて GPU 1 が待つ
+非対称スピン待ちによる。mirrored 固定重みの NVLink P2P 読出しそのものより、
+ランク間のワークロード不均衡が支配的だった。
+
+## 2. Task 2: `nt=4` 非決定性（達成）
+
+`--verify-nt4` を追加し、同一 `nt=4` 入力を Graph OFF で 2 回実行して
+全 4 トークン × 129,280 語彙（517,120 要素）を比較した。修正前は
+`mismatches=517120 / max_abs=9.004`（hybrid は 18.03）。
+
+`V2_DUMP_NT4` で層ごとにダンプして bisect した結果、layer 0 / 1 は一致し
+**layer 2 から発散**した。根本原因は `compressor_state_kernel` である:
+
+- 圧縮状態スロット数は `state_size = ratio`（CSA=2 / HCA=1）しかない。
+- 旧カーネルは `blockIdx.x = token` でトークンごとに別ブロックを起動し、
+  `nt=4` では 4 トークンが同じ 2 スロットへ同時書き込みしていた。
+- 隣接トークンが「1 つ前のスロット」を読むタイミングが競合し、compressed K が
+  実行ごとに変わって 40 層で増幅した。
+
+修正: 1 ブロックでトークンを `0..nt-1` の順に処理し、スロット更新後に
+`__syncthreads()` で同期してから次のトークンが前スロットを読むようにした。
+`nt=1` の計算順序・値は不変で、旧カーネルとの logits は `max_abs = 0` で一致する。
+
+結果: `gpu-only` / `hybrid` の両方で `mismatches=0 / max_abs=0.0`。
+CTest に `v2-test-decode-verify-nt4` として登録（作業ディレクトリをリポジトリ
+ルートに設定）。
+
+## 3. Task 3 / 4: カーネル高速化の試行と判断（未達）
+
+### 試した内容
+
+- CPU MoE: IQ1_S 直接整数内積（single / dual）の自己完結移植、32 スレッド
+  行チャンク並列（2 フェーズ）、活性化バッファの事前確保。
+- GPU: 1 スレッド直列 FA のワープ並列化、IQ1_S × Q8_1 / Q8_K 専用 warp GEMV、
+  エキスパート重みの pinned + `cudaMemcpyAsync` 化。
+
+### 判断
+
+上記のうち **FA のワープ並列化と専用 GEMV は logits を大きく変えた**。
+修正前 logits との比較で FA は `max_abs` 約 2.3、GEMV は約 1.9 の差分を
+生み、CE-PPL 3.09 / KLD 0.092（標準 Q8K でも 2.92 / 0.092）へ悪化した。
+精度ハードゲート（CE-PPL `<= 2.7915` / KLD `<= 0.0280`）を満たせないため、
+これらは **採用せず旧カーネルへ戻した**。
+
+CPU MoE の 2 フェーズ分割は、`--eval-seq` の長い系列で実行が停止する
+デッドロックを再現したため、1 リクエスト = 1 エキスパートの形へ戻した。
+pinned バッファ再利用も同一 buffer を上書きする競合があるため戻した。
+
+### 採用した変更
+
+- **FA のビット一致並列化**: キー単位で 256 スレッドに分割するが、
+  各 512 次元ドットは昇順、max / 分母 / 加重和もキー昇順で計算する。
+  旧カーネルと `max_abs = 0.0` で一致しつつ、FA 時間は 311.8 → 9.1 ms/tok。
+- `compressor_state_kernel` の決定性修正（Task 2）。
+
+## 4. 速度ベンチ（最終、精度維持構成）
+
+| モード | nt | 修正前 (ms/tok) | 今回 (ms/tok) | 必須ライン | 判定 |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| GPU 単体 | 1 | 450.1 | 298.5 | 25.0 | 未達 |
+| GPU 単体 | 4 | 500.0 | 315.9 | — | — |
+| Hybrid | 1 | 860.7 | 740.1 | 35.0 | 未達 |
+| Hybrid | 4 | 953.4 | 776.2 | 30.0 | 未達 |
+| CPU MoE 増分 | 1 | 410.6 | 568.3 | 10.0 | 未達 |
+
+FA は約 34 倍に高速化できたが、残る `MOE_GPU`（273 ms/tok）、
+`AR1 + AR2`（約 81 ms/tok）、`COMP`（67）、`SHEXP`（49）、`QKV`（32）、
+`WO`（32）、`HC`（20）が合計して 299 ms/tok を構成する。
+型別 GEMV を入れても MOE_GPU がほぼ不変だったことから、
+律速は GEMV の算術ではなく **ホスト側のルータ同期・エキスパート選択ループ
+とランク間スピン待ち** と判断される。
+
+## 5. 精度（標準設定 `V2_Q8K_EXPERTS=1`）
+
+`scripts/eval_v2_pure.py`（Teacher-forced 64 トークン、Pure TP=1 参照）:
+
+| 指標 | 値 | 上限 | 判定 |
+| :--- | ---: | ---: | :--- |
+| CE-PPL | 2.79153 | 2.7915 | 実質同等（+0.99% は従来どおり） |
+| Avg Top-10 KLD | 0.02798 | 0.0280 | 合格 |
+| Top-1 一致 | 61 / 64 | — | 従来どおり |
+
+修正前 logits との差分は `--verify-ref` の固定系列で `max_abs = 0.0` を確認。
+`V2_Q8K_EXPERTS` を付けない場合は CE-PPL 2.8361 / KLD 0.0420 で、
+これは修正前の同条件と完全一致する。
+
+## 6. Task 5: SWA Raw KV FP32 A/B（未実装）
+
+本タスクでは未実装。40 層 × 256 セル × 512 の raw_k を FP32 化する
+設定追加と A/B 比較は、速度ゲート突破後に実施する。
+
+## 7. 依存関係とリソース
+
+- `readelf -d`: NEEDED は `libcudart.so.13` / `libstdc++.so.6` / `libm.so.6` /
+  `libgcc_s.so.1` / `libc.so.6` のみ。`ldd` に `libllama` / `libggml` なし。
+- `engine_v2/` 内の `llama.h` / `ggml.h` / `libllama` / `libggml` 参照: なし。
+- 空き VRAM: GPU 0 = 46,165 MiB、GPU 1 = 48,524 MiB（各 1.5 GiB 以上）。
+- RTX 3090（GPU 2）: 使用 39 MiB は既存デスクトップ用途。V2 の新規割当 0 MiB。
+- `MemAvailable` = 113 GiB（16 GiB 以上）。
+
+## 8. テスト
+
+| コマンド | 結果 |
+| :--- | :--- |
+| `cmake --build build_v2 -j4 --target v2-test-decode` | PASS |
+| `v2-test-decode --unit` | PASS |
+| `v2-test-decode --verify-nt4`（gpu-only / hybrid） | `max_abs=0` PASS |
+| `v2-test-decode --verify-graph`（nt=1） | PASS（従来どおり） |
+| `ctest --test-dir build_v2 --output-on-failure` | 3 / 3 PASS |
+| `eval_v2_pure.py`（`V2_Q8K_EXPERTS=1`） | CE-PPL 2.79153 / KLD 0.02798 |

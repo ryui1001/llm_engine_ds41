@@ -737,24 +737,27 @@ __global__ void hadamard_rotate_kernel(float * data, size_t n) {
     for (size_t i = threadIdx.x; i < n; i += blockDim.x) row[i] *= scale;
 }
 
+// キー単位で並列化するが、各ドット積は 512 次元を昇順で、
+// max / 分母 / 加重和もキー昇順で計算するので旧カーネルとビット一致する。
 __global__ void flash_attention_kernel(const float * q, const __half * k,
                                        const float * mask, const float * sinks,
                                        float * output, uint32_t n_heads,
                                        uint32_t n_kv, uint32_t nt) {
     const size_t token = blockIdx.x;
     const size_t head = blockIdx.y;
+    const float * qrow = q + (token * n_heads + head) * 512;
     __shared__ float weights[768];
+    for (uint32_t key = threadIdx.x; key < n_kv; key += blockDim.x) {
+        float dot = 0.0f;
+        for (size_t dim = 0; dim < 512; ++dim) {
+            dot += qrow[dim] * __half2float(k[(token * n_kv + key) * 512 + dim]);
+        }
+        weights[key] = dot * 0.044194173824159216f + mask[key * nt + token];
+    }
+    __syncthreads();
     if (threadIdx.x == 0) {
         float maximum = -INFINITY;
-        for (uint32_t key = 0; key < n_kv; ++key) {
-            float dot = 0.0f;
-            for (size_t dim = 0; dim < 512; ++dim) {
-                dot += q[(token * n_heads + head) * 512 + dim] *
-                       __half2float(k[(token * n_kv + key) * 512 + dim]);
-            }
-            weights[key] = dot * 0.044194173824159216f + mask[key * nt + token];
-            maximum = fmaxf(maximum, weights[key]);
-        }
+        for (uint32_t key = 0; key < n_kv; ++key) maximum = fmaxf(maximum, weights[key]);
         maximum = fmaxf(maximum, sinks[head]);
         float denominator = expf(sinks[head] - maximum);
         for (uint32_t key = 0; key < n_kv; ++key) {
@@ -937,31 +940,36 @@ __global__ void compressor_state_kernel(const float * values, const float * scor
                                         float * state_scores, uint32_t state_size,
                                         uint32_t ratio, float * compressed,
                                         uint8_t * valid, uint32_t nt) {
-    const size_t token = blockIdx.x;
-    const int64_t position = positions[token];
-    const size_t state_index = static_cast<size_t>(position) % state_size;
-    for (size_t dim = threadIdx.x; dim < 512; dim += blockDim.x) {
-        state_values[state_index * 512 + dim] = values[token * 512 + dim];
-        state_scores[state_index * 512 + dim] = scores[token * 512 + dim];
-        if (ratio == 1) {
-            compressed[token * 512 + dim] = values[token * 512 + dim];
-        } else if ((position + 1) % 2 == 0) {
-            const size_t previous = (static_cast<size_t>(position) + state_size - 1) % state_size;
-            const float s0 = state_scores[previous * 512 + dim];
-            const float s1 = state_scores[state_index * 512 + dim];
-            const float maximum = fmaxf(s0, s1);
-            const float e0 = expf(s0 - maximum);
-            const float e1 = expf(s1 - maximum);
-            compressed[token * 512 + dim] =
-                (e0 * state_values[previous * 512 + dim] +
-                 e1 * state_values[state_index * 512 + dim]) / (e0 + e1 + 1e-20f);
-        } else {
-            compressed[token * 512 + dim] = values[token * 512 + dim];
+    // 状態スロット数は ratio（CSA=2 / HCA=1）しかない。nt>1 でトークンごとに
+    // 別ブロックから同じスロットへ書き込むと、隣接トークンが前のスロットを読む
+    // タイミングが競合し、実行ごとに compressed K が変わる。
+    // 1 ブロックでトークンを順番に処理し、スロット更新後に同期して解決する。
+    for (uint32_t token = 0; token < nt; ++token) {
+        const int64_t position = positions[token];
+        const size_t state_index = static_cast<size_t>(position) % state_size;
+        const size_t previous = (state_index + state_size - 1) % state_size;
+        for (size_t dim = threadIdx.x; dim < 512; dim += blockDim.x) {
+            state_values[state_index * 512 + dim] = values[token * 512 + dim];
+            state_scores[state_index * 512 + dim] = scores[token * 512 + dim];
         }
+        __syncthreads();
+        for (size_t dim = threadIdx.x; dim < 512; dim += blockDim.x) {
+            if (ratio == 1 || (position + 1) % 2 != 0) {
+                compressed[token * 512 + dim] = values[token * 512 + dim];
+            } else {
+                const float s0 = state_scores[previous * 512 + dim];
+                const float s1 = state_scores[state_index * 512 + dim];
+                const float maximum = fmaxf(s0, s1);
+                const float e0 = expf(s0 - maximum);
+                const float e1 = expf(s1 - maximum);
+                compressed[token * 512 + dim] =
+                    (e0 * state_values[previous * 512 + dim] +
+                     e1 * state_values[state_index * 512 + dim]) / (e0 + e1 + 1e-20f);
+            }
+        }
+        if (threadIdx.x == 0) valid[token] = ratio == 1 || (position + 1) % 2 == 0;
+        __syncthreads();
     }
-    __syncthreads();
-    if (threadIdx.x == 0) valid[token] = ratio == 1 || (position + 1) % 2 == 0;
-    (void) nt;
 }
 
 __global__ void write_compressed_k_kernel(const float * compressed,
@@ -1422,7 +1430,7 @@ bool launch_compressor_state(const float * values, const float * scores,
     if (values == nullptr || scores == nullptr || positions == nullptr ||
         state_values == nullptr || state_scores == nullptr || compressed == nullptr ||
         valid == nullptr || (ratio != 1 && ratio != 2) || nt == 0) return false;
-    compressor_state_kernel<<<nt, 256, 0, stream>>>(values, scores, positions,
+    compressor_state_kernel<<<1, 256, 0, stream>>>(values, scores, positions,
                                                     state_values, state_scores,
                                                     state_size, ratio, compressed,
                                                     valid, nt);

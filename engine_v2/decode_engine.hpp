@@ -3,6 +3,7 @@
 #include "gguf_loader.hpp"
 #include "model_weights.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -16,6 +17,34 @@ struct DecodeOptions {
     bool use_graph = true;
     bool enable_cpu_moe = true;
     uint32_t cpu_threads = 32;
+    bool profile = false;
+};
+
+enum class ProfileSection : size_t {
+    EMB = 0,
+    ENG,
+    HC,
+    QKV,
+    COMP,
+    FA,
+    WO,
+    AR1,
+    MOE_GPU,
+    MOE_CPU,
+    SHEXP,
+    AR2,
+    OUT,
+    COUNT
+};
+
+constexpr size_t kProfileSectionCount = static_cast<size_t>(ProfileSection::COUNT);
+extern const char * const kProfileSectionNames[kProfileSectionCount];
+
+struct ProfileData {
+    std::array<double, kProfileSectionCount> gpu0{};
+    std::array<double, kProfileSectionCount> gpu1{};
+    uint64_t tokens = 0;
+    uint64_t overflow = 0;
 };
 
 struct DecodeResult {
@@ -36,6 +65,8 @@ public:
     bool forward(const std::vector<uint32_t> & tokens, uint32_t position,
                  DecodeResult & result);
     bool reset_sequence();
+    const ProfileData & profile() const;
+    bool reset_profile();
     const std::string & error() const;
 
 private:

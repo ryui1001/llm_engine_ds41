@@ -27,6 +27,12 @@
 #include <vector>
 
 namespace ds41 {
+
+const char * const kProfileSectionNames[kProfileSectionCount] = {
+    "EMB", "ENG", "HC", "QKV", "COMP", "FA", "WO", "AR1",
+    "MOE_GPU", "MOE_CPU", "SHEXP", "AR2", "OUT"
+};
+
 namespace {
 
 constexpr size_t kVocabSize = 129280;
@@ -392,6 +398,13 @@ DeviceTensor expert_descriptor(const TensorInfo & source, const ExpertRef & expe
 
 } // namespace
 
+struct RankProfiler {
+    std::vector<cudaEvent_t> events;
+    std::vector<uint8_t> sections;
+    size_t cursor = 0;
+    bool overflow = false;
+};
+
 struct DecodeEngine::Impl {
     const GgufLoader * loader = nullptr;
     const ModelWeights * weights = nullptr;
@@ -416,12 +429,21 @@ struct DecodeEngine::Impl {
     uint64_t mailbox_sequence = 0;
     uint32_t step_sequence = 0;
     uint32_t dump_position = 0;
+    uint32_t dump_nt = 1;
+    bool dump_all_tokens = false;
     std::string error;
     std::mutex error_mutex;
     bool initialized = false;
+    bool profiling = false;
+    std::array<RankProfiler, 2> profilers;
+    ProfileData profile_data;
 
     ~Impl() {
         cpu_pool.stop();
+        for (auto & profiler : profilers) {
+            for (cudaEvent_t event : profiler.events) cudaEventDestroy(event);
+            profiler.events.clear();
+        }
         if (request_sequence != nullptr) cudaFreeHost(request_sequence);
         if (done_sequence != nullptr) cudaFreeHost(done_sequence);
         for (auto & rank : ranks) {
@@ -442,6 +464,40 @@ struct DecodeEngine::Impl {
         error = message;
     }
 
+    void mark(RankData & data, ProfileSection section) {
+        if (!profiling) return;
+        auto & profiler = profilers[data.rank];
+        if (profiler.cursor >= profiler.events.size()) {
+            profiler.overflow = true;
+            return;
+        }
+        if (cudaEventRecord(profiler.events[profiler.cursor], data.stream) != cudaSuccess) {
+            profiler.overflow = true;
+            return;
+        }
+        profiler.sections[profiler.cursor] = static_cast<uint8_t>(section);
+        ++profiler.cursor;
+    }
+
+    void finalize_profile(uint32_t nt) {
+        if (!profiling) return;
+        profile_data.tokens += nt;
+        for (uint32_t rank = 0; rank < 2; ++rank) {
+            cudaSetDevice(static_cast<int>(rank));
+            auto & profiler = profilers[rank];
+            auto & totals = rank == 0 ? profile_data.gpu0 : profile_data.gpu1;
+            for (size_t i = 0; i + 1 < profiler.cursor; ++i) {
+                float milliseconds = 0.0f;
+                if (cudaEventElapsedTime(&milliseconds, profiler.events[i],
+                                         profiler.events[i + 1]) == cudaSuccess) {
+                    totals[profiler.sections[i]] += static_cast<double>(milliseconds);
+                }
+            }
+            if (profiler.overflow) ++profile_data.overflow;
+            profiler.cursor = 0;
+        }
+    }
+
     bool initialize(const GgufLoader & loader_value, const ModelWeights & weights_value,
                     const DecodeOptions & options_value) {
         loader = &loader_value;
@@ -452,6 +508,22 @@ struct DecodeEngine::Impl {
             options.cpu_threads == 0 || options.cpu_threads > 64) {
             error = "invalid DecodeOptions";
             return false;
+        }
+        profiling = options.profile;
+        if (profiling) {
+            constexpr size_t kProfileEventCapacity = 2048;
+            for (uint32_t rank = 0; rank < 2; ++rank) {
+                auto & profiler = profilers[rank];
+                profiler.events.resize(kProfileEventCapacity);
+                profiler.sections.resize(kProfileEventCapacity);
+                cudaSetDevice(static_cast<int>(rank));
+                for (size_t i = 0; i < kProfileEventCapacity; ++i) {
+                    if (cudaEventCreate(&profiler.events[i]) != cudaSuccess) {
+                        error = "CUDA event creation failed for profiler";
+                        return false;
+                    }
+                }
+            }
         }
         try {
             metadata = read_metadata(loader_value);
@@ -574,6 +646,14 @@ struct DecodeEngine::Impl {
                 return false;
             }
         }
+        // CPU MoE の一時バッファは起動時に最大サイズで 1 回だけ確保し、
+        // 以降の forward ではサイズ変更のみ（再確保なし）で再利用する。
+        cpu_hidden.resize(8 * kEmbedding);
+        cpu_input_q8.resize(8 * 20);
+        cpu_mid.resize(8 * 6 * 9);
+        cpu_output.assign(8 * kEmbedding, 0.0f);
+        cpu_expert_out.assign(8 * 6 * kEmbedding, 0.0f);
+        cpu_requests.reserve(8 * 6);
         initialized = true;
         if (options.enable_cpu_moe && !cpu_pool.start(options.cpu_threads)) {
             error = "CPU MoE pool start failed";
@@ -603,9 +683,10 @@ struct DecodeEngine::Impl {
     void dump_debug(const std::string & name, const float * device, size_t count) {
         const char * directory = std::getenv("V2_DUMP_DIR");
         if (directory == nullptr) return;
+        const size_t dump_count = dump_all_tokens ? dump_nt * count : count;
         cudaDeviceSynchronize();
-        std::vector<float> values(count);
-        cudaMemcpy(values.data(), device, count * sizeof(float), cudaMemcpyDeviceToHost);
+        std::vector<float> values(dump_count);
+        cudaMemcpy(values.data(), device, dump_count * sizeof(float), cudaMemcpyDeviceToHost);
         std::filesystem::create_directories(directory);
         std::ofstream stream(std::filesystem::path(directory) /
                              ((std::getenv("V2_DUMP_POS") != nullptr
@@ -744,6 +825,7 @@ struct DecodeEngine::Impl {
             }
         }
         if (layer == 1 || layer == 14) {
+            mark(data, ProfileSection::ENG);
             data.stage = "Engram";
             size_t engram_index = 0;
             for (size_t i = 0; i < metadata.engram_layers.size(); ++i) {
@@ -766,6 +848,7 @@ struct DecodeEngine::Impl {
             }
         }
 
+        mark(data, ProfileSection::HC);
         data.stage = "attention HC";
         cudaMemcpyAsync(ws.residual, ws.inp_l[input_buffer],
                         nt * 4 * kEmbedding * sizeof(float),
@@ -795,6 +878,7 @@ struct DecodeEngine::Impl {
         if (rank == 0 && nt == 1) {
             dump_debug("hc_attn_pre-" + std::to_string(layer), ws.cur, kEmbedding);
         }
+        mark(data, ProfileSection::QKV);
         data.stage = "Q/KV projection";
         const auto * attn_norm = get("attn_norm.weight");
         if (!attn_norm || !launch_rms_norm(ws.cur, reinterpret_cast<const float *>(attn_norm->data),
@@ -833,6 +917,7 @@ struct DecodeEngine::Impl {
         if (rank == 0 && nt == 1) {
             dump_debug("kv-" + std::to_string(layer), ws.kv, kHeadDim);
         }
+        mark(data, ProfileSection::COMP);
         data.stage = "raw attention";
         __half * raw_cache = kv_cache[rank].raw_k(layer);
         if (raw_cache == nullptr ||
@@ -980,6 +1065,7 @@ struct DecodeEngine::Impl {
             attention_mask = ws.combined_mask;
             n_kv = 768;
         }
+        mark(data, ProfileSection::FA);
         const auto * sinks = get("attn_sinks.weight");
         if (!sinks || !launch_flash_attention(ws.q, attention_k, attention_mask,
                                               reinterpret_cast<const float *>(sinks->data), ws.attention,
@@ -988,6 +1074,7 @@ struct DecodeEngine::Impl {
             !launch_derope_heads(ws.attention, ws.attention,
                                  static_cast<uint32_t>(q_b->ne[1] / kHeadDim), kHeadDim,
                                  nt, ws.positions, attn_rope, data.stream)) return false;
+        mark(data, ProfileSection::WO);
         data.stage = "attention output projections";
         if (rank == 0 && nt == 1) {
             dump_debug("attn_heads-" + std::to_string(layer),
@@ -1010,9 +1097,11 @@ struct DecodeEngine::Impl {
                                  group * output_a->ne[1], 1, data)) return false;
             }
         }
-        if (!gemv(*output_b, ws.output_a, ws.attention_partial, nt, data) ||
-            !data.allreduce->launch(ws.attention_partial, ws.attention_reduced, nt * kEmbedding,
+        if (!gemv(*output_b, ws.output_a, ws.attention_partial, nt, data)) return false;
+        mark(data, ProfileSection::AR1);
+        if (!data.allreduce->launch(ws.attention_partial, ws.attention_reduced, nt * kEmbedding,
                                     layer * 2, data.stream)) return false;
+        mark(data, ProfileSection::WO);
         if (nt == 1) {
             const std::string tag = std::to_string(layer) + (rank == 0 ? "" : "-gpu1");
             dump_debug("o_lora-" + tag, ws.output_a,
@@ -1028,6 +1117,7 @@ struct DecodeEngine::Impl {
                        ws.inp_l[output_buffer], 4 * kEmbedding);
         }
 
+        mark(data, ProfileSection::HC);
         data.stage = "FFN HC";
         cudaMemcpyAsync(ws.residual, ws.inp_l[output_buffer],
                         nt * 4 * kEmbedding * sizeof(float),
@@ -1065,6 +1155,7 @@ struct DecodeEngine::Impl {
             dump_debug("ffn_norm-" + std::to_string(layer) + "-gpu" + std::to_string(rank),
                        ws.cur, kEmbedding);
         }
+        mark(data, ProfileSection::MOE_GPU);
         data.stage = "router";
         const auto * router = get("ffn_gate_inp.weight");
         const auto * bias = get("exp_probs_b.bias");
@@ -1089,6 +1180,10 @@ struct DecodeEngine::Impl {
         const TensorInfo * gate_info = loader->find_tensor(layer_prefix + "ffn_gate_exps.weight");
         const TensorInfo * up_info = loader->find_tensor(layer_prefix + "ffn_up_exps.weight");
         const TensorInfo * down_info = loader->find_tensor(layer_prefix + "ffn_down_exps.weight");
+        if (rank == 0 && layer == 0 && std::getenv("V2_EXPERT_TYPE_TRACE") != nullptr) {
+            std::fprintf(stderr, "[expert-type] gate=%u up=%u down=%u\n", gate_info->type,
+                         up_info->type, down_info->type);
+        }
         if (!gate_info || !up_info || !down_info) return false;
         data.stage = "GPU experts";
         std::vector<uint8_t> seen(384, 0);
@@ -1130,6 +1225,7 @@ struct DecodeEngine::Impl {
             dump_debug("moe_local-" + std::to_string(layer) + "-gpu" + std::to_string(rank),
                        ws.moe_partial, kEmbedding);
         }
+        mark(data, ProfileSection::SHEXP);
         data.stage = "shared expert";
         const auto * shared_gate = get("ffn_gate_shexp.weight");
         const auto * shared_up = get("ffn_up_shexp.weight");
@@ -1163,7 +1259,11 @@ struct DecodeEngine::Impl {
                                         kEmbedding, nt, data.stream) ||
             !launch_accumulate_weighted(ws.shared_partial, ws.expert_weights, ws.ffn_partial,
                                         kEmbedding, nt, data.stream)) return false;
+        mark(data, ProfileSection::MOE_CPU);
         data.stage = "CPU MoE";
+        if (rank == 0 && options.enable_cpu_moe && std::getenv("V2_CPU_TRACE") != nullptr) {
+            std::fprintf(stderr, "[cpu-trace] layer=%u nt=%u enter\n", layer, nt);
+        }
         if (rank == 0 && options.enable_cpu_moe) {
             cpu_hidden.resize(nt * kEmbedding);
             cudaMemcpyAsync(cpu_hidden.data(), ws.cur, cpu_hidden.size() * sizeof(float),
@@ -1175,9 +1275,7 @@ struct DecodeEngine::Impl {
                               cpu_input_q8.data() + token * 20, 20);
             }
             cpu_requests.clear();
-            cpu_requests.reserve(nt * 6);
-            cpu_mid.clear();
-            cpu_mid.reserve(nt * 6 * 9);
+            cpu_mid.resize(nt * 6 * 9);
             cpu_output.assign(nt * kEmbedding, 0.0f);
             cpu_expert_out.assign(nt * 6 * kEmbedding, 0.0f);
             for (uint32_t token = 0; token < nt; ++token) {
@@ -1199,12 +1297,14 @@ struct DecodeEngine::Impl {
                     request.down_rows = kEmbedding;
                     request.weight = data.host_top_weights[token * 6 + k];
                     request.timeout = nullptr;
-                    cpu_mid.resize(cpu_mid.size() + 9);
-                    request.mid = cpu_mid.data() + cpu_mid.size() - 9;
+                    const size_t slot = cpu_requests.size();
+                    request.mid = cpu_mid.data() + slot * 9;
                     request.output = cpu_expert_out.data() + (token * 6 + k) * kEmbedding;
                     cpu_requests.push_back(request);
                 }
             }
+            // 1 リクエスト = 1 エキスパート。決定性とアイドル安定性を優先し、
+            // 複数フェーズに分割しない（分割版は実行間でデッドロックした）。
             for (const auto & request : cpu_requests) cpu_pool.submit(request);
             const uint64_t sequence = ++mailbox_sequence;
             if (!launch_cpu_dispatch(request_sequence, sequence, data.stream) ||
@@ -1231,12 +1331,13 @@ struct DecodeEngine::Impl {
             if (!launch_accumulate_weighted(ws.cpu_partial, ws.expert_weights, ws.ffn_partial,
                                             kEmbedding, nt, data.stream)) return false;
         }
+        mark(data, ProfileSection::AR2);
         data.stage = "FFN AllReduce";
         if (!data.allreduce->launch(ws.ffn_partial, ws.ffn_output, nt * kEmbedding,
                                     layer * 2 + 1, data.stream) ||
             !launch_hc_post(ws.ffn_output, ws.residual, ws.post[1], ws.comb[1],
                             ws.inp_l[output_buffer], kEmbedding, nt, data.stream)) return false;
-        if (rank == 0 && nt == 1) {
+        if (rank == 0 && (nt == 1 || dump_all_tokens)) {
             dump_debug("ffn_out-" + std::to_string(layer), ws.ffn_output, kEmbedding);
             dump_debug("l_out-" + std::to_string(layer), ws.inp_l[output_buffer],
                        4 * kEmbedding);
@@ -1251,6 +1352,7 @@ struct DecodeEngine::Impl {
         auto & data = ranks[rank];
         auto & ws = data.workspace;
         cudaSetDevice(data.rank);
+        mark(data, ProfileSection::EMB);
         data.stage = "token embedding";
         const DeviceTensor * token0 = weights->global_tensor(0, "token_embd.weight");
         const DeviceTensor * token1 = weights->global_tensor(1, "token_embd.weight");
@@ -1268,6 +1370,7 @@ struct DecodeEngine::Impl {
         for (uint32_t layer = 0; layer < 40; ++layer) {
             if (!run_layer(layer, rank, nt, position)) return false;
         }
+        mark(data, ProfileSection::OUT);
         data.stage = "output head";
         const uint32_t final_buffer = 1u - (39u & 1u);
         const auto * output_norm = weights->global_tensor(rank, "output_norm.weight");
@@ -1303,6 +1406,7 @@ struct DecodeEngine::Impl {
             return false;
         }
         if (rank == 0 && nt == 1) dump_debug("output_hidden", ws.cur, kEmbedding);
+        mark(data, ProfileSection::COUNT);
         return true;
     }
 
@@ -1323,6 +1427,8 @@ struct DecodeEngine::Impl {
         error.clear();
         const uint32_t nt = static_cast<uint32_t>(tokens.size());
         dump_position = position;
+        dump_nt = nt;
+        dump_all_tokens = std::getenv("V2_DUMP_NT4") != nullptr;
         std::vector<int64_t> positions(nt);
         for (uint32_t i = 0; i < nt; ++i) positions[i] = static_cast<int64_t>(position + i);
         if (!prepare_engram(tokens)) return false;
@@ -1392,6 +1498,7 @@ struct DecodeEngine::Impl {
             std::copy_n(local[1].data() + token * (kVocabSize - offset1), kVocabSize - offset1,
                         result.logits.data() + token * kVocabSize + offset1);
         }
+        finalize_profile(nt);
         result.forward_ms = 0.0;
         return true;
     }
@@ -1410,6 +1517,18 @@ bool DecodeEngine::initialize(const GgufLoader & loader, const ModelWeights & we
 bool DecodeEngine::forward(const std::vector<uint32_t> & tokens, uint32_t position,
                            DecodeResult & result) {
     return impl_ != nullptr && impl_->forward(tokens, position, result);
+}
+
+const ProfileData & DecodeEngine::profile() const {
+    static const ProfileData empty;
+    return impl_ != nullptr ? impl_->profile_data : empty;
+}
+
+bool DecodeEngine::reset_profile() {
+    if (impl_ == nullptr) return false;
+    impl_->profile_data = ProfileData{};
+    for (auto & profiler : impl_->profilers) profiler.cursor = 0;
+    return true;
 }
 
 bool DecodeEngine::reset_sequence() {

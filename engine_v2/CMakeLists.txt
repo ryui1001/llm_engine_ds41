@@ -47,3 +47,6 @@ set_target_properties(v2-test-decode PROPERTIES BUILD_RPATH "${CUDAToolkit_LIBRA
 enable_testing()
 add_test(NAME v2-test-loader-smoke COMMAND v2-test-loader --smoke)
 add_test(NAME v2-test-decode-unit COMMAND v2-test-decode --unit)
+add_test(NAME v2-test-decode-verify-nt4 COMMAND v2-test-decode --verify-nt4)
+set_tests_properties(v2-test-decode-verify-nt4 PROPERTIES
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/..")

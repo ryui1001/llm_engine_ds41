@@ -62,6 +62,25 @@
 - 目標: DSpark なし単独 Decode 80+ tok/s、品質ゲート PASS
 - 現状: Pure TP=1 に対して KLD 0.0280 / CE-PPL +0.99% で未達。速度は GPU 単体 `nt=1` で 2.22 tok/s。M2b 以降で高速化とゲート突破を行う。
 
+### V2-M2b1（2026-12-01）
+
+- セクション別プロファイラ（`--bench --profile`）を実装。GPU 0 / GPU 1 別の
+  13 セクション内訳を出力。
+- `nt=4` の実行間非決定性を根治。`compressor_state_kernel` が
+  `state_size = ratio`（2 / 1）のスロットへトークン別ブロックから同時書き込み
+  していた競合を、1 ブロック順次処理＋`__syncthreads()` で解消。
+  `--verify-nt4` は `max_abs = 0.0`（517,120 要素）を確認し CTest 登録済み。
+- `flash_attention_kernel` を**ビット一致のまま**キー並列化し、
+  FA を 311.8 → 9.1 ms/tok へ短縮（旧 logits と `max_abs = 0.0`）。
+- 速度: GPU 単体 450 → 298.5 ms/tok、Hybrid 861 → 740.1 ms/tok。
+  **ハードゲート（25 / 35 / 30 / 10 ms/tok）には未達**。
+- 試行したが採用しなかった変更: ワープリダクション版 FA、IQ1_S 専用 warp GEMV、
+  CPU MoE の行チャンク 2 フェーズ並列。いずれも精度悪化または
+  `--eval-seq` のデッドロックを引き起こしたため旧実装へ戻した。
+- 精度（`V2_Q8K_EXPERTS=1`）: CE-PPL 2.79153 / KLD 0.02798 / Top-1 61/64。
+  修正前 logits と `max_abs = 0.0` で一致。
+- SWA Raw KV の FP32 A/B は未実装。内訳と次の手は `docs/v2_log.md` を参照。
+
 ## 5. V2-M3: CED 専用 Prefill と 200K DSV4 KV
 
 - 21〜39 層の中間スキップによる Prefill FLOPs 47.5% 削減
