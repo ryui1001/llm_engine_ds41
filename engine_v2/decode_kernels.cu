@@ -14,13 +14,43 @@
 namespace ds41 {
 namespace {
 
-__device__ __constant__ uint64_t d_iq1s_grid[2048];
-__device__ __constant__ uint64_t d_iq2s_grid[1024];
-__device__ __constant__ uint64_t d_iq2xxs_grid[256];
-__device__ __constant__ uint64_t d_iq2xs_grid[512];
-__device__ __constant__ uint8_t d_ksigns_iq2xs[128];
-__device__ __constant__ uint8_t d_kmask_iq2xs[8];
-__device__ __constant__ int8_t d_kvalues_iq4nl[16];
+// __constant__ はワープ内で index が揃わないと直列化する。全型の GEMV で
+// 各レーンが異なる LUT 要素を引くため、グローバル配列 + __ldg に移す。
+__device__ uint64_t d_iq1s_grid[2048];
+__device__ uint64_t d_iq2s_grid[1024];
+__device__ uint64_t d_iq2xxs_grid[256];
+__device__ uint64_t d_iq2xs_grid[512];
+__device__ uint8_t d_ksigns_iq2xs[128];
+__device__ uint8_t d_kmask_iq2xs[8];
+__device__ int8_t d_kvalues_iq4nl[16];
+__device__ uint64_t d_signmask8[256];
+
+__device__ __forceinline__ int warp_sum_i(int v) {
+    for (int offset = 16; offset > 0; offset >>= 1) v += __shfl_down_sync(0xffffffffu, v, offset);
+    return v;
+}
+__device__ __forceinline__ float warp_sum_f(float v) {
+    for (int offset = 16; offset > 0; offset >>= 1) v += __shfl_down_sync(0xffffffffu, v, offset);
+    return v;
+}
+__device__ __forceinline__ int dot4(int8_t a0, int8_t a1, int8_t a2, int8_t a3,
+                                    int8_t b0, int8_t b1, int8_t b2, int8_t b3) {
+    const int a = static_cast<int>(static_cast<uint8_t>(a0)) |
+                  (static_cast<int>(static_cast<uint8_t>(a1)) << 8) |
+                  (static_cast<int>(static_cast<uint8_t>(a2)) << 16) |
+                  (static_cast<int>(static_cast<uint8_t>(a3)) << 24);
+    const int b = static_cast<int>(static_cast<uint8_t>(b0)) |
+                  (static_cast<int>(static_cast<uint8_t>(b1)) << 8) |
+                  (static_cast<int>(static_cast<uint8_t>(b2)) << 16) |
+                  (static_cast<int>(static_cast<uint8_t>(b3)) << 24);
+    return __dp4a(a, b, 0);
+}
+__device__ __forceinline__ int pack4_i32(int8_t a0, int8_t a1, int8_t a2, int8_t a3) {
+    return static_cast<int>(static_cast<uint8_t>(a0)) |
+           (static_cast<int>(static_cast<uint8_t>(a1)) << 8) |
+           (static_cast<int>(static_cast<uint8_t>(a2)) << 16) |
+           (static_cast<int>(static_cast<uint8_t>(a3)) << 24);
+}
 
 std::array<std::once_flag, 2> table_once;
 
@@ -29,7 +59,7 @@ __device__ float half_to_float(uint16_t bits) {
 }
 
 __device__ int8_t grid_byte(const uint64_t * grid, uint32_t index, size_t lane) {
-    return static_cast<int8_t>((grid[index] >> (8 * lane)) & 0xffu);
+    return static_cast<int8_t>((__ldg(grid + index) >> (8 * lane)) & 0xffu);
 }
 
 __device__ void scale_min_q5(uint32_t index, const uint8_t * scales,
@@ -89,7 +119,7 @@ __device__ float quant_element(quant::QuantType type, const uint8_t * block, siz
             const auto * q = reinterpret_cast<const quant::block_iq4_nl *>(block);
             const uint8_t packed = q->qs[(k % 32) / 2];
             const uint8_t index = k < 16 ? packed & 0xf : packed >> 4;
-            return half_to_float(q->d) * d_kvalues_iq4nl[index];
+            return half_to_float(q->d) * __ldg(d_kvalues_iq4nl + index);
         }
         case quant::QuantType::IQ1_S: {
             const auto * q = reinterpret_cast<const quant::block_iq1_s *>(block);
@@ -129,9 +159,9 @@ __device__ float quant_element(quant::QuantType type, const uint8_t * block, siz
             const uint8_t grid_index = static_cast<uint8_t>(q->qs[4 * ib + l / 2] >>
                                                             (8 * (l % 2)));
             const float db = half_to_float(q->d) * (0.5f + (high >> 28)) * 0.25f;
-            const uint8_t signs = d_ksigns_iq2xs[(high >> (7 * l)) & 127];
+            const uint8_t signs = __ldg(d_ksigns_iq2xs + ((high >> (7 * l)) & 127));
             const auto * grid = reinterpret_cast<const uint8_t *>(d_iq2xxs_grid + grid_index);
-            return db * grid[j] * ((signs & d_kmask_iq2xs[j]) ? -1.0f : 1.0f);
+            return db * __ldg(grid + j) * ((signs & __ldg(d_kmask_iq2xs + j)) ? -1.0f : 1.0f);
         }
         case quant::QuantType::IQ2_XS: {
             const auto * q = reinterpret_cast<const quant::block_iq2_xs *>(block);
@@ -141,9 +171,9 @@ __device__ float quant_element(quant::QuantType type, const uint8_t * block, siz
             const uint16_t packed = q->qs[4 * ib + l];
             const float db = half_to_float(q->d) *
                 (0.5f + ((l < 2 ? q->scales[ib] & 0xf : q->scales[ib] >> 4))) * 0.25f;
-            const uint8_t signs = d_ksigns_iq2xs[packed >> 9];
+            const uint8_t signs = __ldg(d_ksigns_iq2xs + (packed >> 9));
             const auto * grid = reinterpret_cast<const uint8_t *>(d_iq2xs_grid + (packed & 511));
-            return db * grid[j] * ((signs & d_kmask_iq2xs[j]) ? -1.0f : 1.0f);
+            return db * __ldg(grid + j) * ((signs & __ldg(d_kmask_iq2xs + j)) ? -1.0f : 1.0f);
         }
         case quant::QuantType::IQ2_S: {
             const auto * q = reinterpret_cast<const quant::block_iq2_s *>(block);
@@ -156,7 +186,7 @@ __device__ float quant_element(quant::QuantType type, const uint8_t * block, siz
                 (0.5f + ((l < 2 ? q->scales[ib] & 0xf : q->scales[ib] >> 4))) * 0.25f;
             const uint8_t signs = q->qs[32 + ib * 4 + l];
             const auto * grid = reinterpret_cast<const uint8_t *>(d_iq2s_grid + index);
-            return db * grid[j] * ((signs & d_kmask_iq2xs[j]) ? -1.0f : 1.0f);
+            return db * __ldg(grid + j) * ((signs & __ldg(d_kmask_iq2xs + j)) ? -1.0f : 1.0f);
         }
         case quant::QuantType::Q8_K:
             return reinterpret_cast<const quant::block_q8_K *>(block)->d *
@@ -540,9 +570,7 @@ __global__ void gemv_kernel(const uint8_t * weight, size_t row_bytes,
     if (threadIdx.x == 0) output[token * n_output + row] = partial[0];
 }
 
-// 型をテンプレート引数にした GEMV。quant_element の switch はコンパイル時に
-// 1 分岐だけへ畳み込まれる。スレッド割り当て・積和順・リダクションは
-// 汎用カーネルと同一なので出力はビット一致する。
+
 template <quant::QuantType T>
 __global__ void gemv_q8_K_kernel_typed(const uint8_t * weight, size_t row_bytes,
                                        const quant::block_q8_K * input, float * output,
@@ -643,6 +671,279 @@ __global__ void gemv_kernel_typed(const uint8_t * weight, size_t row_bytes,
         default: break;                                                                   \
     }
 
+// ---- warp-per-row の __dp4a GEMV ----
+// 1 ブロック 8 warp、1 warp が 1 行を担当し、重み 1 回読みで nt トークンを処理する。
+__device__ __forceinline__ int load_i32(const int8_t * p) {
+    return static_cast<int>(static_cast<uint8_t>(p[0])) |
+           (static_cast<int>(static_cast<uint8_t>(p[1])) << 8) |
+           (static_cast<int>(static_cast<uint8_t>(p[2])) << 16) |
+           (static_cast<int>(static_cast<uint8_t>(p[3])) << 24);
+}
+__device__ __forceinline__ int sum_i32_bytes(int v) {
+    return __dp4a(0x01010101, v, 0);
+}
+__device__ __forceinline__ int grid_dot8(uint64_t grid, const int8_t * qs) {
+    const int lo = static_cast<int>(static_cast<uint32_t>(grid));
+    const int hi = static_cast<int>(static_cast<uint32_t>(grid >> 32));
+    return __dp4a(lo, load_i32(qs), 0) + __dp4a(hi, load_i32(qs + 4), 0);
+}
+__device__ __forceinline__ int grid_sum8(const int8_t * qs) {
+    return sum_i32_bytes(load_i32(qs)) + sum_i32_bytes(load_i32(qs + 4));
+}
+
+__global__ void gemv_q8k_iq1s_warp(const uint8_t * weight, size_t row_bytes,
+                                   const quant::block_q8_K * input, float * output,
+                                   size_t n_input, size_t n_output, uint32_t nt) {
+    const uint32_t lane = threadIdx.x & 31u;
+    const uint32_t warps = blockDim.x >> 5;
+    const size_t row = static_cast<size_t>(blockIdx.x) * warps + (threadIdx.x >> 5);
+    if (row >= n_output) return;
+    const size_t blocks = n_input / 256;
+    const uint8_t * row_data = weight + row * row_bytes;
+    const size_t ib = lane >> 2;
+    const size_t sub = lane & 3u;
+    for (uint32_t t = 0; t < nt; ++t) {
+        float lane_sum = 0.0f;
+        const quant::block_q8_K * q8 = input + static_cast<size_t>(t) * blocks;
+        for (size_t b = 0; b < blocks; ++b) {
+            const auto * w = reinterpret_cast<const quant::block_iq1_s *>(row_data + b * 50);
+            const uint16_t qh = w->qh[ib];
+            const uint32_t index = w->qs[4 * ib + sub] | (((qh >> (3 * sub)) & 7u) << 8);
+            const int8_t * qs = q8[b].qs + ib * 32 + sub * 8;
+            const int gsum = grid_dot8(__ldg(d_iq1s_grid + index), qs);
+            const int qsum = grid_sum8(qs);
+            const int scale = 2 * static_cast<int>((qh >> 12) & 7) + 1;
+            const int sign = (qh & 0x8000) ? -1 : 1;
+            lane_sum += half_to_float(w->d) * q8[b].d *
+                        (static_cast<float>(scale * gsum) +
+                         0.125f * static_cast<float>(scale * sign * qsum));
+        }
+        const float total = warp_sum_f(lane_sum);
+        if (lane == 0) output[static_cast<size_t>(t) * n_output + row] = total;
+    }
+}
+
+__device__ __forceinline__ uint64_t signed_grid64(uint64_t grid, uint8_t signs) {
+    const uint64_t mask = __ldg(d_signmask8 + signs);
+    return (grid ^ mask) - mask;
+}
+
+template <int IQ2Kind>
+__global__ void gemv_q8k_iq2_warp(const uint8_t * weight, size_t row_bytes,
+                                  const quant::block_q8_K * input, float * output,
+                                  size_t n_input, size_t n_output, uint32_t nt) {
+    const uint32_t lane = threadIdx.x & 31u;
+    const uint32_t warps = blockDim.x >> 5;
+    const size_t row = static_cast<size_t>(blockIdx.x) * warps + (threadIdx.x >> 5);
+    if (row >= n_output) return;
+    const size_t blocks = n_input / 256;
+    const uint8_t * row_data = weight + row * row_bytes;
+    const size_t ib = lane >> 2;
+    const size_t sub = lane & 3u;
+    for (uint32_t t = 0; t < nt; ++t) {
+        float lane_sum = 0.0f;
+        const quant::block_q8_K * q8 = input + static_cast<size_t>(t) * blocks;
+        for (size_t b = 0; b < blocks; ++b) {
+            const uint8_t * base = row_data + b * (IQ2Kind == 0 ? 66 : (IQ2Kind == 1 ? 74 : 82));
+            int8_t sign_byte = 0;
+            uint32_t gidx = 0;
+            float db = 0.0f;
+            uint64_t grid = 0;
+            if constexpr (IQ2Kind == 0) {
+                const auto * w = reinterpret_cast<const quant::block_iq2_xxs *>(base);
+                const uint32_t high = static_cast<uint32_t>(w->qs[4 * ib + 2]) |
+                                      (static_cast<uint32_t>(w->qs[4 * ib + 3]) << 16);
+                gidx = (w->qs[4 * ib + (sub >> 1)] >> (8 * (sub & 1))) & 0xffu;
+                sign_byte = static_cast<int8_t>(__ldg(d_ksigns_iq2xs + ((high >> (7 * sub)) & 127)));
+                db = half_to_float(w->d) * (0.5f + static_cast<float>(high >> 28)) * 0.25f;
+                grid = __ldg(d_iq2xxs_grid + gidx);
+            } else if constexpr (IQ2Kind == 1) {
+                const auto * w = reinterpret_cast<const quant::block_iq2_xs *>(base);
+                const uint16_t packed = w->qs[4 * ib + sub];
+                sign_byte = static_cast<int8_t>(__ldg(d_ksigns_iq2xs + (packed >> 9)));
+                db = half_to_float(w->d) *
+                     (0.5f + static_cast<float>(sub < 2 ? (w->scales[ib] & 0xf) : (w->scales[ib] >> 4))) * 0.25f;
+                grid = __ldg(d_iq2xs_grid + (packed & 511));
+            } else {
+                const auto * w = reinterpret_cast<const quant::block_iq2_s *>(base);
+                gidx = w->qs[ib * 4 + sub] | ((static_cast<uint32_t>(w->qh[ib]) << (8 - 2 * sub)) & 0x300);
+                sign_byte = static_cast<int8_t>(w->qs[32 + ib * 4 + sub]);
+                db = half_to_float(w->d) *
+                     (0.5f + static_cast<float>(sub < 2 ? (w->scales[ib] & 0xf) : (w->scales[ib] >> 4))) * 0.25f;
+                grid = __ldg(d_iq2s_grid + gidx);
+            }
+            const uint64_t sg = signed_grid64(grid, static_cast<uint8_t>(sign_byte));
+            const int8_t * qs = q8[b].qs + ib * 32 + sub * 8;
+            lane_sum += db * q8[b].d * static_cast<float>(grid_dot8(sg, qs));
+        }
+        const float total = warp_sum_f(lane_sum);
+        if (lane == 0) output[static_cast<size_t>(t) * n_output + row] = total;
+    }
+}
+
+__global__ void gemv_q81_q6k_warp(const uint8_t * weight, size_t row_bytes,
+                                  const quant::block_q8_1 * input, float * output,
+                                  size_t n_input, size_t n_output, uint32_t nt) {
+    const uint32_t lane = threadIdx.x & 31u;
+    const uint32_t warps = blockDim.x >> 5;
+    const size_t row = static_cast<size_t>(blockIdx.x) * warps + (threadIdx.x >> 5);
+    if (row >= n_output) return;
+    const size_t blocks = n_input / 256;
+    const uint8_t * row_data = weight + row * row_bytes;
+    const size_t sec = lane >> 2;          // 0..7
+    const size_t sub = lane & 3u;          // 0..3
+    const size_t group = sec >> 2;         // 0..1
+    const size_t sec_in_group = sec & 3u;  // 0..3
+    for (uint32_t t = 0; t < nt; ++t) {
+        float lane_sum = 0.0f;
+        const quant::block_q8_1 * q8 = input + static_cast<size_t>(t) * (n_input / 32);
+        for (size_t b = 0; b < blocks; ++b) {
+            const auto * w = reinterpret_cast<const quant::block_q6_K *>(row_data + b * 210);
+            int acc = 0;
+            int qsum = 0;
+            const int8_t * qsb = q8[b * 8 + sec].qs + sub * 8;
+            const int qa = load_i32(qsb);
+            const int qb = load_i32(qsb + 4);
+            int packed_lo = 0;
+            int packed_hi = 0;
+            for (int j = 0; j < 8; ++j) {
+                const size_t l32 = sub * 8 + j;
+                const uint8_t packed = w->ql[group * 64 + (sec_in_group % 2) * 32 + l32];
+                const uint8_t low = sec_in_group < 2 ? (packed & 0xf) : (packed >> 4);
+                const uint8_t high = (w->qh[group * 32 + l32] >> (2 * sec_in_group)) & 3;
+                const int value = static_cast<int>(low | (high << 4)) - 32;
+                if (j < 4) packed_lo |= (value & 0xff) << (8 * j);
+                else packed_hi |= (value & 0xff) << (8 * (j - 4));
+            }
+            acc = __dp4a(packed_lo, qa, 0) + __dp4a(packed_hi, qb, 0);
+            qsum = sum_i32_bytes(qa) + sum_i32_bytes(qb);
+            (void) qsum;
+            const int scale = w->scales[group * 8 + sec_in_group * 2 + (sub * 8) / 16];
+            lane_sum += half_to_float(w->d) * half_to_float(q8[b * 8 + sec].d) *
+                        static_cast<float>(scale) * static_cast<float>(acc);
+        }
+        const float total = warp_sum_f(lane_sum);
+        if (lane == 0) output[static_cast<size_t>(t) * n_output + row] = total;
+    }
+}
+
+__global__ void gemv_q81_q80_warp(const uint8_t * weight, size_t row_bytes,
+                                  const quant::block_q8_1 * input, float * output,
+                                  size_t n_input, size_t n_output, uint32_t nt) {
+    const uint32_t lane = threadIdx.x & 31u;
+    const uint32_t warps = blockDim.x >> 5;
+    const size_t row = static_cast<size_t>(blockIdx.x) * warps + (threadIdx.x >> 5);
+    if (row >= n_output) return;
+    const size_t blocks = n_input / 32;
+    const uint8_t * row_data = weight + row * row_bytes;
+    for (uint32_t t = 0; t < nt; ++t) {
+        float lane_sum = 0.0f;
+        const quant::block_q8_1 * q8 = input + static_cast<size_t>(t) * blocks;
+        for (size_t b = lane; b < blocks; b += 32) {
+            const auto * w = reinterpret_cast<const quant::block_q8_0 *>(row_data + b * 34);
+            int acc = 0;
+            for (int j = 0; j < 4; ++j) acc = __dp4a(load_i32(w->qs + j * 4), load_i32(q8[b].qs + j * 4), acc);
+            lane_sum += half_to_float(w->d) * half_to_float(q8[b].d) * static_cast<float>(acc);
+        }
+        const float total = warp_sum_f(lane_sum);
+        if (lane == 0) output[static_cast<size_t>(t) * n_output + row] = total;
+    }
+}
+
+__global__ void gemv_q81_q5k_warp(const uint8_t * weight, size_t row_bytes,
+                                  const quant::block_q8_1 * input, float * output,
+                                  size_t n_input, size_t n_output, uint32_t nt) {
+    const uint32_t lane = threadIdx.x & 31u;
+    const uint32_t warps = blockDim.x >> 5;
+    const size_t row = static_cast<size_t>(blockIdx.x) * warps + (threadIdx.x >> 5);
+    if (row >= n_output) return;
+    const size_t blocks = n_input / 256;
+    const uint8_t * row_data = weight + row * row_bytes;
+    const size_t group = lane >> 3;        // 0..3
+    const size_t sub_hi = (lane >> 2) & 1u; // 0/1
+    const size_t sub = lane & 3u;
+    for (uint32_t t = 0; t < nt; ++t) {
+        float lane_sum = 0.0f;
+        const quant::block_q8_1 * q8 = input + static_cast<size_t>(t) * (n_input / 32);
+        for (size_t b = 0; b < blocks; ++b) {
+            const auto * w = reinterpret_cast<const quant::block_q5_K *>(row_data + b * 176);
+            uint8_t scale, minimum;
+            const uint32_t sidx = static_cast<uint32_t>(group * 2 + sub_hi);
+            if (sidx < 4) {
+                scale = w->scales[sidx] & 63;
+                minimum = w->scales[sidx + 4] & 63;
+            } else {
+                scale = (w->scales[sidx + 4] & 0xf) | ((w->scales[sidx - 4] >> 6) << 4);
+                minimum = (w->scales[sidx + 4] >> 4) | ((w->scales[sidx] >> 6) << 4);
+            }
+            int vals_lo = 0, vals_hi = 0;
+            const uint8_t bit = static_cast<uint8_t>((sub_hi ? 2u : 1u) << (2 * group));
+            for (int j = 0; j < 8; ++j) {
+                const size_t l = sub * 8 + j;
+                const uint8_t packed = w->qs[group * 32 + l];
+                const uint8_t high_bit = (w->qh[l] & bit) ? 16 : 0;
+                const int value = static_cast<int>(sub_hi ? (packed >> 4) : (packed & 0xf)) + high_bit;
+                if (j < 4) vals_lo |= (value & 0xff) << (8 * j);
+                else vals_hi |= (value & 0xff) << (8 * (j - 4));
+            }
+            const int qa = load_i32(q8[b * 8 + group * 2 + sub_hi].qs + sub * 8);
+            const int qb = load_i32(q8[b * 8 + group * 2 + sub_hi].qs + sub * 8 + 4);
+            const int acc = __dp4a(vals_lo, qa, 0) + __dp4a(vals_hi, qb, 0);
+            const int qsum = sum_i32_bytes(qa) + sum_i32_bytes(qb);
+            const float wd = half_to_float(w->d);
+            const float qd = half_to_float(q8[b * 8 + group * 2 + sub_hi].d);
+            lane_sum += qd * (wd * static_cast<float>(scale) * static_cast<float>(acc) -
+                              half_to_float(w->dmin) * static_cast<float>(minimum) *
+                                  static_cast<float>(qsum));
+        }
+        const float total = warp_sum_f(lane_sum);
+        if (lane == 0) output[static_cast<size_t>(t) * n_output + row] = total;
+    }
+}
+
+__global__ void gemv_bf16_warp(const uint8_t * weight, size_t row_bytes,
+                               const float * input, float * output,
+                               size_t n_input, size_t n_output, uint32_t nt) {
+    const uint32_t lane = threadIdx.x & 31u;
+    const uint32_t warps = blockDim.x >> 5;
+    const size_t row = static_cast<size_t>(blockIdx.x) * warps + (threadIdx.x >> 5);
+    if (row >= n_output) return;
+    const uint16_t * wrow = reinterpret_cast<const uint16_t *>(weight + row * row_bytes);
+    for (uint32_t t = 0; t < nt; ++t) {
+        const float * x = input + static_cast<size_t>(t) * n_input;
+        float lane_sum = 0.0f;
+        for (size_t i = lane; i < n_input; i += 32) {
+            const uint16_t bits = __ldg(wrow + i);
+            const float w = __uint_as_float(static_cast<uint32_t>(bits) << 16);
+            lane_sum += w * x[i];
+        }
+        const float total = warp_sum_f(lane_sum);
+        if (lane == 0) output[static_cast<size_t>(t) * n_output + row] = total;
+    }
+}
+
+#define DS41_WARP_Q8K_DISPATCH(GRID, ...)                                                  \
+    do {                                                                                   \
+        if (type == quant::QuantType::IQ1_S) {                                             \
+            gemv_q8k_iq1s_warp<<<GRID, 256, 0, stream>>>(__VA_ARGS__);                     \
+        } else {                                                                           \
+            gemv_q8_K_kernel<<<static_cast<unsigned int>(n_output * nt), 256, 0, stream>>>(__VA_ARGS__, traits.block_bytes, type); \
+        }                                                                                  \
+    } while (0)
+
+#define DS41_WARP_Q81_DISPATCH(GRID, ...)                                                  \
+    do {                                                                                   \
+        if (type == quant::QuantType::Q6_K) {                                              \
+            gemv_q81_q6k_warp<<<GRID, 256, 0, stream>>>(__VA_ARGS__);                      \
+        } else if (type == quant::QuantType::Q8_0) {                                       \
+            gemv_q81_q80_warp<<<GRID, 256, 0, stream>>>(__VA_ARGS__);                      \
+        } else if (type == quant::QuantType::Q5_K) {                                       \
+            gemv_q81_q5k_warp<<<GRID, 256, 0, stream>>>(__VA_ARGS__);                      \
+        } else {                                                                           \
+            gemv_q8_1_kernel<<<static_cast<unsigned int>(n_output * nt), 256, 0, stream>>>(__VA_ARGS__, traits.block_size, traits.block_bytes, type); \
+        }                                                                                  \
+    } while (0)
+
 __global__ void cpu_dispatch_kernel(uint64_t * request, uint64_t sequence) {
     if (threadIdx.x == 0) {
         *request = sequence;
@@ -676,6 +977,15 @@ bool ensure_tables(int rank) {
         cudaMemcpyToSymbol(d_ksigns_iq2xs, quant::ksigns_iq2xs, sizeof(d_ksigns_iq2xs));
         cudaMemcpyToSymbol(d_kmask_iq2xs, quant::kmask_iq2xs, sizeof(d_kmask_iq2xs));
         cudaMemcpyToSymbol(d_kvalues_iq4nl, quant::kvalues_iq4nl, sizeof(d_kvalues_iq4nl));
+        uint64_t signmask[256];
+        for (int s = 0; s < 256; ++s) {
+            uint64_t mask = 0;
+            for (int j = 0; j < 8; ++j) {
+                if (s & (1 << j)) mask |= 0xffULL << (8 * j);
+            }
+            signmask[s] = mask;
+        }
+        cudaMemcpyToSymbol(d_signmask8, signmask, sizeof(signmask));
         cudaDeviceSynchronize();
     });
     return true;

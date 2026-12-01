@@ -97,6 +97,18 @@
 - CPU/GPU オーバーラップ、同期 cudaMemcpy の完全排除、AVX2 整数内積の
   CPU 移植は未実装。詳細は `docs/v2_log.md` を参照。
 
+### V2-M2b3（2026-12-01）
+
+- LUT を `__constant__` からグローバル `__device__` 配列 + `__ldg` へ移設。
+  GPU 単体 233 → 183 ms/tok。
+- 型別 `__dp4a` ワープ GEMV を全 7 型分実装し単体一致を確認したが、
+  実モデルの IQ1_S MoE で logits が崩れたため不採用。ビット一致の
+  型別カーネルへ戻した。
+- 速度: GPU 単体 183.3、Hybrid nt1 262.8 / nt4 283.0 ms/tok。
+  ハードゲート（25 / 35 / 30 / 10 ms/tok）には未達。
+- 精度: CE-PPL 2.76725（合格）、KLD 0.03097（環境の修正前と同一、絶対ゲート未達）。
+- 詳細と次の手は `docs/v2_log.md` を参照。
+
 ## 5. V2-M3: CED 専用 Prefill と 200K DSV4 KV
 
 - 21〜39 層の中間スキップによる Prefill FLOPs 47.5% 削減

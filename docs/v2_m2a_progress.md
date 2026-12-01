@@ -47,6 +47,6 @@ Task 1〜8 は完了済み（`ef3e34b` まで）。今回の_progress で Task 9
 
 ## 残件
 
-- 品質ゲート未達の要因は ggml CUDA FA の演算差。`dp4a` ビット互換移植はユーザー指示で行わない。
+- 品質ゲート未達の要因は高精度化前の演算順・量子化差。`dp4a` の採用は V2-M2b3 で承認済みで、`engine_v2/` 内のクリーンな CUDA カーネルとして積極活用する。
 - Step 3（CUDA Graph ON/OFF 一致、ベンチ、`readelf -d`、VRAM/RAM/RTX 3090 0 MiB 確認）はゲート判定待ち。
 - 一時的な `build_v2_asan/` は未追跡のまま残存（削除は未実施）。

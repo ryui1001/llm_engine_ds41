@@ -391,3 +391,75 @@ Top-1 60/64 であり、従来記録の KLD 0.02798 は再現しない。
 - `--verify-nt4`: gpu-only / hybrid とも `max_abs = 0`
 - `--verify-graph` (`nt=1`): step 0 / 1 とも `max_abs = 0`
 - `--eval-seq` 3 回連続: ハングなし
+
+---
+
+# V2-M2b3 実測記録（2026-12-01）
+
+方針: 各 Task でゲートまで下げ切る。`__dp4a` を正式採用。
+`docs/v2_m2a_progress.md` の「dp4a は行わない」記述は削除・修正済み。
+
+## 1. 実モデル量子化型（再確認）
+
+`V2_TYPE_INVENTORY=1` で 40 層を走査した結果は M2b2 と同じ:
+QKV/WO/OUT=`Q6_K`、COMP=`BF16`、SHEXP=`Q8_0`/`Q5_K`、
+MoE=`IQ2_XXS`(51)/`IQ1_S`(45)/`IQ2_XS`(14)/`IQ2_S`(10)（120 テンソル集計）。
+
+## 2. LUT の `__constant__` 脱却（採用）
+
+`d_iq1s_grid` / `d_iq2s_grid` / `d_iq2xxs_grid` / `d_iq2xs_grid` /
+`d_ksigns_iq2xs` / `d_kmask_iq2xs` / `d_kvalues_iq4nl` を
+`__constant__` からグローバル `__device__` 配列へ移し、全参照を `__ldg` に変更。
+ワープ内で index が揃わない読み出しの直列化を解消した。
+`getenv` は既に M2b2 で初期化時キャッシュ済み。
+
+## 3. 型別 `__dp4a` ワープ GEMV（実装・単体合格、実データで不採用）
+
+`14 要素/warp` を 1 行として `__dp4a` + `__shfl_down_sync` で積和する
+カーネルを全 7 型分実装した:
+`gemv_q8k_iq1s_warp`、`gemv_q8k_iq2_warp<0/1/2>`、
+`gemv_q81_q6k_warp` / `_q80_warp` / `_q5k_warp`、`gemv_bf16_warp`。
+
+合成データの単体テストでは IQ1_S / IQ2 系 / Q6_K / Q5_K / Q8_0 / BF16 の
+旧汎用カーネル一致が `max_abs = 0` だった。ただし **実モデルで IQ1_S MoE に
+接続すると logits が崩れ**、`eval_v2_pure.py` は KLD 1.23 / CE-PPL 14.75 と
+なった。合成データでは露見しない実テンソル依存の不一致（IQ2 系も
+残差 4.9）が残るため、**ワープ版は不採用**とし、ビット一致の型別
+`gemv_*_kernel_typed`（M2b2 で検証済み）へ戻した。ワープ版カーネルは
+将来の修正用にファイル内へ残すが、起動には接続しない。
+
+## 4. 速度（最終、`V2_Q8K_EXPERTS=1`）
+
+| モード | nt | M2b2 | M2b3 | ゲート | 判定 |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| GPU 単体 | 1 | 233.1 | **183.3** | 25.0 | 未達 |
+| GPU 単体 | 4 | 247.9 | 192.3 | — | — |
+| Hybrid | 1 | 321.6 | **262.8** | 35.0 | 未達 |
+| Hybrid | 4 | 326.6 | 283.0 | 30.0 | 未達 |
+| CPU MoE 増分 | 1 | 107.4 | 約 79 | 10.0 | 未達 |
+
+LUT のグローバル化と `__ldg` で GPU 単体 233 → 183 ms/tok（21% 短縮）。
+ワープ版 GEMV を実データで使えれば 129 ms/tok 相当まで下がる見込みだが、
+精度が崩れるため採用できない。
+
+## 5. 精度
+
+`V2_Q8K_EXPERTS=1` の `eval_v2_pure.py`:
+
+| 指標 | 値 | ゲート |
+| :--- | ---: | ---: |
+| CE-PPL | 2.76725 | ≤ 2.7915（合格） |
+| Avg Top-10 KLD | 0.03097 | ≤ 0.0200（未達） |
+| Top-1 一致 | 60 / 64 | — |
+
+KLD 0.03097 はこの環境の修正前 HEAD と同一値であり、悪化はしていない。
+絶対ゲート 0.0200 には届いていない。`--verify-nt4` は gpu-only / hybrid とも
+`max_abs = 0`、`ctest` は 3/3 PASS。
+
+## 6. 未達の主因と次の手
+
+- MoE の実テンソルでワープ `__dp4a` が合わない原因を特定する必要がある
+  （合成データでは一致するため、実重みの `d` 正規化・スケール経路を疑う）。
+- GPU 単体 183 ms/tok の内訳は依然 `MOE_GPU` が支配的。Task 2 の
+  device-side dispatch（host readback 廃止）と GPU 側ルーティングが必須。
+- CPU MoE 79 ms と `AR1+AR2` は M2b2 から変化なし。
