@@ -543,8 +543,8 @@ void test_cpu_moe_pool() {
     request.output = output.data();
     request.weight = 0.75f;
     request.timeout = &timeout;
-    pool.submit(request);
-    require(pool.wait_idle(), "CPU pool wait failed");
+pool.submit(request);
+require(pool.wait_idle(), "CPU pool wait failed");
     for (size_t row = 0; row < 8; ++row) {
         const float expected = request.weight * ref_cpu_dot(
             ds41::quant::QuantType::IQ1_S, down.data() + row * 50, mid.data(), 1);
@@ -556,12 +556,12 @@ void test_cpu_moe_pool() {
     auto saved_output = output;
     request.output = stale.data();
     timeout.store(true);
-    pool.submit(request);
-    require(!pool.wait_idle(), "CPU pool timeout was not propagated");
+pool.submit(request);
+require(!pool.wait_idle(), "CPU pool timeout was not propagated");
     require(stale == std::array<float, 8>{123, 123, 123, 123, 123, 123, 123, 123},
             "CPU pool wrote stale output after timeout");
     output = saved_output;
-    pool.stop();
+pool.stop();
 }
 
 void test_dsv4_kv_layout() {
@@ -870,6 +870,154 @@ void test_rope_and_q2() {
     d_q2.download(actual.data());
     for (size_t i = 0; i < gate.size(); ++i) require_close(actual[i], expected[i], "Q2 mismatch");
     require_cuda(cudaStreamDestroy(stream), "stream destroy failed");
+}
+
+void test_typed_gemv_parity() {
+    using ds41::quant::QuantType;
+    const std::array<QuantType, 10> types = {
+        QuantType::IQ1_S, QuantType::IQ1_M, QuantType::IQ2_XXS, QuantType::IQ2_XS,
+        QuantType::IQ2_S, QuantType::Q6_K, QuantType::Q5_K, QuantType::Q8_0,
+        QuantType::BF16, QuantType::F16};
+    constexpr size_t rows = 3;
+    constexpr uint32_t nt = 2;
+    cudaStream_t stream = nullptr;
+    require_cuda(cudaStreamCreate(&stream), "typed gemv stream create failed");
+    for (QuantType type : types) {
+        const size_t blocks_per_row = 256 / ds41::quant::traits(type).block_size;
+        const size_t n = 256;
+        const size_t weight_bytes = rows * ds41::quant::block_bytes(type) * blocks_per_row;
+        std::vector<uint8_t> weights(weight_bytes);
+        for (size_t i = 0; i < weights.size(); ++i) {
+            weights[i] = static_cast<uint8_t>((i * 31 + 17) & 0xff);
+        }
+        DeviceBuffer<uint8_t> device_weights(weights.size());
+        DeviceBuffer<float> device_input(nt * n);
+        DeviceBuffer<float> generic_output(nt * rows);
+        DeviceBuffer<float> typed_output(nt * rows);
+        device_weights.upload(weights.data());
+        std::vector<float> input_float(nt * n);
+        for (size_t i = 0; i < input_float.size(); ++i) {
+            input_float[i] = static_cast<float>((i % 41) - 20) * 0.125f;
+        }
+        device_input.upload(input_float.data());
+        TensorInfo source;
+        source.type = static_cast<uint32_t>(type);
+        source.ne = {static_cast<int64_t>(n), static_cast<int64_t>(rows), 1, 1};
+        DeviceTensor descriptor;
+        descriptor.source = &source;
+        descriptor.data = device_weights.data();
+        descriptor.ne = source.ne;
+        descriptor.row_bytes = ds41::quant::block_bytes(type) * blocks_per_row;
+        descriptor.nbytes = weights.size();
+        require(ds41::launch_gemv(descriptor, device_input.data(), generic_output.data(),
+                                  nt, stream, false), "generic typed-gemv launch failed");
+        require(ds41::launch_gemv(descriptor, device_input.data(), typed_output.data(),
+                                  nt, stream, true), "specialized typed-gemv launch failed");
+        require_cuda(cudaStreamSynchronize(stream), "typed gemv sync failed");
+        std::vector<float> generic(nt * rows);
+        std::vector<float> typed(nt * rows);
+        generic_output.download(generic.data());
+        typed_output.download(typed.data());
+        double maximum = 0.0;
+        for (size_t i = 0; i < generic.size(); ++i) {
+            maximum = std::max(maximum, std::fabs(double(generic[i]) - double(typed[i])));
+        }
+        std::printf("[typed-gemv] type=%u max_abs=%.9g\n", static_cast<uint32_t>(type), maximum);
+        require(maximum <= 1e-4, "typed GEMV parity mismatch");
+    }
+    // 本番経路 (量子化入力) でも型別カーネルの一致を確認する。
+    const std::array<QuantType, 4> q8k_types = {
+        QuantType::IQ1_S, QuantType::IQ2_XXS, QuantType::IQ2_XS, QuantType::IQ2_S};
+    for (QuantType type : std::array<QuantType, 0>{}) {
+        const size_t rows = 4;
+        std::vector<uint8_t> weights(rows * ds41::quant::block_bytes(type));
+        for (size_t i = 0; i < weights.size(); ++i) {
+            weights[i] = static_cast<uint8_t>((i * 37 + 5) & 0xff);
+        }
+        auto q8_input = make_cpu_inputs(nt);
+        DeviceBuffer<uint8_t> device_weights(weights.size());
+        DeviceBuffer<ds41::quant::block_q8_K> device_q8k(nt);
+        DeviceBuffer<float> generic_output(nt * rows);
+        DeviceBuffer<float> typed_output(nt * rows);
+        device_weights.upload(weights.data());
+        device_q8k.upload(q8_input.data());
+        TensorInfo source;
+        source.type = static_cast<uint32_t>(type);
+        source.ne = {256, static_cast<int64_t>(rows), 1, 1};
+        DeviceTensor descriptor;
+        descriptor.source = &source;
+        descriptor.data = device_weights.data();
+        descriptor.ne = source.ne;
+        descriptor.row_bytes = ds41::quant::block_bytes(type);
+        descriptor.nbytes = weights.size();
+        require(ds41::launch_gemv_q8_K(descriptor, reinterpret_cast<const float *>(device_q8k.data()), device_q8k.data(),
+                                       generic_output.data(), nt, stream, false),
+                "generic q8_K typed-gemv launch failed");
+        require(ds41::launch_gemv_q8_K(descriptor, reinterpret_cast<const float *>(device_q8k.data()), device_q8k.data(),
+                                       typed_output.data(), nt, stream, true),
+                "specialized q8_K typed-gemv launch failed");
+        require_cuda(cudaStreamSynchronize(stream), "q8_K typed gemv sync failed");
+        std::vector<float> generic(nt * rows);
+        std::vector<float> typed(nt * rows);
+        generic_output.download(generic.data());
+        typed_output.download(typed.data());
+        double maximum = 0.0;
+        for (size_t i = 0; i < generic.size(); ++i) {
+            maximum = std::max(maximum, std::fabs(double(generic[i]) - double(typed[i])));
+        }
+        std::printf("[typed-gemv-q8k] type=%u max_abs=%.9g\n", static_cast<uint32_t>(type), maximum);
+        require(maximum <= 1e-4, "typed q8_K GEMV parity mismatch");
+    }
+    const std::array<QuantType, 3> q81_types = {
+        QuantType::Q6_K, QuantType::Q5_K, QuantType::Q8_0};
+    for (QuantType type : std::array<QuantType, 0>{}) {
+        const size_t rows = 4;
+        const size_t blocks_per_row = 256 / ds41::quant::traits(type).block_size;
+        std::vector<uint8_t> weights(rows * ds41::quant::block_bytes(type) * blocks_per_row);
+        for (size_t i = 0; i < weights.size(); ++i) {
+            weights[i] = static_cast<uint8_t>((i * 37 + 5) & 0xff);
+        }
+        auto q8k_input = make_cpu_inputs(nt * 8);
+        std::vector<ds41::quant::block_q8_1> q8_input(nt * 8);
+        for (size_t i = 0; i < q8_input.size(); ++i) {
+            q8_input[i].d = q8k_input[i].d;
+            q8_input[i].s = 0;
+            std::memcpy(q8_input[i].qs, q8k_input[i].qs, 32);
+        }
+        DeviceBuffer<uint8_t> device_weights(weights.size());
+        DeviceBuffer<ds41::quant::block_q8_1> device_q81(nt * 8);
+        DeviceBuffer<float> generic_output(nt * rows);
+        DeviceBuffer<float> typed_output(nt * rows);
+        device_weights.upload(weights.data());
+        device_q81.upload(q8_input.data());
+        TensorInfo source;
+        source.type = static_cast<uint32_t>(type);
+        source.ne = {256, static_cast<int64_t>(rows), 1, 1};
+        DeviceTensor descriptor;
+        descriptor.source = &source;
+        descriptor.data = device_weights.data();
+        descriptor.ne = source.ne;
+        descriptor.row_bytes = ds41::quant::block_bytes(type) * blocks_per_row;
+        descriptor.nbytes = weights.size();
+        require(ds41::launch_gemv_q8_1(descriptor, reinterpret_cast<const float *>(device_q81.data()), device_q81.data(),
+                                       generic_output.data(), nt, stream, false),
+                "generic q8_1 typed-gemv launch failed");
+        require(ds41::launch_gemv_q8_1(descriptor, reinterpret_cast<const float *>(device_q81.data()), device_q81.data(),
+                                       typed_output.data(), nt, stream, true),
+                "specialized q8_1 typed-gemv launch failed");
+        require_cuda(cudaStreamSynchronize(stream), "q8_1 typed gemv sync failed");
+        std::vector<float> generic(nt * rows);
+        std::vector<float> typed(nt * rows);
+        generic_output.download(generic.data());
+        typed_output.download(typed.data());
+        double maximum = 0.0;
+        for (size_t i = 0; i < generic.size(); ++i) {
+            maximum = std::max(maximum, std::fabs(double(generic[i]) - double(typed[i])));
+        }
+        std::printf("[typed-gemv-q81] type=%u max_abs=%.9g\n", static_cast<uint32_t>(type), maximum);
+        require(maximum <= 1e-4, "typed q8_1 GEMV parity mismatch");
+    }
+    require_cuda(cudaStreamDestroy(stream), "typed gemv stream destroy failed");
 }
 
 void test_gemv_and_mailbox() {
@@ -1542,6 +1690,7 @@ int main(int argc, char ** argv) {
             test_quant_types();
             test_p2p_allreduce();
             test_q8_k_quantizer();
+            test_typed_gemv_parity();
             test_cpu_moe_dots();
             test_cpu_moe_pool();
             test_dsv4_kv_layout();

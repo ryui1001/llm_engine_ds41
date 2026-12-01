@@ -540,6 +540,109 @@ __global__ void gemv_kernel(const uint8_t * weight, size_t row_bytes,
     if (threadIdx.x == 0) output[token * n_output + row] = partial[0];
 }
 
+// 型をテンプレート引数にした GEMV。quant_element の switch はコンパイル時に
+// 1 分岐だけへ畳み込まれる。スレッド割り当て・積和順・リダクションは
+// 汎用カーネルと同一なので出力はビット一致する。
+template <quant::QuantType T>
+__global__ void gemv_q8_K_kernel_typed(const uint8_t * weight, size_t row_bytes,
+                                       const quant::block_q8_K * input, float * output,
+                                       size_t n_input, size_t n_output, uint32_t nt,
+                                       size_t block_bytes) {
+    const size_t token = blockIdx.x / n_output;
+    const size_t row = blockIdx.x % n_output;
+    const size_t blocks = n_input / 256;
+    const uint8_t * row_data = weight + row * row_bytes;
+    float sum = 0.0f;
+    for (size_t block = 0; block < blocks; ++block) {
+        const uint8_t * data = row_data + block * block_bytes;
+        const quant::block_q8_K & quantized = input[token * blocks + block];
+        for (size_t k = threadIdx.x; k < 256; k += blockDim.x) {
+            sum += quant_element(T, data, k) * quantized.qs[k] * quantized.d;
+        }
+    }
+    __shared__ float partial[256];
+    partial[threadIdx.x] = sum;
+    __syncthreads();
+    for (size_t offset = 128; offset > 0; offset >>= 1) {
+        if (threadIdx.x < offset) partial[threadIdx.x] += partial[threadIdx.x + offset];
+        __syncthreads();
+    }
+    if (threadIdx.x == 0) output[token * n_output + row] = partial[0];
+}
+
+template <quant::QuantType T>
+__global__ void gemv_q8_1_kernel_typed(const uint8_t * weight, size_t row_bytes,
+                                       const quant::block_q8_1 * input, float * output,
+                                       size_t n_input, size_t n_output, uint32_t nt,
+                                       size_t block_size, size_t block_bytes) {
+    const size_t token = blockIdx.x / n_output;
+    const size_t row = blockIdx.x % n_output;
+    const size_t blocks = n_input / block_size;
+    const uint8_t * row_data = weight + row * row_bytes;
+    float sum = 0.0f;
+    for (size_t block = 0; block < blocks; ++block) {
+        const uint8_t * data = row_data + block * block_bytes;
+        const quant::block_q8_1 * q8 = input + token * (n_input / 32) + block * (block_size / 32);
+        for (size_t k = threadIdx.x; k < block_size; k += blockDim.x) {
+            const quant::block_q8_1 & quantized = q8[k / 32];
+            sum += quant_element(T, data, k) * quantized.qs[k % 32] * half_to_float(quantized.d);
+        }
+    }
+    __shared__ float partial[256];
+    partial[threadIdx.x] = sum;
+    __syncthreads();
+    for (size_t offset = 128; offset > 0; offset >>= 1) {
+        if (threadIdx.x < offset) partial[threadIdx.x] += partial[threadIdx.x + offset];
+        __syncthreads();
+    }
+    if (threadIdx.x == 0) output[token * n_output + row] = partial[0];
+}
+
+template <quant::QuantType T>
+__global__ void gemv_kernel_typed(const uint8_t * weight, size_t row_bytes,
+                                  const float * input, float * output,
+                                  size_t n_input, size_t n_output, uint32_t nt,
+                                  size_t block_size, size_t block_bytes) {
+    const size_t token = blockIdx.x / n_output;
+    const size_t row = blockIdx.x % n_output;
+    const size_t blocks = n_input / block_size;
+    const uint8_t * row_data = weight + row * row_bytes;
+    const float * x = input + token * n_input;
+    float sum = 0.0f;
+    for (size_t block = 0; block < blocks; ++block) {
+        const uint8_t * data = row_data + block * block_bytes;
+        for (size_t k = threadIdx.x; k < block_size; k += blockDim.x) {
+            sum += quant_element(T, data, k) * x[block * block_size + k];
+        }
+    }
+    __shared__ float partial[256];
+    partial[threadIdx.x] = sum;
+    __syncthreads();
+    for (size_t offset = 128; offset > 0; offset >>= 1) {
+        if (threadIdx.x < offset) partial[threadIdx.x] += partial[threadIdx.x + offset];
+        __syncthreads();
+    }
+    if (threadIdx.x == 0) output[token * n_output + row] = partial[0];
+}
+
+#define DS41_TYPED_DISPATCH(KERNEL, GRID, ...)                                            \
+    switch (type) {                                                                       \
+        case quant::QuantType::F32: KERNEL<quant::QuantType::F32><<<GRID, 256, 0, stream>>>(__VA_ARGS__); break; \
+        case quant::QuantType::F16: KERNEL<quant::QuantType::F16><<<GRID, 256, 0, stream>>>(__VA_ARGS__); break; \
+        case quant::QuantType::BF16: KERNEL<quant::QuantType::BF16><<<GRID, 256, 0, stream>>>(__VA_ARGS__); break; \
+        case quant::QuantType::Q8_0: KERNEL<quant::QuantType::Q8_0><<<GRID, 256, 0, stream>>>(__VA_ARGS__); break; \
+        case quant::QuantType::Q6_K: KERNEL<quant::QuantType::Q6_K><<<GRID, 256, 0, stream>>>(__VA_ARGS__); break; \
+        case quant::QuantType::Q5_K: KERNEL<quant::QuantType::Q5_K><<<GRID, 256, 0, stream>>>(__VA_ARGS__); break; \
+        case quant::QuantType::IQ4_NL: KERNEL<quant::QuantType::IQ4_NL><<<GRID, 256, 0, stream>>>(__VA_ARGS__); break; \
+        case quant::QuantType::IQ1_S: KERNEL<quant::QuantType::IQ1_S><<<GRID, 256, 0, stream>>>(__VA_ARGS__); break; \
+        case quant::QuantType::IQ1_M: KERNEL<quant::QuantType::IQ1_M><<<GRID, 256, 0, stream>>>(__VA_ARGS__); break; \
+        case quant::QuantType::IQ2_XXS: KERNEL<quant::QuantType::IQ2_XXS><<<GRID, 256, 0, stream>>>(__VA_ARGS__); break; \
+        case quant::QuantType::IQ2_XS: KERNEL<quant::QuantType::IQ2_XS><<<GRID, 256, 0, stream>>>(__VA_ARGS__); break; \
+        case quant::QuantType::IQ2_S: KERNEL<quant::QuantType::IQ2_S><<<GRID, 256, 0, stream>>>(__VA_ARGS__); break; \
+        case quant::QuantType::Q8_K: KERNEL<quant::QuantType::Q8_K><<<GRID, 256, 0, stream>>>(__VA_ARGS__); break; \
+        default: break;                                                                   \
+    }
+
 __global__ void cpu_dispatch_kernel(uint64_t * request, uint64_t sequence) {
     if (threadIdx.x == 0) {
         *request = sequence;
@@ -1161,7 +1264,7 @@ bool launch_q2_swiglu(const float * gate, const float * up, float * output,
 }
 
 bool launch_gemv(const DeviceTensor & weight, const float * input, float * output,
-                 uint32_t nt, cudaStream_t stream) {
+                 uint32_t nt, cudaStream_t stream, bool specialized) {
     if (weight.data == nullptr || weight.source == nullptr || input == nullptr ||
         output == nullptr || nt == 0 || weight.source->ne[0] <= 0) return false;
     int device = 0;
@@ -1174,9 +1277,15 @@ bool launch_gemv(const DeviceTensor & weight, const float * input, float * outpu
                             static_cast<size_t>(weight.ne[2]) *
                             static_cast<size_t>(weight.ne[3]);
     const size_t grid_size = static_cast<size_t>(nt) * n_output;
-    gemv_kernel<<<static_cast<unsigned int>(grid_size), 256, 0, stream>>>(weight.data, weight.row_bytes, input, output,
-                                          n_input, n_output, nt, traits.block_size,
-                                          traits.block_bytes, type);
+    if (specialized) {
+        DS41_TYPED_DISPATCH(gemv_kernel_typed, static_cast<unsigned int>(grid_size),
+                            weight.data, weight.row_bytes, input, output, n_input, n_output,
+                            nt, traits.block_size, traits.block_bytes)
+    } else {
+        gemv_kernel<<<static_cast<unsigned int>(grid_size), 256, 0, stream>>>(
+            weight.data, weight.row_bytes, input, output, n_input, n_output, nt,
+            traits.block_size, traits.block_bytes, type);
+    }
     return cudaGetLastError() == cudaSuccess;
 }
 
@@ -1190,7 +1299,7 @@ bool launch_quantize_q8_1(const float * input, quant::block_q8_1 * output,
 
 bool launch_gemv_q8_1(const DeviceTensor & weight, const float * input,
                       quant::block_q8_1 * quantized_input, float * output,
-                      uint32_t nt, cudaStream_t stream) {
+                      uint32_t nt, cudaStream_t stream, bool specialized) {
     if (weight.data == nullptr || weight.source == nullptr || input == nullptr ||
         quantized_input == nullptr || output == nullptr || nt == 0 || weight.ne[0] <= 0) return false;
     int device = 0;
@@ -1204,9 +1313,15 @@ bool launch_gemv_q8_1(const DeviceTensor & weight, const float * input,
                             static_cast<size_t>(weight.ne[2]) *
                             static_cast<size_t>(weight.ne[3]);
     const size_t grid_size = static_cast<size_t>(nt) * n_output;
-    gemv_q8_1_kernel<<<static_cast<unsigned int>(grid_size), 256, 0, stream>>>(
-        weight.data, weight.row_bytes, quantized_input, output, n_input, n_output,
-        nt, traits.block_size, traits.block_bytes, type);
+    if (specialized) {
+        DS41_TYPED_DISPATCH(gemv_q8_1_kernel_typed, static_cast<unsigned int>(grid_size),
+                            weight.data, weight.row_bytes, quantized_input, output,
+                            n_input, n_output, nt, traits.block_size, traits.block_bytes)
+    } else {
+        gemv_q8_1_kernel<<<static_cast<unsigned int>(grid_size), 256, 0, stream>>>(
+            weight.data, weight.row_bytes, quantized_input, output, n_input, n_output,
+            nt, traits.block_size, traits.block_bytes, type);
+    }
     return cudaGetLastError() == cudaSuccess;
 }
 
@@ -1220,7 +1335,7 @@ bool launch_quantize_q8_K(const float * input, quant::block_q8_K * output,
 
 bool launch_gemv_q8_K(const DeviceTensor & weight, const float * input,
                       quant::block_q8_K * quantized_input, float * output,
-                      uint32_t nt, cudaStream_t stream) {
+                      uint32_t nt, cudaStream_t stream, bool specialized) {
     if (weight.data == nullptr || weight.source == nullptr || input == nullptr ||
         quantized_input == nullptr || output == nullptr || nt == 0 || weight.ne[0] <= 0) return false;
     int device = 0;
@@ -1233,9 +1348,15 @@ bool launch_gemv_q8_K(const DeviceTensor & weight, const float * input,
                             static_cast<size_t>(weight.ne[2]) *
                             static_cast<size_t>(weight.ne[3]);
     const size_t grid_size = static_cast<size_t>(nt) * n_output;
-    gemv_q8_K_kernel<<<static_cast<unsigned int>(grid_size), 256, 0, stream>>>(
-        weight.data, weight.row_bytes, quantized_input, output, n_input, n_output,
-        nt, traits.block_bytes, type);
+    if (specialized) {
+        DS41_TYPED_DISPATCH(gemv_q8_K_kernel_typed, static_cast<unsigned int>(grid_size),
+                            weight.data, weight.row_bytes, quantized_input, output,
+                            n_input, n_output, nt, traits.block_bytes)
+    } else {
+        gemv_q8_K_kernel<<<static_cast<unsigned int>(grid_size), 256, 0, stream>>>(
+            weight.data, weight.row_bytes, quantized_input, output, n_input, n_output,
+            nt, traits.block_bytes, type);
+    }
     return cudaGetLastError() == cudaSuccess;
 }
 

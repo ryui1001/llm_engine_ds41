@@ -81,6 +81,22 @@
   修正前 logits と `max_abs = 0.0` で一致。
 - SWA Raw KV の FP32 A/B は未実装。内訳と次の手は `docs/v2_log.md` を参照。
 
+### V2-M2b2（2026-12-01）
+
+- 実モデルの量子化型を棚卸し（QKV/WO/OUT=Q6_K、COMP=BF16、
+  SHEXP=Q8_0/Q5_K、MoE=IQ1_S/IQ2_XXS/IQ2_XS/IQ2_S）。
+- `std::getenv` を初期化時キャッシュへ集約し、同一入力の量子化を再利用。
+- 型別テンプレート GEMV を全主要型へ整備。`--unit` で旧汎用カーネルと
+  `max_abs = 0` の一致を確認してから統合。
+- CPU プールの lost-wakeup（mutex 外の pending 更新）を根治し、
+  行チャンク並列を復活。`--eval-seq` 3 回連続でハングなし。
+- 速度: GPU 単体 298.5 → 233.1 ms/tok、Hybrid 740.1 → 321.6 ms/tok。
+  **ハードゲート（25 / 35 / 30 / 10 ms/tok）には未達**。
+- 精度: CE-PPL 2.79023（合格）、KLD 0.02910（ゲート 0.0280 に未達）。
+  なお同環境の修正前 HEAD 自体が KLD 0.03097 である。
+- CPU/GPU オーバーラップ、同期 cudaMemcpy の完全排除、AVX2 整数内積の
+  CPU 移植は未実装。詳細は `docs/v2_log.md` を参照。
+
 ## 5. V2-M3: CED 専用 Prefill と 200K DSV4 KV
 
 - 21〜39 層の中間スキップによる Prefill FLOPs 47.5% 削減

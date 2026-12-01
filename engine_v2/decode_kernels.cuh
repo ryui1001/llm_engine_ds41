@@ -53,17 +53,17 @@ bool launch_derope_heads(const float * input, float * output, uint32_t heads,
 bool launch_q2_swiglu(const float * gate, const float * up, float * output,
                       size_t count, cudaStream_t stream);
 bool launch_gemv(const DeviceTensor & weight, const float * input, float * output,
-                 uint32_t nt, cudaStream_t stream);
+                 uint32_t nt, cudaStream_t stream, bool specialized = false);
 bool launch_quantize_q8_1(const float * input, quant::block_q8_1 * output,
                           size_t n, uint32_t nt, cudaStream_t stream);
 bool launch_gemv_q8_1(const DeviceTensor & weight, const float * input,
                       quant::block_q8_1 * quantized_input, float * output,
-                      uint32_t nt, cudaStream_t stream);
+                      uint32_t nt, cudaStream_t stream, bool specialized = false);
 bool launch_quantize_q8_K(const float * input, quant::block_q8_K * output,
                           size_t n, uint32_t nt, cudaStream_t stream);
 bool launch_gemv_q8_K(const DeviceTensor & weight, const float * input,
                       quant::block_q8_K * quantized_input, float * output,
-                      uint32_t nt, cudaStream_t stream);
+                      uint32_t nt, cudaStream_t stream, bool specialized = false);
 
 bool launch_cpu_dispatch(uint64_t * request_sequence, uint64_t sequence,
                          cudaStream_t stream);

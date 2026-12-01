@@ -359,6 +359,10 @@ struct RankData {
     cudaGraphExec_t output_exec = nullptr;
     cudaStream_t graph_stream = nullptr;
     cudaStream_t active_stream = nullptr;
+    const float * quantized_input_cache = nullptr;
+    size_t quantized_n_cache = 0;
+    uint32_t quantized_nt_cache = 0;
+    uint8_t quantized_kind_cache = 0;
 };
 
 __global__ void repeat_embedding_kernel(const float * embedding, float * inp_l,
@@ -398,6 +402,43 @@ DeviceTensor expert_descriptor(const TensorInfo & source, const ExpertRef & expe
 
 } // namespace
 
+struct RuntimeFlags {
+    bool debug_shapes = false;
+    bool dump_pos = false;
+    bool dump_weight = false;
+    bool dump_nt4 = false;
+    bool force_fp32 = false;
+    bool q8k_all = false;
+    bool q8k_experts = false;
+    bool type_inventory = false;
+    bool inject_enabled = false;
+    int32_t inject_layer = -1;
+    std::string inject_dir;
+    std::string dump_dir;
+
+    static bool present(const char * name) { return std::getenv(name) != nullptr; }
+
+    void load() {
+        debug_shapes = present("V2_DEBUG_SHAPES");
+        dump_pos = present("V2_DUMP_POS");
+        dump_weight = present("V2_DUMP_WEIGHT");
+        dump_nt4 = present("V2_DUMP_NT4");
+        force_fp32 = present("V2_FORCE_GEMV_FP32");
+        q8k_all = present("V2_Q8K_ALL");
+        q8k_experts = present("V2_Q8K_EXPERTS");
+        type_inventory = present("V2_TYPE_INVENTORY");
+        const char * dump = std::getenv("V2_DUMP_DIR");
+        dump_dir = dump != nullptr ? dump : "";
+        const char * layer = std::getenv("V2_INJECT_LAYER");
+        const char * dir = std::getenv("V2_INJECT_DIR");
+        if (layer != nullptr && dir != nullptr) {
+            inject_enabled = true;
+            inject_layer = std::atoi(layer);
+            inject_dir = dir;
+        }
+    }
+};
+
 struct RankProfiler {
     std::vector<cudaEvent_t> events;
     std::vector<uint8_t> sections;
@@ -409,6 +450,7 @@ struct DecodeEngine::Impl {
     const GgufLoader * loader = nullptr;
     const ModelWeights * weights = nullptr;
     DecodeOptions options;
+    RuntimeFlags flags;
     DeepSeek41Metadata metadata;
     Dsv4KvLayout kv_layout;
     std::array<RankData, 2> ranks;
@@ -421,6 +463,7 @@ struct DecodeEngine::Impl {
     std::vector<float> cpu_output;
     std::vector<float> cpu_expert_out;
     std::vector<CpuMoeRequest> cpu_requests;
+    std::vector<float> cpu_activation;
     std::vector<uint32_t> token_history;
     std::vector<int32_t> engram_ids;
     std::vector<float> engram_host_rows;
@@ -464,6 +507,74 @@ struct DecodeEngine::Impl {
         error = message;
     }
 
+    static const char * type_name(uint32_t type) {
+        switch (static_cast<quant::QuantType>(type)) {
+            case quant::QuantType::F32: return "F32";
+            case quant::QuantType::F16: return "F16";
+            case quant::QuantType::BF16: return "BF16";
+            case quant::QuantType::Q8_0: return "Q8_0";
+            case quant::QuantType::Q6_K: return "Q6_K";
+            case quant::QuantType::Q5_K: return "Q5_K";
+            case quant::QuantType::IQ4_NL: return "IQ4_NL";
+            case quant::QuantType::IQ1_S: return "IQ1_S";
+            case quant::QuantType::IQ1_M: return "IQ1_M";
+            case quant::QuantType::IQ2_XS: return "IQ2_XS";
+            case quant::QuantType::IQ2_XXS: return "IQ2_XXS";
+            case quant::QuantType::IQ2_S: return "IQ2_S";
+            case quant::QuantType::Q8_K: return "Q8_K";
+        }
+        return "UNKNOWN";
+    }
+
+    void print_type_inventory() {
+        std::array<std::array<uint32_t, 32>, 6> counts{};
+        const char * groups[] = {"QKV", "COMP", "WO", "SHEXP", "OUT", "MOE"};
+        static const char * fixed_groups[][2] = {
+            {"QKV", "attn_q_a.weight"}, {"QKV", "attn_q_b.weight"},
+            {"QKV", "attn_kv.weight"}, {"COMP", "attn_compressor_kv.weight"},
+            {"COMP", "attn_compressor_gate.weight"}, {"COMP", "indexer.attn_k.weight"},
+            {"COMP", "indexer.attn_q_b.weight"}, {"COMP", "indexer.proj.weight"},
+            {"WO", "attn_output_a.weight"}, {"WO", "attn_output_b.weight"},
+            {"SHEXP", "ffn_gate_shexp.weight"}, {"SHEXP", "ffn_up_shexp.weight"},
+            {"SHEXP", "ffn_down_shexp.weight"},
+        };
+        const auto add = [&](const char * group, uint32_t type) {
+            for (uint32_t g = 0; g < 6; ++g) {
+                if (std::strcmp(groups[g], group) == 0 && type < 32) {
+                    ++counts[g][type];
+                    return;
+                }
+            }
+        };
+        for (uint32_t layer = 0; layer < 40; ++layer) {
+            for (uint32_t rank = 0; rank < 2; ++rank) {
+                for (const auto & entry : fixed_groups) {
+                    const auto * tensor = weights->fixed_tensor(layer, rank, entry[1]);
+                    if (tensor != nullptr && tensor->source != nullptr) add(entry[0], tensor->source->type);
+                }
+            }
+            const std::string prefix = "blk." + std::to_string(layer) + ".";
+            for (const char * suffix : {"ffn_gate_exps.weight", "ffn_up_exps.weight",
+                                        "ffn_down_exps.weight"}) {
+                const auto * info = loader->find_tensor(prefix + suffix);
+                if (info != nullptr) add("MOE", info->type);
+            }
+        }
+        for (uint32_t rank = 0; rank < 2; ++rank) {
+            const auto * out = weights->global_tensor(rank, "output.weight");
+            if (out != nullptr && out->source != nullptr) add("OUT", out->source->type);
+        }
+        std::fprintf(stderr, "[type-inventory] layer=40 group:type=count\n");
+        for (uint32_t g = 0; g < 6; ++g) {
+            for (uint32_t type = 0; type < 32; ++type) {
+                if (counts[g][type] != 0) {
+                    std::fprintf(stderr, "[type-inventory] %s:%s=%u\n",
+                                 groups[g], type_name(type), counts[g][type]);
+                }
+            }
+        }
+    }
+
     void mark(RankData & data, ProfileSection section) {
         if (!profiling) return;
         auto & profiler = profilers[data.rank];
@@ -503,6 +614,7 @@ struct DecodeEngine::Impl {
         loader = &loader_value;
         weights = &weights_value;
         options = options_value;
+        flags.load();
         error.clear();
         if (options.max_seq_len == 0 || options.max_seq_len > 204800 ||
             options.cpu_threads == 0 || options.cpu_threads > 64) {
@@ -549,7 +661,7 @@ struct DecodeEngine::Impl {
                 return false;
             }
             local_vocab[rank] = static_cast<size_t>(output->ne[1]);
-            if (std::getenv("V2_DEBUG_SHAPES") != nullptr && rank == 0) {
+            if (flags.debug_shapes && rank == 0) {
                 const auto * out_b = weights_value.fixed_tensor(0, rank, "attn_output_b.weight");
                 const auto print_ne = [](const char * tag, const DeviceTensor * t) {
                     if (t == nullptr) { std::fprintf(stderr, "[shape] %s null\n", tag); return; }
@@ -654,6 +766,8 @@ struct DecodeEngine::Impl {
         cpu_output.assign(8 * kEmbedding, 0.0f);
         cpu_expert_out.assign(8 * 6 * kEmbedding, 0.0f);
         cpu_requests.reserve(8 * 6);
+        cpu_activation.resize(8 * 6 * kExpertFfn);
+        if (flags.type_inventory) print_type_inventory();
         initialized = true;
         if (options.enable_cpu_moe && !cpu_pool.start(options.cpu_threads)) {
             error = "CPU MoE pool start failed";
@@ -670,28 +784,24 @@ struct DecodeEngine::Impl {
     }
 
     void dump_host_debug(const std::string & name, const void * host, size_t bytes) {
-        const char * directory = std::getenv("V2_DUMP_DIR");
-        if (directory == nullptr) return;
-        std::filesystem::create_directories(directory);
+        if (flags.dump_dir.empty()) return;
+        std::filesystem::create_directories(flags.dump_dir);
         const std::string file =
-            (std::getenv("V2_DUMP_POS") != nullptr ? "p" + std::to_string(dump_position) + "-" : "") +
-            name + ".bin";
-        std::ofstream stream(std::filesystem::path(directory) / file, std::ios::binary);
+            (flags.dump_pos ? "p" + std::to_string(dump_position) + "-" : "") + name + ".bin";
+        std::ofstream stream(std::filesystem::path(flags.dump_dir) / file, std::ios::binary);
         stream.write(reinterpret_cast<const char *>(host), static_cast<std::streamsize>(bytes));
     }
 
     void dump_debug(const std::string & name, const float * device, size_t count) {
-        const char * directory = std::getenv("V2_DUMP_DIR");
-        if (directory == nullptr) return;
+        if (flags.dump_dir.empty()) return;
         const size_t dump_count = dump_all_tokens ? dump_nt * count : count;
         cudaDeviceSynchronize();
         std::vector<float> values(dump_count);
         cudaMemcpy(values.data(), device, dump_count * sizeof(float), cudaMemcpyDeviceToHost);
-        std::filesystem::create_directories(directory);
-        std::ofstream stream(std::filesystem::path(directory) /
-                             ((std::getenv("V2_DUMP_POS") != nullptr
-                                   ? "p" + std::to_string(dump_position) + "-"
-                                   : std::string()) + name + ".bin"),
+        std::filesystem::create_directories(flags.dump_dir);
+        std::ofstream stream(std::filesystem::path(flags.dump_dir) /
+                             ((flags.dump_pos ? "p" + std::to_string(dump_position) + "-"
+                                              : std::string()) + name + ".bin"),
                              std::ios::binary);
         stream.write(reinterpret_cast<const char *>(values.data()),
                      static_cast<std::streamsize>(values.size() * sizeof(float)));
@@ -758,9 +868,8 @@ struct DecodeEngine::Impl {
               uint32_t nt, RankData & data) {
         const auto type = static_cast<quant::QuantType>(weight.source->type);
         if (type == quant::QuantType::F32 || type == quant::QuantType::F16 ||
-            type == quant::QuantType::BF16 ||
-            std::getenv("V2_FORCE_GEMV_FP32") != nullptr) {
-            return launch_gemv(weight, input, output, nt, data.active_stream);
+            type == quant::QuantType::BF16 || flags.force_fp32) {
+            return launch_gemv(weight, input, output, nt, data.active_stream, true);
         }
         const size_t n = static_cast<size_t>(weight.ne[0]);
         const auto traits = quant::traits(type);
@@ -770,22 +879,31 @@ struct DecodeEngine::Impl {
                                  type == quant::QuantType::IQ2_XS ||
                                  type == quant::QuantType::IQ2_S;
         const bool use_q8_k = traits.block_size == 256 &&
-            (std::getenv("V2_Q8K_ALL") != nullptr ||
-             (std::getenv("V2_Q8K_EXPERTS") != nullptr && expert_type));
-        if (use_q8_k) {
-            return launch_quantize_q8_K(input, data.workspace.q8_k_input, n, nt, data.active_stream) &&
-                   launch_gemv_q8_K(weight, input, data.workspace.q8_k_input, output, nt,
-                                    data.active_stream);
+            (flags.q8k_all || (flags.q8k_experts && expert_type));
+        const uint8_t kind = use_q8_k ? 1 : 2;
+        if (data.quantized_input_cache != input || data.quantized_n_cache != n ||
+            data.quantized_nt_cache != nt || data.quantized_kind_cache != kind) {
+            const bool ok = use_q8_k
+                ? launch_quantize_q8_K(input, data.workspace.q8_k_input, n, nt, data.active_stream)
+                : launch_quantize_q8_1(input, data.workspace.q8_input, n, nt, data.active_stream);
+            if (!ok) return false;
+            data.quantized_input_cache = input;
+            data.quantized_n_cache = n;
+            data.quantized_nt_cache = nt;
+            data.quantized_kind_cache = kind;
         }
-        return launch_quantize_q8_1(input, data.workspace.q8_input, n, nt, data.active_stream) &&
-               launch_gemv_q8_1(weight, input, data.workspace.q8_input, output, nt,
-                                data.active_stream);
+        return use_q8_k
+            ? launch_gemv_q8_K(weight, input, data.workspace.q8_k_input, output, nt,
+                               data.active_stream, true)
+            : launch_gemv_q8_1(weight, input, data.workspace.q8_input, output, nt,
+                               data.active_stream, true);
     }
 
     bool run_layer(uint32_t layer, uint32_t rank, uint32_t nt, uint32_t position) {
         auto & data = ranks[rank];
         auto & ws = data.workspace;
         data.layer = layer;
+        data.quantized_input_cache = nullptr;
         cudaSetDevice(data.rank);
         const auto layer_prefix = "blk." + std::to_string(layer) + ".";
         const bool compressed_rope = metadata.compress_ratios[layer] != 0;
@@ -797,13 +915,11 @@ struct DecodeEngine::Impl {
         const uint32_t input_buffer = layer & 1u;
         const uint32_t output_buffer = 1u - input_buffer;
         if (nt == 1) {
-            const char * inject_layer = std::getenv("V2_INJECT_LAYER");
-            const char * inject_dir = std::getenv("V2_INJECT_DIR");
-            if (inject_layer != nullptr && inject_dir != nullptr &&
-                static_cast<uint32_t>(std::atoi(inject_layer)) == layer) {
+            if (flags.inject_enabled && flags.inject_layer >= 0 &&
+                static_cast<uint32_t>(flags.inject_layer) == layer) {
                 const auto read_dump = [&](const std::string & name, float * destination,
                                            size_t count) -> bool {
-                    std::ifstream input(std::filesystem::path(inject_dir) / (name + ".bin"),
+                    std::ifstream input(std::filesystem::path(flags.inject_dir) / (name + ".bin"),
                                         std::ios::binary);
                     if (!input) return false;
                     input.seekg(20);
@@ -1180,10 +1296,6 @@ struct DecodeEngine::Impl {
         const TensorInfo * gate_info = loader->find_tensor(layer_prefix + "ffn_gate_exps.weight");
         const TensorInfo * up_info = loader->find_tensor(layer_prefix + "ffn_up_exps.weight");
         const TensorInfo * down_info = loader->find_tensor(layer_prefix + "ffn_down_exps.weight");
-        if (rank == 0 && layer == 0 && std::getenv("V2_EXPERT_TYPE_TRACE") != nullptr) {
-            std::fprintf(stderr, "[expert-type] gate=%u up=%u down=%u\n", gate_info->type,
-                         up_info->type, down_info->type);
-        }
         if (!gate_info || !up_info || !down_info) return false;
         data.stage = "GPU experts";
         std::vector<uint8_t> seen(384, 0);
@@ -1230,7 +1342,7 @@ struct DecodeEngine::Impl {
         const auto * shared_gate = get("ffn_gate_shexp.weight");
         const auto * shared_up = get("ffn_up_shexp.weight");
         const auto * shared_down = get("ffn_down_shexp.weight");
-        if (nt == 1 && layer == 0 && std::getenv("V2_DUMP_WEIGHT") != nullptr) {
+        if (nt == 1 && layer == 0 && flags.dump_weight) {
             dump_debug("shared_gate_w-" + std::to_string(rank),
                        reinterpret_cast<const float *>(shared_gate->data),
                        static_cast<size_t>(shared_gate->row_bytes) * 2 / sizeof(float));
@@ -1261,9 +1373,6 @@ struct DecodeEngine::Impl {
                                         kEmbedding, nt, data.stream)) return false;
         mark(data, ProfileSection::MOE_CPU);
         data.stage = "CPU MoE";
-        if (rank == 0 && options.enable_cpu_moe && std::getenv("V2_CPU_TRACE") != nullptr) {
-            std::fprintf(stderr, "[cpu-trace] layer=%u nt=%u enter\n", layer, nt);
-        }
         if (rank == 0 && options.enable_cpu_moe) {
             cpu_hidden.resize(nt * kEmbedding);
             cudaMemcpyAsync(cpu_hidden.data(), ws.cur, cpu_hidden.size() * sizeof(float),
@@ -1292,6 +1401,7 @@ struct DecodeEngine::Impl {
                     request.down_type = static_cast<quant::QuantType>(down_info->type);
                     request.input = cpu_input_q8.data() + token * 20;
                     request.input_blocks = 20;
+                    request.activation = cpu_activation.data() + (token * 6 + k) * kExpertFfn;
                     request.mid_blocks = 9;
                     request.gate_rows = kExpertFfn;
                     request.down_rows = kEmbedding;
@@ -1303,14 +1413,28 @@ struct DecodeEngine::Impl {
                     cpu_requests.push_back(request);
                 }
             }
-            // 1 リクエスト = 1 エキスパート。決定性とアイドル安定性を優先し、
-            // 複数フェーズに分割しない（分割版は実行間でデッドロックした）。
-            for (const auto & request : cpu_requests) cpu_pool.submit(request);
+            // 行チャンク並列（gate/up -> down の 2 フェーズ）。
+            constexpr size_t kGateChunkRows = 256;
+            constexpr size_t kDownChunkRows = 512;
+            const auto submit_chunks = [&](uint8_t phase, size_t total_rows, size_t chunk_rows) {
+                for (const auto & base : cpu_requests) {
+                    for (size_t begin = 0; begin < total_rows; begin += chunk_rows) {
+                        CpuMoeRequest request = base;
+                        request.phase = phase;
+                        request.row_begin = begin;
+                        request.row_end = std::min(begin + chunk_rows, total_rows);
+                        cpu_pool.submit(request);
+                    }
+                }
+            };
+            submit_chunks(0, kExpertFfn, kGateChunkRows);
+            bool cpu_ok = cpu_pool.wait_idle();
+            submit_chunks(1, kEmbedding, kDownChunkRows);
             const uint64_t sequence = ++mailbox_sequence;
             if (!launch_cpu_dispatch(request_sequence, sequence, data.stream) ||
                 !launch_cpu_combine(done_sequence, sequence, ws.timeout_flag, 5000000000ULL,
                                     data.stream)) return false;
-            const bool cpu_ok = cpu_pool.wait_idle();
+            cpu_ok = cpu_pool.wait_idle() && cpu_ok;
             *done_sequence = sequence;
             if (!cpu_ok) {
                 set_error("CPU MoE timeout");
@@ -1370,6 +1494,7 @@ struct DecodeEngine::Impl {
         for (uint32_t layer = 0; layer < 40; ++layer) {
             if (!run_layer(layer, rank, nt, position)) return false;
         }
+        data.quantized_input_cache = nullptr;
         mark(data, ProfileSection::OUT);
         data.stage = "output head";
         const uint32_t final_buffer = 1u - (39u & 1u);
@@ -1428,7 +1553,7 @@ struct DecodeEngine::Impl {
         const uint32_t nt = static_cast<uint32_t>(tokens.size());
         dump_position = position;
         dump_nt = nt;
-        dump_all_tokens = std::getenv("V2_DUMP_NT4") != nullptr;
+        dump_all_tokens = flags.dump_nt4;
         std::vector<int64_t> positions(nt);
         for (uint32_t i = 0; i < nt; ++i) positions[i] = static_cast<int64_t>(position + i);
         if (!prepare_engram(tokens)) return false;

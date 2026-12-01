@@ -49,6 +49,10 @@ struct CpuMoeRequest {
     quant::QuantType down_type = quant::QuantType::IQ1_S;
     const quant::block_q8_K * input = nullptr;
     size_t input_blocks = 0;
+    float * activation = nullptr;
+    size_t row_begin = 0;
+    size_t row_end = 0;
+    uint8_t phase = 0;
     quant::block_q8_K * mid = nullptr;
     size_t mid_blocks = 0;
     size_t gate_rows = 0;

@@ -347,10 +347,19 @@ struct CpuMoePool::Impl {
             failed = true;
             return;
         }
-        std::vector<float> activation(request.gate_rows);
+        const bool chunked = request.row_end != 0;
+        std::vector<float> local_activation;
+        float * activation = request.activation;
+        if (activation == nullptr) {
+            local_activation.resize(request.gate_rows);
+            activation = local_activation.data();
+        }
+        const size_t rows = request.phase == 0 ? request.gate_rows : request.down_rows;
+        const size_t begin = std::min(request.row_begin, rows);
+        const size_t end = request.row_end == 0 ? rows : std::min(request.row_end, rows);
         const size_t gate_stride = request.input_blocks * quant::block_bytes(request.gate_type);
         const size_t up_stride = request.input_blocks * quant::block_bytes(request.up_type);
-        for (size_t row = 0; row < request.gate_rows; ++row) {
+        for (size_t row = (!chunked || request.phase == 0) ? begin : end; row < end; ++row) {
             const float gate = dot_by_type(request.gate_type, request.gate + row * gate_stride,
                                            request.input, request.input_blocks);
             const float up = dot_by_type(request.up_type, request.up + row * up_stride,
@@ -359,9 +368,13 @@ struct CpuMoePool::Impl {
             const float clamped_up = std::max(-10.0f, std::min(10.0f, up));
             activation[row] = clamped_gate / (1.0f + std::exp(-clamped_gate)) * clamped_up;
         }
-        quantize_q8_k(activation.data(), request.mid, request.mid_blocks);
+        if (chunked && request.phase == 0) return;
+        quantize_q8_k(activation, request.mid, request.mid_blocks);
         const size_t down_stride = request.mid_blocks * quant::block_bytes(request.down_type);
-        for (size_t row = 0; row < request.down_rows; ++row) {
+        const size_t down_begin = chunked ? std::min(request.row_begin, request.down_rows) : 0;
+        const size_t down_end = chunked ? std::min(request.row_end, request.down_rows)
+                                        : request.down_rows;
+        for (size_t row = down_begin; row < down_end; ++row) {
             const float value = dot_by_type(request.down_type, request.down + row * down_stride,
                                             request.mid, request.mid_blocks);
             request.output[row] = request.weight * value;
@@ -386,7 +399,12 @@ struct CpuMoePool::Impl {
                 queue.pop_front();
             }
             process(request);
-            pending.fetch_sub(1, std::memory_order_release);
+            // 完了カウントの更新と通知を同じ mutex 下で行う。
+            // ロック外での更新では待機側の予測評価と競合し通知を取りこぼせる。
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                pending.fetch_sub(1, std::memory_order_acq_rel);
+            }
             done_cv.notify_all();
         }
     }
