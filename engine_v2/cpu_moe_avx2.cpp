@@ -3,6 +3,7 @@
 #include <immintrin.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -22,30 +23,151 @@ float half_to_float(uint16_t bits) {
     return _cvtsh_ss(bits);
 }
 
-DS41_AVX2 __m128i signed_grid(uint64_t grid_value, uint8_t signs) {
-    const __m128i grid = _mm_cvtsi64_si128(static_cast<long long>(grid_value));
-    const __m128i masks = _mm_loadl_epi64(
-        reinterpret_cast<const __m128i *>(quant::kmask_iq2xs));
-    const __m128i sign_bits = _mm_set1_epi8(static_cast<char>(signs));
-    const __m128i sign_mask = _mm_cmpeq_epi8(_mm_and_si128(sign_bits, masks), masks);
-    return _mm_sub_epi8(_mm_xor_si128(grid, sign_mask), sign_mask);
+// 符号付き int8 同士の積和。iq1s_grid は -1/0/1 を取るため、maddubs の
+// 非符号オペランドを |x|、符号付きオペランドを x の符号で反転した y にする。
+DS41_AVX2 inline __m256i mul_add_epi8(const __m256i x, const __m256i y) {
+    const __m256i ax = _mm256_sign_epi8(x, x);
+    const __m256i sy = _mm256_sign_epi8(y, x);
+    return _mm256_maddubs_epi16(ax, sy);
 }
 
-DS41_AVX2 void dequant_iq1_s(const quant::block_iq1_s & block, float * output) {
-    const float d = half_to_float(block.d);
-    for (size_t ib = 0; ib < 8; ++ib) {
-        const uint16_t qh = block.qh[ib];
-        const int scale = 2 * ((qh >> 12) & 7) + 1;
-        const float delta = (qh & 0x8000) ? -quant::kIq1Delta : quant::kIq1Delta;
-        for (size_t l = 0; l < 4; ++l) {
-            const uint32_t index = block.qs[4 * ib + l] | (((qh >> (3 * l)) & 7u) << 8);
-            const __m128i packed = _mm_cvtsi64_si128(static_cast<long long>(quant::iq1s_grid[index]));
-            const __m256 values = _mm256_add_ps(
-                _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(packed)), _mm256_set1_ps(delta));
-            _mm256_storeu_ps(output + ib * 32 + l * 8,
-                             _mm256_mul_ps(values, _mm256_set1_ps(d * scale)));
-        }
+DS41_AVX2 inline float hsum_float_8(__m256 value) {
+    __m128 sum = _mm_add_ps(_mm256_castps256_ps128(value),
+                            _mm256_extractf128_ps(value, 1));
+    sum = _mm_add_ps(sum, _mm_movehl_ps(sum, sum));
+    sum = _mm_add_ss(sum, _mm_movehdup_ps(sum));
+    return _mm_cvtss_f32(sum);
+}
+
+// 1 バイトの符号ビット列を 8 バイトの +1/-1 パターンへ展開する。
+inline constexpr uint64_t expand_iq2_signs(uint8_t signs) {
+    uint64_t pattern = 0;
+    for (int i = 0; i < 8; ++i) {
+        const uint64_t byte = ((signs >> i) & 1u) ? 0xffu : 0x01u;
+        pattern |= byte << (8 * i);
     }
+    return pattern;
+}
+
+// IQ2_XXS/XS は 7bit の符号添字を ksigns_iq2xs で引く。
+inline constexpr std::array<uint64_t, 128> make_iq2_sign_table() {
+    std::array<uint64_t, 128> table{};
+    for (int i = 0; i < 128; ++i) {
+        table[i] = expand_iq2_signs(quant::ksigns_iq2xs[i]);
+    }
+    return table;
+}
+
+// IQ2_S は生の 8bit 符号バイトをそのまま使う。
+inline constexpr std::array<uint64_t, 256> make_iq2_sign_table8() {
+    std::array<uint64_t, 256> table{};
+    for (int i = 0; i < 256; ++i) {
+        table[i] = expand_iq2_signs(static_cast<uint8_t>(i));
+    }
+    return table;
+}
+
+constexpr std::array<uint64_t, 128> kIq2SignTable = make_iq2_sign_table();
+constexpr std::array<uint64_t, 256> kIq2SignTable8 = make_iq2_sign_table8();
+
+DS41_AVX2 void dot_iq1_s_kernel(const quant::block_iq1_s * x, const quant::block_q8_K * y,
+                                size_t nb, float * result) {
+    const __m256i mone8 = _mm256_set1_epi8(1);
+    __m256 accum = _mm256_setzero_ps();
+    __m256 accum_delta = _mm256_setzero_ps();
+    for (size_t i = 0; i < nb; ++i) {
+        const int8_t * q8 = y[i].qs;
+        const uint8_t * qs = x[i].qs;
+        const uint16_t * qh = x[i].qh;
+        __m256i sumi = _mm256_setzero_si256();
+        __m256i sumi_delta = _mm256_setzero_si256();
+        for (size_t ib = 0; ib < 8; ++ib) {
+            const uint16_t h = qh[ib];
+            const __m256i q1b = _mm256_set_epi64x(
+                static_cast<long long>(quant::iq1s_grid[qs[4 * ib + 3] | ((h >> 1) & 0x700)]),
+                static_cast<long long>(quant::iq1s_grid[qs[4 * ib + 2] | ((h << 2) & 0x700)]),
+                static_cast<long long>(quant::iq1s_grid[qs[4 * ib + 1] | ((h << 5) & 0x700)]),
+                static_cast<long long>(quant::iq1s_grid[qs[4 * ib + 0] | ((h << 8) & 0x700)]));
+            const __m256i q8b = _mm256_loadu_si256(
+                reinterpret_cast<const __m256i *>(q8 + 32 * ib));
+            const int16_t scale = static_cast<int16_t>(2 * ((h >> 12) & 7) + 1);
+            sumi = _mm256_add_epi32(sumi, _mm256_madd_epi16(
+                mul_add_epi8(q1b, q8b), _mm256_set1_epi16(scale)));
+            const int16_t delta_scale = (h & 0x8000)
+                ? static_cast<int16_t>(-scale) : scale;
+            sumi_delta = _mm256_add_epi32(sumi_delta, _mm256_madd_epi16(
+                _mm256_maddubs_epi16(mone8, q8b), _mm256_set1_epi16(delta_scale)));
+        }
+        const float d = y[i].d * half_to_float(x[i].d);
+        accum = _mm256_fmadd_ps(_mm256_set1_ps(d), _mm256_cvtepi32_ps(sumi), accum);
+        accum_delta = _mm256_fmadd_ps(_mm256_set1_ps(d),
+                                      _mm256_cvtepi32_ps(sumi_delta), accum_delta);
+    }
+    *result = hsum_float_8(accum) + quant::kIq1Delta * hsum_float_8(accum_delta);
+}
+
+DS41_AVX2 void dot_iq1_s_dual_kernel(const quant::block_iq1_s * gate,
+                                     const quant::block_iq1_s * up,
+                                     const quant::block_q8_K * y, size_t nb,
+                                     float * gate_out, float * up_out) {
+    const __m256i mone8 = _mm256_set1_epi8(1);
+    __m256 accum_gate = _mm256_setzero_ps();
+    __m256 accum_up = _mm256_setzero_ps();
+    __m256 accum_gate_delta = _mm256_setzero_ps();
+    __m256 accum_up_delta = _mm256_setzero_ps();
+    for (size_t i = 0; i < nb; ++i) {
+        const int8_t * q8 = y[i].qs;
+        __m256i sumi_gate = _mm256_setzero_si256();
+        __m256i sumi_up = _mm256_setzero_si256();
+        __m256i sumi_gate_delta = _mm256_setzero_si256();
+        __m256i sumi_up_delta = _mm256_setzero_si256();
+        for (size_t ib = 0; ib < 8; ++ib) {
+            const uint16_t hg = gate[i].qh[ib];
+            const uint16_t hu = up[i].qh[ib];
+            const __m256i q8b = _mm256_loadu_si256(
+                reinterpret_cast<const __m256i *>(q8 + 32 * ib));
+            const __m256i q8sum = _mm256_maddubs_epi16(mone8, q8b);
+            const __m256i grid_gate = _mm256_set_epi64x(
+                static_cast<long long>(quant::iq1s_grid[gate[i].qs[4 * ib + 3] | ((hg >> 1) & 0x700)]),
+                static_cast<long long>(quant::iq1s_grid[gate[i].qs[4 * ib + 2] | ((hg << 2) & 0x700)]),
+                static_cast<long long>(quant::iq1s_grid[gate[i].qs[4 * ib + 1] | ((hg << 5) & 0x700)]),
+                static_cast<long long>(quant::iq1s_grid[gate[i].qs[4 * ib + 0] | ((hg << 8) & 0x700)]));
+            const __m256i grid_up = _mm256_set_epi64x(
+                static_cast<long long>(quant::iq1s_grid[up[i].qs[4 * ib + 3] | ((hu >> 1) & 0x700)]),
+                static_cast<long long>(quant::iq1s_grid[up[i].qs[4 * ib + 2] | ((hu << 2) & 0x700)]),
+                static_cast<long long>(quant::iq1s_grid[up[i].qs[4 * ib + 1] | ((hu << 5) & 0x700)]),
+                static_cast<long long>(quant::iq1s_grid[up[i].qs[4 * ib + 0] | ((hu << 8) & 0x700)]));
+            const int16_t scale_gate = static_cast<int16_t>(2 * ((hg >> 12) & 7) + 1);
+            const int16_t scale_up = static_cast<int16_t>(2 * ((hu >> 12) & 7) + 1);
+            sumi_gate = _mm256_add_epi32(sumi_gate, _mm256_madd_epi16(
+                mul_add_epi8(grid_gate, q8b), _mm256_set1_epi16(scale_gate)));
+            sumi_up = _mm256_add_epi32(sumi_up, _mm256_madd_epi16(
+                mul_add_epi8(grid_up, q8b), _mm256_set1_epi16(scale_up)));
+            const int16_t delta_gate = (hg & 0x8000)
+                ? static_cast<int16_t>(-scale_gate) : scale_gate;
+            const int16_t delta_up = (hu & 0x8000)
+                ? static_cast<int16_t>(-scale_up) : scale_up;
+            sumi_gate_delta = _mm256_add_epi32(sumi_gate_delta,
+                _mm256_madd_epi16(q8sum, _mm256_set1_epi16(delta_gate)));
+            sumi_up_delta = _mm256_add_epi32(sumi_up_delta,
+                _mm256_madd_epi16(q8sum, _mm256_set1_epi16(delta_up)));
+        }
+        const float d = y[i].d;
+        const float d_gate = d * half_to_float(gate[i].d);
+        const float d_up = d * half_to_float(up[i].d);
+        accum_gate = _mm256_fmadd_ps(_mm256_set1_ps(d_gate),
+                                     _mm256_cvtepi32_ps(sumi_gate), accum_gate);
+        accum_up = _mm256_fmadd_ps(_mm256_set1_ps(d_up),
+                                   _mm256_cvtepi32_ps(sumi_up), accum_up);
+        accum_gate_delta = _mm256_fmadd_ps(_mm256_set1_ps(d_gate),
+                                           _mm256_cvtepi32_ps(sumi_gate_delta),
+                                           accum_gate_delta);
+        accum_up_delta = _mm256_fmadd_ps(_mm256_set1_ps(d_up),
+                                         _mm256_cvtepi32_ps(sumi_up_delta),
+                                         accum_up_delta);
+    }
+    *gate_out = hsum_float_8(accum_gate) + quant::kIq1Delta * hsum_float_8(accum_gate_delta);
+    *up_out = hsum_float_8(accum_up) + quant::kIq1Delta * hsum_float_8(accum_up_delta);
 }
 
 DS41_AVX2 void dequant_iq1_m(const quant::block_iq1_m & block, float * output) {
@@ -70,57 +192,109 @@ DS41_AVX2 void dequant_iq1_m(const quant::block_iq1_m & block, float * output) {
     }
 }
 
-DS41_AVX2 void dequant_iq2_xxs(const quant::block_iq2_xxs & block, float * output) {
-    const float d = half_to_float(block.d);
-    for (size_t ib = 0; ib < 8; ++ib) {
-        const uint32_t high = static_cast<uint32_t>(block.qs[4 * ib + 2]) |
-                              (static_cast<uint32_t>(block.qs[4 * ib + 3]) << 16);
-        const float db = d * (0.5f + (high >> 28)) * 0.25f;
-        for (size_t l = 0; l < 4; ++l) {
-            const uint8_t grid_index = static_cast<uint8_t>(block.qs[4 * ib + l / 2] >>
-                                                            (8 * (l % 2)));
-            const uint8_t signs = quant::ksigns_iq2xs[(high >> (7 * l)) & 127];
-            const __m256 values = _mm256_cvtepi32_ps(
-                _mm256_cvtepi8_epi32(signed_grid(quant::iq2xxs_grid[grid_index], signs)));
-            _mm256_storeu_ps(output + ib * 32 + l * 8,
-                             _mm256_mul_ps(values, _mm256_set1_ps(db)));
+DS41_AVX2 void dot_iq2_xxs_kernel(const quant::block_iq2_xxs * x,
+                                  const quant::block_q8_K * y, size_t nb, float * result) {
+    __m256 accum = _mm256_setzero_ps();
+    for (size_t i = 0; i < nb; ++i) {
+        const int8_t * q8 = y[i].qs;
+        __m256i sumi = _mm256_setzero_si256();
+        for (size_t ib = 0; ib < 8; ++ib) {
+            const uint16_t lo = x[i].qs[4 * ib + 0];
+            const uint16_t hi = x[i].qs[4 * ib + 1];
+            const uint32_t high = static_cast<uint32_t>(x[i].qs[4 * ib + 2]) |
+                                  (static_cast<uint32_t>(x[i].qs[4 * ib + 3]) << 16);
+            const __m256i grid = _mm256_set_epi64x(
+                static_cast<long long>(quant::iq2xxs_grid[hi >> 8]),
+                static_cast<long long>(quant::iq2xxs_grid[hi & 0xff]),
+                static_cast<long long>(quant::iq2xxs_grid[lo >> 8]),
+                static_cast<long long>(quant::iq2xxs_grid[lo & 0xff]));
+            const __m256i signs = _mm256_set_epi64x(
+                static_cast<long long>(kIq2SignTable[(high >> 21) & 127]),
+                static_cast<long long>(kIq2SignTable[(high >> 14) & 127]),
+                static_cast<long long>(kIq2SignTable[(high >> 7) & 127]),
+                static_cast<long long>(kIq2SignTable[high & 127]));
+            const __m256i q8b = _mm256_loadu_si256(
+                reinterpret_cast<const __m256i *>(q8 + 32 * ib));
+            const int16_t scale = static_cast<int16_t>(2 * (high >> 28) + 1);
+            sumi = _mm256_add_epi32(sumi, _mm256_madd_epi16(
+                _mm256_maddubs_epi16(grid, _mm256_sign_epi8(q8b, signs)),
+                _mm256_set1_epi16(scale)));
         }
+        const float d = y[i].d * half_to_float(x[i].d);
+        accum = _mm256_fmadd_ps(_mm256_set1_ps(d), _mm256_cvtepi32_ps(sumi), accum);
     }
+    *result = 0.125f * hsum_float_8(accum);
 }
 
-DS41_AVX2 void dequant_iq2_xs(const quant::block_iq2_xs & block, float * output) {
-    const float d = half_to_float(block.d);
-    for (size_t ib = 0; ib < 8; ++ib) {
-        const float db0 = d * (0.5f + (block.scales[ib] & 0xf)) * 0.25f;
-        const float db1 = d * (0.5f + (block.scales[ib] >> 4)) * 0.25f;
-        for (size_t l = 0; l < 4; ++l) {
-            const uint16_t packed = block.qs[4 * ib + l];
-            const uint8_t signs = quant::ksigns_iq2xs[packed >> 9];
-            const __m256 values = _mm256_cvtepi32_ps(
-                _mm256_cvtepi8_epi32(signed_grid(quant::iq2xs_grid[packed & 511], signs)));
-            _mm256_storeu_ps(output + ib * 32 + l * 8,
-                             _mm256_mul_ps(values, _mm256_set1_ps(l < 2 ? db0 : db1)));
+DS41_AVX2 void dot_iq2_xs_kernel(const quant::block_iq2_xs * x,
+                                 const quant::block_q8_K * y, size_t nb, float * result) {
+    __m256 accum = _mm256_setzero_ps();
+    for (size_t i = 0; i < nb; ++i) {
+        const int8_t * q8 = y[i].qs;
+        __m256i sumi = _mm256_setzero_si256();
+        for (size_t ib = 0; ib < 8; ++ib) {
+            const uint16_t p0 = x[i].qs[4 * ib + 0];
+            const uint16_t p1 = x[i].qs[4 * ib + 1];
+            const uint16_t p2 = x[i].qs[4 * ib + 2];
+            const uint16_t p3 = x[i].qs[4 * ib + 3];
+            const __m256i grid = _mm256_set_epi64x(
+                static_cast<long long>(quant::iq2xs_grid[p3 & 511]),
+                static_cast<long long>(quant::iq2xs_grid[p2 & 511]),
+                static_cast<long long>(quant::iq2xs_grid[p1 & 511]),
+                static_cast<long long>(quant::iq2xs_grid[p0 & 511]));
+            const __m256i signs = _mm256_set_epi64x(
+                static_cast<long long>(kIq2SignTable[p3 >> 9]),
+                static_cast<long long>(kIq2SignTable[p2 >> 9]),
+                static_cast<long long>(kIq2SignTable[p1 >> 9]),
+                static_cast<long long>(kIq2SignTable[p0 >> 9]));
+            const __m256i q8b = _mm256_loadu_si256(
+                reinterpret_cast<const __m256i *>(q8 + 32 * ib));
+            const uint8_t sc = x[i].scales[ib];
+            const __m256i scale = _mm256_set_m128i(
+                _mm_set1_epi16(static_cast<int16_t>(2 * (sc >> 4) + 1)),
+                _mm_set1_epi16(static_cast<int16_t>(2 * (sc & 0xf) + 1)));
+            sumi = _mm256_add_epi32(sumi, _mm256_madd_epi16(
+                _mm256_maddubs_epi16(grid, _mm256_sign_epi8(q8b, signs)), scale));
         }
+        const float d = y[i].d * half_to_float(x[i].d);
+        accum = _mm256_fmadd_ps(_mm256_set1_ps(d), _mm256_cvtepi32_ps(sumi), accum);
     }
+    *result = 0.125f * hsum_float_8(accum);
 }
 
-DS41_AVX2 void dequant_iq2_s(const quant::block_iq2_s & block, float * output) {
-    const float d = half_to_float(block.d);
-    const uint8_t * qs = block.qs;
-    const uint8_t * signs = block.qs + 32;
-    for (size_t ib = 0; ib < 8; ++ib) {
-        const float db0 = d * (0.5f + (block.scales[ib] & 0xf)) * 0.25f;
-        const float db1 = d * (0.5f + (block.scales[ib] >> 4)) * 0.25f;
-        for (size_t l = 0; l < 4; ++l) {
-            const size_t index = qs[l] | ((block.qh[ib] << (8 - 2 * l)) & 0x300);
-            const __m256 values = _mm256_cvtepi32_ps(
-                _mm256_cvtepi8_epi32(signed_grid(quant::iq2s_grid[index], signs[l])));
-            _mm256_storeu_ps(output + ib * 32 + l * 8,
-                             _mm256_mul_ps(values, _mm256_set1_ps(l < 2 ? db0 : db1)));
+DS41_AVX2 void dot_iq2_s_kernel(const quant::block_iq2_s * x,
+                                const quant::block_q8_K * y, size_t nb, float * result) {
+    __m256 accum = _mm256_setzero_ps();
+    for (size_t i = 0; i < nb; ++i) {
+        const int8_t * q8 = y[i].qs;
+        __m256i sumi = _mm256_setzero_si256();
+        for (size_t ib = 0; ib < 8; ++ib) {
+            const uint8_t * idx = x[i].qs + 4 * ib;
+            const uint8_t * signs = x[i].qs + 32 + 4 * ib;
+            const uint16_t h = x[i].qh[ib];
+            const __m256i grid = _mm256_set_epi64x(
+                static_cast<long long>(quant::iq2s_grid[idx[3] | ((h << 2) & 0x300)]),
+                static_cast<long long>(quant::iq2s_grid[idx[2] | ((h << 4) & 0x300)]),
+                static_cast<long long>(quant::iq2s_grid[idx[1] | ((h << 6) & 0x300)]),
+                static_cast<long long>(quant::iq2s_grid[idx[0] | ((h << 8) & 0x300)]));
+            const __m256i sign_bits = _mm256_set_epi64x(
+                static_cast<long long>(kIq2SignTable8[signs[3]]),
+                static_cast<long long>(kIq2SignTable8[signs[2]]),
+                static_cast<long long>(kIq2SignTable8[signs[1]]),
+                static_cast<long long>(kIq2SignTable8[signs[0]]));
+            const __m256i q8b = _mm256_loadu_si256(
+                reinterpret_cast<const __m256i *>(q8 + 32 * ib));
+            const uint8_t sc = x[i].scales[ib];
+            const __m256i scale = _mm256_set_m128i(
+                _mm_set1_epi16(static_cast<int16_t>(2 * (sc >> 4) + 1)),
+                _mm_set1_epi16(static_cast<int16_t>(2 * (sc & 0xf) + 1)));
+            sumi = _mm256_add_epi32(sumi, _mm256_madd_epi16(
+                _mm256_maddubs_epi16(grid, _mm256_sign_epi8(q8b, sign_bits)), scale));
         }
-        qs += 4;
-        signs += 4;
+        const float d = y[i].d * half_to_float(x[i].d);
+        accum = _mm256_fmadd_ps(_mm256_set1_ps(d), _mm256_cvtepi32_ps(sumi), accum);
     }
+    *result = 0.125f * hsum_float_8(accum);
 }
 
 DS41_AVX2 double horizontal_sum(__m256d value) {
@@ -201,11 +375,8 @@ void quantize_q8_k(const float * input, quant::block_q8_K * output, size_t block
 
 float dot_iq1_s(const uint8_t * weights, const quant::block_q8_K * input, size_t blocks) {
     float result = 0.0f;
-    alignas(32) float decoded[256];
-    for (size_t block = 0; block < blocks; ++block) {
-        dequant_iq1_s(*reinterpret_cast<const quant::block_iq1_s *>(weights + block * 50), decoded);
-        result += dot_block(decoded, input[block]);
-    }
+    dot_iq1_s_kernel(reinterpret_cast<const quant::block_iq1_s *>(weights), input, blocks,
+                     &result);
     return result;
 }
 
@@ -221,54 +392,50 @@ float dot_iq1_m(const uint8_t * weights, const quant::block_q8_K * input, size_t
 
 float dot_iq2_xxs(const uint8_t * weights, const quant::block_q8_K * input, size_t blocks) {
     float result = 0.0f;
-    alignas(32) float decoded[256];
-    for (size_t block = 0; block < blocks; ++block) {
-        dequant_iq2_xxs(*reinterpret_cast<const quant::block_iq2_xxs *>(weights + block * 66), decoded);
-        result += dot_block(decoded, input[block]);
-    }
+    dot_iq2_xxs_kernel(reinterpret_cast<const quant::block_iq2_xxs *>(weights), input, blocks,
+                       &result);
     return result;
 }
 
 float dot_iq2_xs(const uint8_t * weights, const quant::block_q8_K * input, size_t blocks) {
     float result = 0.0f;
-    alignas(32) float decoded[256];
-    for (size_t block = 0; block < blocks; ++block) {
-        dequant_iq2_xs(*reinterpret_cast<const quant::block_iq2_xs *>(weights + block * 74), decoded);
-        result += dot_block(decoded, input[block]);
-    }
+    dot_iq2_xs_kernel(reinterpret_cast<const quant::block_iq2_xs *>(weights), input, blocks,
+                      &result);
     return result;
 }
 
 float dot_iq2_s(const uint8_t * weights, const quant::block_q8_K * input, size_t blocks) {
     float result = 0.0f;
-    alignas(32) float decoded[256];
-    for (size_t block = 0; block < blocks; ++block) {
-        dequant_iq2_s(*reinterpret_cast<const quant::block_iq2_s *>(weights + block * 82), decoded);
-        result += dot_block(decoded, input[block]);
-    }
+    dot_iq2_s_kernel(reinterpret_cast<const quant::block_iq2_s *>(weights), input, blocks,
+                     &result);
     return result;
 }
 
 void dot_iq1_s_dual_1(const uint8_t * gate, const uint8_t * up,
                      const quant::block_q8_K * input, size_t blocks,
                      float * gate_out, float * up_out) {
-    *gate_out = dot_iq1_s(gate, input, blocks);
-    *up_out = dot_iq1_s(up, input, blocks);
+    dot_iq1_s_dual_kernel(reinterpret_cast<const quant::block_iq1_s *>(gate),
+                          reinterpret_cast<const quant::block_iq1_s *>(up),
+                          input, blocks, gate_out, up_out);
 }
 
 void dot_iq1_s_dual_2(const uint8_t * gate, const uint8_t * up,
                      const quant::block_q8_K * input, size_t blocks, float * output) {
     for (size_t token = 0; token < 2; ++token) {
-        output[2 * token] = dot_iq1_s(gate, input + token * blocks, blocks);
-        output[2 * token + 1] = dot_iq1_s(up, input + token * blocks, blocks);
+        dot_iq1_s_dual_kernel(reinterpret_cast<const quant::block_iq1_s *>(gate),
+                              reinterpret_cast<const quant::block_iq1_s *>(up),
+                              input + token * blocks, blocks,
+                              output + 2 * token, output + 2 * token + 1);
     }
 }
 
 void dot_iq1_s_dual_4(const uint8_t * gate, const uint8_t * up,
                      const quant::block_q8_K * input, size_t blocks, float * output) {
     for (size_t token = 0; token < 4; ++token) {
-        output[2 * token] = dot_iq1_s(gate, input + token * blocks, blocks);
-        output[2 * token + 1] = dot_iq1_s(up, input + token * blocks, blocks);
+        dot_iq1_s_dual_kernel(reinterpret_cast<const quant::block_iq1_s *>(gate),
+                              reinterpret_cast<const quant::block_iq1_s *>(up),
+                              input + token * blocks, blocks,
+                              output + 2 * token, output + 2 * token + 1);
     }
 }
 

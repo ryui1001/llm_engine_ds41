@@ -523,3 +523,60 @@ CE-PPL 2.76725（≤2.778 合格）、KLD 0.03097（≤0.031 合格、絶対 0.0
 実テンソルでのスケール適用順・端数にある可能性が高い。これを潰せば
 GPU 単体 129 ms/tok 相当が使える。device-side MoE dispatch と CPU
 オーバーラップは未実装で、25 / 35 ms ゲートには引き続き必須。
+
+---
+
+# V2-M2b5 統合・実機検証（2026-12-01）
+
+3 サブエージェント（A: CPU AVX2, B: GPU カーネル, C: エンジン配線）の成果を統合し、
+メインエージェントが単独で実機検証した。
+
+## 1. 統合内容
+- CPU MoE: IQ1_S / IQ2_XXS / IQ2_XS / IQ2_S を AVX2 整数内積へ。旧実装と
+  相対 ~1e-7（1e-4 以内）で一致。2 フェーズ行チャンクと k=0..5 固定順は維持。
+- GPU GEMV: 全 7 型の warp `__dp4a` を標準経路へ接続（`specialized=true`）。
+- Device-side MoE ディスパッチ（`ExpertDeviceEntry` / `launch_moe_gpu_routed`）を
+  実装し、`V2_DEVICE_MOE=1` で host readback なし経路を選択可能に。
+- 同期 `cudaMemcpy` を層ループから全廃（`block_positions` デバイス計算、
+  `host_mask` は `cudaMemsetAsync`、expert_weights / ones は pinned + async）。
+- CPU MoE をルータ直後に起動し、MOE_GPU / SHEXP とオーバーラップ、AR2 直前で合流。
+- 384 エキスパートのデバイステーブルを各 GPU に構築。
+
+## 2. 精度の調整（重要）
+Subagent B の高速 FA / HC は数値順序が変わり、統合直後の eval は
+KLD 0.0417 / CE-PPL 2.843（KLD がガード 0.040 を超過）だった。
+**FA / HC をビット一致版へ戻し**、warp GEMV は維持した結果、ガードを満たした:
+
+| 指標 | 値 | ガード |
+| :--- | ---: | ---: |
+| Avg Top-10 KLD | **0.03114** | ≤ 0.040 |
+| CE-PPL | **2.78197** | ≤ 2.85 |
+| Top-1 一致 | **62 / 64** | ≥ 60/64 |
+
+## 3. 速度（`V2_Q8K_EXPERTS=1`）
+
+| モード | nt | M2b4 | M2b5 | 目標 | 判定 |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| GPU 単体 | 1 | 183.2 | **131.5** | 25.0 | 未達 |
+| GPU 単体 | 4 | 192.6 | 134.5 | — | — |
+| Hybrid | 1 | 263.0 | **163.4** | 35.0 | 未達 |
+| Hybrid | 4 | 279.1 | 167.0 | 30.0 | 未達 |
+| CPU MoE 増分 | 1 | 約 80 | 約 32 | 10.0 | 未達 |
+
+`V2_DEVICE_MOE=1` は 131.8 ms/tok でほぼ同等（現実装は CPU 担当スロットも
+ゼロ計算するため利得なし）。
+
+セクション内訳（GPU 単体 nt=1、GPU0/GPU1）: MOE_GPU 84.4/67.1（合計 151.5）が
+依然支配的。FA 10.4/10.3、HC 11.0/8.8、QKV 10.6/4.4、AR1+AR2 35.7。
+
+## 4. テスト
+- `ctest`: 3/3 PASS
+- `--unit`: PASS（7 型 warp・FA・HC・Device-side MoE の一致テスト含む）
+- `--verify-nt4`: gpu-only / hybrid とも `max_abs = 0`
+- `--verify-graph`: nt=1 step0/1 `max_abs = 0`
+- `--eval-seq` 2 回連続: ハングなし
+
+## 5. 次の手
+25 ms には `MOE_GPU` 151 ms を ~10 倍にする必要がある。現 device_moe は
+CPU/他ランクのスロットもゼロ計算しており、GPU 所有スロットのみを対象にした
+選択的ディスパッチ＋gate+up+SwiGLU 融合で短縮する余地がある。

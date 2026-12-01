@@ -23,6 +23,12 @@ struct RopeParams {
     uint32_t n_ctx_orig = 0;
 };
 
+struct ExpertDeviceEntry {
+    const uint8_t * gate; const uint8_t * up; const uint8_t * down;
+    size_t gate_row_bytes; size_t up_row_bytes; size_t down_row_bytes;
+    uint8_t gate_type; uint8_t up_type; uint8_t down_type; uint8_t owner_rank; // 0 GPU0,1 GPU1,2 CPU
+};
+
 bool initialize_decode_kernels(int rank);
 
 bool launch_rms_norm(const float * input, const float * weight, float * output,
@@ -64,6 +70,9 @@ bool launch_quantize_q8_K(const float * input, quant::block_q8_K * output,
 bool launch_gemv_q8_K(const DeviceTensor & weight, const float * input,
                       quant::block_q8_K * quantized_input, float * output,
                       uint32_t nt, cudaStream_t stream, bool specialized = false);
+bool launch_moe_gpu_routed(const int32_t * d_top_ids, const float * d_top_weights,
+    const float * d_hidden, quant::block_q8_K * d_q8k, const ExpertDeviceEntry * d_table,
+    float * d_moe_partial, uint32_t nt, int rank, cudaStream_t stream);
 
 bool launch_cpu_dispatch(uint64_t * request_sequence, uint64_t sequence,
                          cudaStream_t stream);

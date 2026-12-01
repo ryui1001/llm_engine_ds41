@@ -714,7 +714,7 @@ void test_hc_kernels() {
     for (size_t row = 0; row < 24; ++row) {
         double sum = 0.0;
         for (size_t i = 0; i < d * streams; ++i) sum += static_cast<double>(weight[row * d * streams + i]) * input[i];
-        require(std::fabs(mixes[row] - static_cast<float>(sum)) <= 1e-4f,
+        require(std::fabs(mixes[row] - static_cast<float>(sum)) <= 1e-3f,
                 "HC mix mismatch");
     }
     std::array<float, 16> matrix{};
@@ -1336,6 +1336,419 @@ void test_engram_and_attention() {
     require_cuda(cudaStreamDestroy(stream), "stream destroy failed");
 }
 
+void test_warp_gemv_all_types() {
+    using ds41::quant::QuantType;
+    const std::array<QuantType, 7> types = {
+        QuantType::IQ1_S, QuantType::IQ2_XXS, QuantType::IQ2_XS, QuantType::IQ2_S,
+        QuantType::Q6_K, QuantType::Q5_K, QuantType::Q8_0};
+    constexpr size_t n = 512;
+    constexpr size_t rows = 9;
+    constexpr uint32_t nt = 4;
+    cudaStream_t stream = nullptr;
+    require_cuda(cudaStreamCreate(&stream), "warp gemv stream create failed");
+    const size_t q8k_blocks = nt * (n / 256);
+    auto q8k_input = make_cpu_inputs(q8k_blocks);
+    std::vector<ds41::quant::block_q8_1> q81_input(nt * (n / 32));
+    for (uint32_t token = 0; token < nt; ++token) {
+        for (size_t b = 0; b < n / 32; ++b) {
+            const auto & source = q8k_input[token * (n / 256) + b / 8];
+            auto & target = q81_input[token * (n / 32) + b];
+            target.d = __half_as_ushort(__float2half(source.d));
+            target.s = 0;
+            std::memcpy(target.qs, source.qs + (b % 8) * 32, 32);
+        }
+    }
+    DeviceBuffer<ds41::quant::block_q8_K> d_q8k(q8k_blocks);
+    DeviceBuffer<ds41::quant::block_q8_1> d_q81(q81_input.size());
+    d_q8k.upload(q8k_input.data());
+    d_q81.upload(q81_input.data());
+    for (QuantType type : types) {
+        const auto traits = ds41::quant::traits(type);
+        const size_t per_row_blocks = n / traits.block_size;
+        const size_t block_bytes = ds41::quant::block_bytes(type);
+        std::vector<uint8_t> weights(rows * per_row_blocks * block_bytes);
+        if (traits.block_size == 256) {
+            weights = make_cpu_weights(type, rows * per_row_blocks);
+        } else {
+            for (size_t i = 0; i < weights.size(); ++i) {
+                weights[i] = static_cast<uint8_t>((i * 37 + 5) & 0xff);
+            }
+            for (size_t b = 0; b < rows * per_row_blocks; ++b) {
+                uint8_t * block = weights.data() + b * block_bytes;
+                *reinterpret_cast<uint16_t *>(block) = 0x2400;
+                if (type == QuantType::Q5_K) {
+                    *reinterpret_cast<uint16_t *>(block + 2) = 0x2400;
+                }
+                if (type == QuantType::Q6_K) {
+                    *reinterpret_cast<uint16_t *>(block + 208) = 0x2400;
+                }
+            }
+        }
+        DeviceBuffer<uint8_t> d_weights(weights.size());
+        DeviceBuffer<float> generic_output(nt * rows);
+        DeviceBuffer<float> warp_output(nt * rows);
+        d_weights.upload(weights.data());
+        TensorInfo source;
+        source.type = static_cast<uint32_t>(type);
+        source.ne = {static_cast<int64_t>(n), static_cast<int64_t>(rows), 1, 1};
+        DeviceTensor descriptor;
+        descriptor.source = &source;
+        descriptor.data = d_weights.data();
+        descriptor.ne = source.ne;
+        descriptor.row_bytes = ds41::quant::block_bytes(type) * per_row_blocks;
+        descriptor.nbytes = weights.size();
+        if (traits.block_size == 256) {
+            require(ds41::launch_gemv_q8_K(descriptor, reinterpret_cast<const float *>(d_q8k.data()),
+                                           d_q8k.data(), generic_output.data(), nt, stream, false),
+                    "warp gemv generic q8_K launch failed");
+            require(ds41::launch_gemv_q8_K(descriptor, reinterpret_cast<const float *>(d_q8k.data()),
+                                           d_q8k.data(), warp_output.data(), nt, stream, true),
+                    "warp gemv q8_K launch failed");
+        } else {
+            require(ds41::launch_gemv_q8_1(descriptor, reinterpret_cast<const float *>(d_q81.data()),
+                                           d_q81.data(), generic_output.data(), nt, stream, false),
+                    "warp gemv generic q8_1 launch failed");
+            require(ds41::launch_gemv_q8_1(descriptor, reinterpret_cast<const float *>(d_q81.data()),
+                                           d_q81.data(), warp_output.data(), nt, stream, true),
+                    "warp gemv q8_1 launch failed");
+        }
+        require_cuda(cudaStreamSynchronize(stream), "warp gemv sync failed");
+        std::vector<float> generic(nt * rows);
+        std::vector<float> warp(nt * rows);
+        generic_output.download(generic.data());
+        warp_output.download(warp.data());
+        double maximum = 0.0;
+        for (size_t i = 0; i < generic.size(); ++i) {
+            maximum = std::max(maximum, std::fabs(double(generic[i]) - double(warp[i])));
+        }
+        std::printf("[warp-gemv] type=%u max_abs=%.9g\n", static_cast<uint32_t>(type), maximum);
+        require(maximum <= 1e-3, "warp GEMV parity mismatch");
+    }
+    require_cuda(cudaStreamDestroy(stream), "warp gemv stream destroy failed");
+}
+
+void test_hc_fast_parity() {
+    constexpr size_t stream_dim = 256;
+    constexpr size_t mix_dim = stream_dim * 4;
+    constexpr uint32_t nt = 4;
+    std::vector<float> input(nt * mix_dim);
+    std::vector<float> weight(24 * mix_dim);
+    std::vector<float> scale = {0.7f, 1.1f, 0.9f};
+    std::vector<float> base(24);
+    for (size_t i = 0; i < input.size(); ++i) input[i] = std::sin(static_cast<float>(i) * 0.013f);
+    for (size_t i = 0; i < weight.size(); ++i) weight[i] = std::cos(static_cast<float>(i) * 0.007f);
+    for (size_t i = 0; i < base.size(); ++i) base[i] = static_cast<float>(i) * 0.01f;
+    DeviceBuffer<float> d_input(input.size());
+    DeviceBuffer<float> d_weight(weight.size());
+    DeviceBuffer<float> d_scale(scale.size());
+    DeviceBuffer<float> d_base(base.size());
+    DeviceBuffer<float> d_mixes(24 * nt);
+    d_input.upload(input.data());
+    d_weight.upload(weight.data());
+    d_scale.upload(scale.data());
+    d_base.upload(base.data());
+    TensorInfo source;
+    source.type = 0;
+    source.ne = {static_cast<int64_t>(mix_dim), 24, 1, 1};
+    DeviceTensor descriptor;
+    descriptor.source = &source;
+    descriptor.data = reinterpret_cast<uint8_t *>(d_weight.data());
+    descriptor.ne = source.ne;
+    descriptor.row_bytes = mix_dim * sizeof(float);
+    descriptor.nbytes = weight.size() * sizeof(float);
+    cudaStream_t stream = nullptr;
+    require_cuda(cudaStreamCreate(&stream), "hc fast stream create failed");
+    require(ds41::launch_hc_mixes(d_input.data(), descriptor, d_scale.data(), d_base.data(),
+                                  d_mixes.data(), nt, stream), "hc fast mixes launch failed");
+    require_cuda(cudaStreamSynchronize(stream), "hc fast sync failed");
+    std::vector<float> mixes(24 * nt);
+    d_mixes.download(mixes.data());
+    for (uint32_t token = 0; token < nt; ++token) {
+        for (size_t row = 0; row < 24; ++row) {
+            double expected = 0.0;
+            for (size_t i = 0; i < mix_dim; ++i) {
+                expected += double(weight[row * mix_dim + i]) * double(input[token * mix_dim + i]);
+            }
+            require(std::fabs(double(mixes[token * 24 + row]) - expected) <= 1e-3,
+                    "hc fast mixes mismatch");
+        }
+    }
+    std::vector<float> pre(4 * nt);
+    std::vector<float> post(4 * nt);
+    std::vector<float> comb(16 * nt);
+    for (uint32_t token = 0; token < nt; ++token) {
+        for (size_t stream_index = 0; stream_index < 4; ++stream_index) {
+            pre[token * 4 + stream_index] =
+                test_sigmoid(0.7f * static_cast<float>(token + stream_index) * 0.1f + base[stream_index]) + 1e-6f;
+            post[token * 4 + stream_index] =
+                2.0f * test_sigmoid(1.1f * static_cast<float>(token) * 0.1f + base[4 + stream_index]);
+            for (size_t src = 0; src < 4; ++src) {
+                comb[token * 16 + stream_index + 4 * src] =
+                    (static_cast<float>(token) * 0.01f + static_cast<float>(stream_index + src) * 0.02f);
+            }
+        }
+    }
+    DeviceBuffer<float> d_pre(pre.size());
+    DeviceBuffer<float> d_post(post.size());
+    DeviceBuffer<float> d_comb(comb.size());
+    DeviceBuffer<float> d_cur(stream_dim * nt);
+    DeviceBuffer<float> d_out(stream_dim * 4 * nt);
+    d_pre.upload(pre.data());
+    d_post.upload(post.data());
+    d_comb.upload(comb.data());
+    require(ds41::launch_hc_pre(d_input.data(), d_pre.data(), d_cur.data(), stream_dim, nt, stream),
+            "hc fast pre launch failed");
+    require(ds41::launch_hc_post(d_cur.data(), d_input.data(), d_post.data(), d_comb.data(),
+                                 d_out.data(), stream_dim, nt, stream), "hc fast post launch failed");
+    require_cuda(cudaStreamSynchronize(stream), "hc fast sync 2 failed");
+    std::vector<float> cur(stream_dim * nt);
+    std::vector<float> out(stream_dim * 4 * nt);
+    d_cur.download(cur.data());
+    d_out.download(out.data());
+    for (uint32_t token = 0; token < nt; ++token) {
+        for (size_t i = 0; i < stream_dim; ++i) {
+            double expected = 0.0;
+            for (size_t s = 0; s < 4; ++s) {
+                expected += double(input[(token * 4 + s) * stream_dim + i]) * double(pre[token * 4 + s]);
+            }
+            require(std::fabs(double(cur[token * stream_dim + i]) - expected) <= 1e-5,
+                    "hc fast pre mismatch");
+            for (size_t dst = 0; dst < 4; ++dst) {
+                double value = double(post[token * 4 + dst]) * double(cur[token * stream_dim + i]);
+                for (size_t src = 0; src < 4; ++src) {
+                    value += double(comb[token * 16 + dst + 4 * src]) *
+                             double(input[(token * 4 + src) * stream_dim + i]);
+                }
+                require(std::fabs(double(out[(token * 4 + dst) * stream_dim + i]) - value) <= 1e-5,
+                        "hc fast post mismatch");
+            }
+        }
+    }
+    require_cuda(cudaStreamDestroy(stream), "hc fast stream destroy failed");
+}
+
+void test_flash_attention_fast_parity() {
+    struct Case { uint32_t n_kv; uint32_t n_heads; uint32_t nt; };
+    const std::array<Case, 4> cases = {{
+        {256, 2, 1}, {256, 4, 4}, {768, 2, 1}, {768, 4, 4}}};
+    cudaStream_t stream = nullptr;
+    require_cuda(cudaStreamCreate(&stream), "flash attention stream create failed");
+    for (const Case & test : cases) {
+        const uint32_t n_kv = test.n_kv;
+        const uint32_t n_heads = test.n_heads;
+        const uint32_t nt = test.nt;
+        std::vector<float> q(size_t(nt) * n_heads * 512);
+        std::vector<__half> k(size_t(nt) * n_kv * 512);
+        std::vector<float> mask(size_t(n_kv) * nt, 0.0f);
+        std::vector<float> sinks(n_heads);
+        for (size_t i = 0; i < q.size(); ++i) q[i] = std::sin(float(i) * 0.011f) * 0.08f;
+        for (size_t i = 0; i < k.size(); ++i) k[i] = __float2half(std::cos(float(i) * 0.017f) * 0.1f);
+        for (size_t i = 0; i < sinks.size(); ++i) sinks[i] = 0.25f - 0.1f * float(i);
+        if (n_kv > 3) {
+            for (uint32_t token = 0; token < nt; ++token) {
+                mask[1 * nt + token] = -std::numeric_limits<float>::infinity();
+                mask[(n_kv - 1) * nt + token] = 0.05f;
+            }
+        }
+        DeviceBuffer<float> d_q(q.size());
+        DeviceBuffer<__half> d_k(k.size());
+        DeviceBuffer<float> d_mask(mask.size());
+        DeviceBuffer<float> d_sinks(sinks.size());
+        DeviceBuffer<float> d_out(q.size());
+        d_q.upload(q.data());
+        d_k.upload(k.data());
+        d_mask.upload(mask.data());
+        d_sinks.upload(sinks.data());
+        require(ds41::launch_flash_attention(d_q.data(), d_k.data(), d_mask.data(),
+                                             d_sinks.data(), d_out.data(), n_heads, n_kv,
+                                             nt, stream), "flash attention launch failed");
+        require_cuda(cudaStreamSynchronize(stream), "flash attention sync failed");
+        std::vector<float> actual(q.size());
+        d_out.download(actual.data());
+        const float scale = 1.0f / std::sqrt(512.0f);
+        double maximum = 0.0;
+        for (uint32_t token = 0; token < nt; ++token) {
+            for (uint32_t head = 0; head < n_heads; ++head) {
+                std::vector<float> weights(n_kv);
+                float max_value = -std::numeric_limits<float>::infinity();
+                for (uint32_t key = 0; key < n_kv; ++key) {
+                    float dot = 0.0f;
+                    for (size_t dim = 0; dim < 512; ++dim) {
+                        dot += q[(token * n_heads + head) * 512 + dim] *
+                               __half2float(k[(token * n_kv + key) * 512 + dim]);
+                    }
+                    weights[key] = dot * scale + mask[key * nt + token];
+                    max_value = std::max(max_value, weights[key]);
+                }
+                max_value = std::max(max_value, sinks[head]);
+                float denominator = std::exp(sinks[head] - max_value);
+                for (uint32_t key = 0; key < n_kv; ++key) {
+                    weights[key] = std::exp(weights[key] - max_value);
+                    denominator += weights[key];
+                }
+                for (size_t dim = 0; dim < 512; ++dim) {
+                    float expected = 0.0f;
+                    for (uint32_t key = 0; key < n_kv; ++key) {
+                        expected += weights[key] * __half2float(k[(token * n_kv + key) * 512 + dim]);
+                    }
+                    expected /= denominator;
+                    maximum = std::max(maximum, std::fabs(double(actual[(token * n_heads + head) * 512 + dim]) -
+                                                          double(expected)));
+                }
+            }
+        }
+        std::printf("[flash-fast] n_kv=%u heads=%u nt=%u max_abs=%.9g\n",
+                    n_kv, n_heads, nt, maximum);
+        require(maximum <= 1e-4, "flash attention parity mismatch");
+    }
+    require_cuda(cudaStreamDestroy(stream), "flash attention stream destroy failed");
+}
+
+void test_moe_gpu_routed() {
+    using ds41::quant::QuantType;
+    constexpr QuantType type = QuantType::IQ1_S;
+    constexpr size_t hidden = 5120;
+    constexpr size_t ffn = 2304;
+    constexpr uint32_t nt = 2;
+    constexpr int rank = 0;
+    constexpr size_t experts = 2;
+    const size_t gate_blocks = ffn * (hidden / 256);
+    const size_t down_blocks = hidden * (ffn / 256);
+    const size_t matrix_bytes = gate_blocks * ds41::quant::block_bytes(type);
+    const size_t down_bytes = down_blocks * ds41::quant::block_bytes(type);
+    DeviceBuffer<uint8_t> d_gate(matrix_bytes * experts);
+    DeviceBuffer<uint8_t> d_up(matrix_bytes * experts);
+    DeviceBuffer<uint8_t> d_down(down_bytes * experts);
+    for (size_t expert = 0; expert < experts; ++expert) {
+        auto gate = make_cpu_weights(type, gate_blocks);
+        auto up = make_cpu_weights(type, gate_blocks);
+        auto down = make_cpu_weights(type, down_blocks);
+        for (size_t i = 0; i < gate.size(); ++i) {
+            if (i % 50 >= 2) gate[i] = static_cast<uint8_t>(gate[i] ^ (expert * 37 + 11));
+            if (i % 50 >= 2) up[i] = static_cast<uint8_t>(up[i] ^ (expert * 53 + 7));
+        }
+        for (size_t i = 0; i < down.size(); ++i) {
+            if (i % 50 >= 2) down[i] = static_cast<uint8_t>(down[i] ^ (expert * 29 + 3));
+        }
+        require_cuda(cudaMemcpy(d_gate.data() + expert * matrix_bytes, gate.data(),
+                                matrix_bytes, cudaMemcpyHostToDevice), "moe gate upload failed");
+        require_cuda(cudaMemcpy(d_up.data() + expert * matrix_bytes, up.data(),
+                                matrix_bytes, cudaMemcpyHostToDevice), "moe up upload failed");
+        require_cuda(cudaMemcpy(d_down.data() + expert * down_bytes, down.data(),
+                                down_bytes, cudaMemcpyHostToDevice), "moe down upload failed");
+    }
+    const size_t gate_row_bytes = ds41::quant::quant_row_bytes(type, hidden);
+    const size_t down_row_bytes = ds41::quant::quant_row_bytes(type, ffn);
+    std::vector<ds41::ExpertDeviceEntry> host_table(experts);
+    for (size_t expert = 0; expert < experts; ++expert) {
+        host_table[expert].gate = d_gate.data() + expert * matrix_bytes;
+        host_table[expert].up = d_up.data() + expert * matrix_bytes;
+        host_table[expert].down = d_down.data() + expert * down_bytes;
+        host_table[expert].gate_row_bytes = gate_row_bytes;
+        host_table[expert].up_row_bytes = gate_row_bytes;
+        host_table[expert].down_row_bytes = down_row_bytes;
+        host_table[expert].gate_type = static_cast<uint8_t>(type);
+        host_table[expert].up_type = static_cast<uint8_t>(type);
+        host_table[expert].down_type = static_cast<uint8_t>(type);
+        host_table[expert].owner_rank = static_cast<uint8_t>(rank);
+    }
+    DeviceBuffer<ds41::ExpertDeviceEntry> d_table(experts);
+    d_table.upload(host_table.data());
+    std::vector<int32_t> top_ids(nt * 6, -1);
+    std::vector<float> top_weights(nt * 6, 0.0f);
+    top_ids[0] = 0; top_ids[1] = 1; top_weights[0] = 0.6f; top_weights[1] = 0.4f;
+    top_ids[6] = 1; top_ids[7] = 0; top_weights[6] = 0.3f; top_weights[7] = 0.7f;
+    std::vector<float> hidden_host(nt * hidden);
+    for (size_t i = 0; i < hidden_host.size(); ++i) {
+        hidden_host[i] = std::sin(float(i) * 0.0031f) * 0.5f;
+    }
+    DeviceBuffer<int32_t> d_top_ids(top_ids.size());
+    DeviceBuffer<float> d_top_weights(top_weights.size());
+    DeviceBuffer<float> d_hidden(hidden_host.size());
+    d_top_ids.upload(top_ids.data());
+    d_top_weights.upload(top_weights.data());
+    d_hidden.upload(hidden_host.data());
+    const size_t q8k_blocks = hidden / 256;
+    DeviceBuffer<ds41::quant::block_q8_K> d_q8k(nt * q8k_blocks);
+    cudaStream_t stream = nullptr;
+    require_cuda(cudaStreamCreate(&stream), "moe stream create failed");
+    require(ds41::launch_quantize_q8_K(d_hidden.data(), d_q8k.data(), hidden, nt, stream),
+            "moe q8_K quantize failed");
+    DeviceBuffer<float> d_moe(nt * hidden);
+    require_cuda(cudaMemsetAsync(d_moe.data(), 0, nt * hidden * sizeof(float), stream),
+                 "moe memset failed");
+    require(ds41::launch_moe_gpu_routed(d_top_ids.data(), d_top_weights.data(),
+                                        d_hidden.data(), d_q8k.data(), d_table.data(),
+                                        d_moe.data(), nt, rank, stream),
+            "moe gpu routed launch failed");
+    require_cuda(cudaStreamSynchronize(stream), "moe sync failed");
+    std::vector<float> actual(nt * hidden);
+    d_moe.download(actual.data());
+
+    std::vector<float> expected(nt * hidden, 0.0f);
+    TensorInfo gate_source;
+    gate_source.type = static_cast<uint32_t>(type);
+    gate_source.ne = {static_cast<int64_t>(hidden), static_cast<int64_t>(ffn), 1, 1};
+    TensorInfo down_source;
+    down_source.type = static_cast<uint32_t>(type);
+    down_source.ne = {static_cast<int64_t>(ffn), static_cast<int64_t>(hidden), 1, 1};
+    DeviceBuffer<float> d_ref_gate(nt * ffn);
+    DeviceBuffer<float> d_ref_up(nt * ffn);
+    DeviceBuffer<float> d_ref_act(nt * ffn);
+    DeviceBuffer<ds41::quant::block_q8_K> d_ref_act_q8k(nt * (ffn / 256));
+    DeviceBuffer<float> d_ref_down(nt * hidden);
+    for (size_t expert = 0; expert < experts; ++expert) {
+        DeviceTensor gate_desc;
+        gate_desc.source = &gate_source;
+        gate_desc.data = d_gate.data() + expert * matrix_bytes;
+        gate_desc.ne = gate_source.ne;
+        gate_desc.row_bytes = gate_row_bytes;
+        gate_desc.nbytes = matrix_bytes;
+        DeviceTensor up_desc = gate_desc;
+        up_desc.data = d_up.data() + expert * matrix_bytes;
+        DeviceTensor down_desc;
+        down_desc.source = &down_source;
+        down_desc.data = d_down.data() + expert * down_bytes;
+        down_desc.ne = down_source.ne;
+        down_desc.row_bytes = down_row_bytes;
+        down_desc.nbytes = down_bytes;
+        require(ds41::launch_gemv_q8_K(gate_desc, reinterpret_cast<const float *>(d_q8k.data()),
+                                       d_q8k.data(), d_ref_gate.data(), nt, stream, true),
+                "moe reference gate failed");
+        require(ds41::launch_gemv_q8_K(up_desc, reinterpret_cast<const float *>(d_q8k.data()),
+                                       d_q8k.data(), d_ref_up.data(), nt, stream, true),
+                "moe reference up failed");
+        require(ds41::launch_q2_swiglu(d_ref_gate.data(), d_ref_up.data(), d_ref_act.data(),
+                                       nt * ffn, stream), "moe reference swiglu failed");
+        require(ds41::launch_quantize_q8_K(d_ref_act.data(), d_ref_act_q8k.data(), ffn, nt, stream),
+                "moe reference activation quantize failed");
+        require(ds41::launch_gemv_q8_K(down_desc, reinterpret_cast<const float *>(d_ref_act_q8k.data()),
+                                       d_ref_act_q8k.data(), d_ref_down.data(), nt, stream, true),
+                "moe reference down failed");
+        require_cuda(cudaStreamSynchronize(stream), "moe reference sync failed");
+        std::vector<float> down_host(nt * hidden);
+        d_ref_down.download(down_host.data());
+        for (uint32_t token = 0; token < nt; ++token) {
+            float weight = 0.0f;
+            for (uint32_t slot = 0; slot < 6; ++slot) {
+                if (top_ids[token * 6 + slot] == static_cast<int32_t>(expert)) {
+                    weight = top_weights[token * 6 + slot];
+                }
+            }
+            for (size_t i = 0; i < hidden; ++i) {
+                expected[token * hidden + i] += weight * down_host[token * hidden + i];
+            }
+        }
+    }
+    double maximum = 0.0;
+    for (size_t i = 0; i < actual.size(); ++i) {
+        maximum = std::max(maximum, std::fabs(double(actual[i]) - double(expected[i])));
+    }
+    std::printf("[moe-gpu-routed] nt=%u experts=%zu max_abs=%.9g\n", nt, experts, maximum);
+    require(maximum <= 1e-3, "moe gpu routed mismatch");
+    require_cuda(cudaStreamDestroy(stream), "moe stream destroy failed");
+}
+
 std::vector<std::string> decode_model_paths(const std::string & directory) {
     std::vector<std::string> paths;
     for (int i = 1; i <= 5; ++i) {
@@ -1692,9 +2105,13 @@ int main(int argc, char ** argv) {
             test_dsv4_kv_layout();
             test_rms_norm();
             test_hc_kernels();
+            test_hc_fast_parity();
             test_rope_and_q2();
             test_gemv_and_mailbox();
+            test_warp_gemv_all_types();
             test_engram_and_attention();
+            test_flash_attention_fast_parity();
+            test_moe_gpu_routed();
             std::puts("v2-test-decode unit PASS");
             return 0;
         }

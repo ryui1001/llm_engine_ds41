@@ -338,7 +338,9 @@ struct RankWorkspace {
         combined_k = allocator.allocate<__half>(8 * 768 * 512);
         combined_mask = allocator.allocate<float>(768 * 8);
         q8_input = allocator.allocate<quant::block_q8_1>(8192 / 32);
-        q8_k_input = allocator.allocate<quant::block_q8_K>(8192 / 256);
+        // デバイス MoE では ws.cur（5120 要素）× nt を明示的に q8_K 化するため、
+        // nt=8 でも 20 * 8 ブロックを収容できる大きさにする。
+        q8_k_input = allocator.allocate<quant::block_q8_K>((8192 / 256) * 8);
         (void) nt;
         (void) local_heads;
         (void) local_groups;
@@ -351,8 +353,13 @@ struct RankData {
     BumpAllocator allocator;
     RankWorkspace workspace;
     std::unique_ptr<P2pAllReduceRing> allreduce;
-    std::vector<int32_t> host_top_ids;
-    std::vector<float> host_top_weights;
+    // レイヤー内の同期 cudaMemcpy をなくすための pinned ステージング領域。
+    // いずれも initialize で 1 回だけ確保し、以降はサイズ変更なしで再利用する。
+    int32_t * pinned_top_ids = nullptr;          // nt * 6
+    float * pinned_top_weights = nullptr;        // nt * 6
+    float * pinned_cur = nullptr;                // nt * kEmbedding（CPU MoE 入力）
+    float * pinned_expert_weights = nullptr;     // nt * 6（GPU エキスパート重み）
+    float * pinned_ones = nullptr;               // 8（内容は常に 1.0f）
     std::string stage;
     uint32_t layer = 0;
     cudaGraph_t output_graph = nullptr;
@@ -374,6 +381,16 @@ __global__ void repeat_embedding_kernel(const float * embedding, float * inp_l,
     const size_t dim = index % n;
     inp_l[index] = embedding[token * n + dim];
     (void) stream;
+}
+
+// 圧縮 KV 用のブロック位置をデバイス上で作る。ホストからの同期コピーを避けるため、
+// 既に転送済みの ws.positions（position + token）から offset を引くだけにした。
+__global__ void compute_block_positions_kernel(const int64_t * positions,
+                                               int64_t * block_positions,
+                                               uint32_t nt, int64_t offset) {
+    const uint32_t token = blockIdx.x * blockDim.x + threadIdx.x;
+    if (token >= nt) return;
+    block_positions[token] = positions[token] - offset;
 }
 
 const DeviceTensor * fixed(const ModelWeights & weights, uint32_t layer, uint32_t rank,
@@ -410,6 +427,7 @@ struct RuntimeFlags {
     bool force_fp32 = false;
     bool q8k_all = false;
     bool q8k_experts = false;
+    bool device_moe = false;
     bool type_inventory = false;
     bool inject_enabled = false;
     int32_t inject_layer = -1;
@@ -426,6 +444,7 @@ struct RuntimeFlags {
         force_fp32 = present("V2_FORCE_GEMV_FP32");
         q8k_all = present("V2_Q8K_ALL");
         q8k_experts = present("V2_Q8K_EXPERTS");
+        device_moe = present("V2_DEVICE_MOE");
         type_inventory = present("V2_TYPE_INVENTORY");
         const char * dump = std::getenv("V2_DUMP_DIR");
         dump_dir = dump != nullptr ? dump : "";
@@ -455,9 +474,12 @@ struct DecodeEngine::Impl {
     Dsv4KvLayout kv_layout;
     std::array<RankData, 2> ranks;
     std::array<Dsv4KvCache, 2> kv_cache;
+    // 層ごと・ランクごとの 384 エキスパート・デバイステーブル。
+    // expert_tables[rank][layer] はその GPU 上の ExpertDeviceEntry 配列を指す。
+    std::array<std::array<ExpertDeviceEntry *, kLayerCount>, 2> expert_tables{};
+    std::array<ExpertDeviceEntry *, 2> expert_table_staging = {nullptr, nullptr};
     CpuMoePool cpu_pool;
     std::vector<float> cpu_input;
-    std::vector<float> cpu_hidden;
     std::vector<quant::block_q8_K> cpu_input_q8;
     std::vector<quant::block_q8_K> cpu_mid;
     std::vector<float> cpu_output;
@@ -497,9 +519,25 @@ struct DecodeEngine::Impl {
                 cudaFree(rank.allocator.base);
                 rank.allocator.base = nullptr;
             }
+            for (auto & table : expert_tables[rank.rank]) {
+                if (table != nullptr) {
+                    cudaSetDevice(rank.rank);
+                    cudaFree(table);
+                    table = nullptr;
+                }
+            }
+            if (rank.pinned_top_ids != nullptr) cudaFreeHost(rank.pinned_top_ids);
+            if (rank.pinned_top_weights != nullptr) cudaFreeHost(rank.pinned_top_weights);
+            if (rank.pinned_cur != nullptr) cudaFreeHost(rank.pinned_cur);
+            if (rank.pinned_expert_weights != nullptr) cudaFreeHost(rank.pinned_expert_weights);
+            if (rank.pinned_ones != nullptr) cudaFreeHost(rank.pinned_ones);
             if (rank.graph_stream != nullptr) cudaStreamDestroy(rank.graph_stream);
             if (rank.stream != nullptr) cudaStreamDestroy(rank.stream);
         }
+        for (auto * staging : expert_table_staging) {
+            if (staging != nullptr) cudaFreeHost(staging);
+        }
+        expert_table_staging = {nullptr, nullptr};
     }
 
     void set_error(const std::string & message) {
@@ -722,6 +760,22 @@ struct DecodeEngine::Impl {
                 error = "Decode workspace allocation failed";
                 return false;
             }
+            // レイヤー内の小さな H2D/D2H を非同期化するための pinned ステージ。
+            if (cudaHostAlloc(&data.pinned_top_ids, 8 * 6 * sizeof(int32_t),
+                              cudaHostAllocDefault) != cudaSuccess ||
+                cudaHostAlloc(&data.pinned_top_weights, 8 * 6 * sizeof(float),
+                              cudaHostAllocDefault) != cudaSuccess ||
+                cudaHostAlloc(&data.pinned_cur, 8 * kEmbedding * sizeof(float),
+                              cudaHostAllocDefault) != cudaSuccess ||
+                cudaHostAlloc(&data.pinned_expert_weights, 8 * 6 * 8 * sizeof(float),
+                              cudaHostAllocDefault) != cudaSuccess ||
+                cudaHostAlloc(&data.pinned_ones, 8 * sizeof(float),
+                              cudaHostAllocDefault) != cudaSuccess) {
+                error = "pinned staging allocation failed";
+                return false;
+            }
+            // pinned_ones の内容は初期化後ずっと 1.0f なので、上書き競合は起きない。
+            std::fill(data.pinned_ones, data.pinned_ones + 8, 1.0f);
             BumpAllocator actual = data.allocator;
             actual.used = 0;
             const auto * query = weights_value.fixed_tensor(0, rank, "attn_q_b.weight");
@@ -758,9 +812,73 @@ struct DecodeEngine::Impl {
                 return false;
             }
         }
+        // 40 層 × 384 エキスパートのデバイステーブルを構築する。
+        // owner_rank は ExpertLocation を 0=Gpu0 / 1=Gpu1 / 2=Cpu に対応させる。
+        // 自ランクが所有しないエキスパートのデバイスポインタは nullptr にし、
+        // 別 GPU のアドレスを誤って参照しないようにする。
+        try {
+            for (uint32_t rank = 0; rank < 2; ++rank) {
+                auto & data = ranks[rank];
+                cudaSetDevice(data.rank);
+                if (cudaHostAlloc(&expert_table_staging[rank],
+                                  kExpertCount * sizeof(ExpertDeviceEntry),
+                                  cudaHostAllocDefault) != cudaSuccess) {
+                    error = "expert table staging allocation failed";
+                    return false;
+                }
+                for (uint32_t layer = 0; layer < kLayerCount; ++layer) {
+                    const std::string layer_prefix = "blk." + std::to_string(layer) + ".";
+                    const TensorInfo * gate_info =
+                        loader->find_tensor(layer_prefix + "ffn_gate_exps.weight");
+                    const TensorInfo * up_info =
+                        loader->find_tensor(layer_prefix + "ffn_up_exps.weight");
+                    const TensorInfo * down_info =
+                        loader->find_tensor(layer_prefix + "ffn_down_exps.weight");
+                    if (gate_info == nullptr || up_info == nullptr || down_info == nullptr) {
+                        error = "expert tensor info missing for device table";
+                        return false;
+                    }
+                    ExpertDeviceEntry * staging = expert_table_staging[rank];
+                    for (uint32_t id = 0; id < kExpertCount; ++id) {
+                        const auto & expert = weights->expert(layer, id);
+                        ExpertDeviceEntry & entry = staging[id];
+                        entry = ExpertDeviceEntry{};
+                        entry.gate_row_bytes = gate_info->row_bytes;
+                        entry.up_row_bytes = up_info->row_bytes;
+                        entry.down_row_bytes = down_info->row_bytes;
+                        entry.gate_type = static_cast<uint8_t>(gate_info->type);
+                        entry.up_type = static_cast<uint8_t>(up_info->type);
+                        entry.down_type = static_cast<uint8_t>(down_info->type);
+                        uint8_t owner = 2;
+                        if (expert.location == ExpertLocation::Gpu0) owner = 0;
+                        else if (expert.location == ExpertLocation::Gpu1) owner = 1;
+                        entry.owner_rank = owner;
+                        if (owner == rank) {
+                            entry.gate = expert.device_gate;
+                            entry.up = expert.device_up;
+                            entry.down = expert.device_down;
+                        }
+                    }
+                    if (cudaMalloc(&expert_tables[rank][layer],
+                                   kExpertCount * sizeof(ExpertDeviceEntry)) != cudaSuccess) {
+                        error = "expert device table allocation failed";
+                        return false;
+                    }
+                    if (cudaMemcpyAsync(expert_tables[rank][layer], staging,
+                                        kExpertCount * sizeof(ExpertDeviceEntry),
+                                        cudaMemcpyHostToDevice, data.stream) != cudaSuccess ||
+                        cudaStreamSynchronize(data.stream) != cudaSuccess) {
+                        error = "expert device table upload failed";
+                        return false;
+                    }
+                }
+            }
+        } catch (const std::exception & exception) {
+            error = exception.what();
+            return false;
+        }
         // CPU MoE の一時バッファは起動時に最大サイズで 1 回だけ確保し、
         // 以降の forward ではサイズ変更のみ（再確保なし）で再利用する。
-        cpu_hidden.resize(8 * kEmbedding);
         cpu_input_q8.resize(8 * 20);
         cpu_mid.resize(8 * 6 * 9);
         cpu_output.assign(8 * kEmbedding, 0.0f);
@@ -927,8 +1045,11 @@ struct DecodeEngine::Impl {
                     input.read(reinterpret_cast<char *>(values.data()),
                                static_cast<std::streamsize>(count * sizeof(float)));
                     if (!input) return false;
-                    return cudaMemcpy(destination, values.data(), count * sizeof(float),
-                                      cudaMemcpyHostToDevice) == cudaSuccess;
+                    // デバッグ注入のみ。pageable メモリなので呼び出し中に
+                    // ドライバのステージングへコピーされ、後続カーネルとは
+                    // data.stream の順序で同期する。
+                    return cudaMemcpyAsync(destination, values.data(), count * sizeof(float),
+                                           cudaMemcpyHostToDevice, data.stream) == cudaSuccess;
                 };
                 const std::string previous = std::to_string(layer - 1);
                 if (layer > 0 &&
@@ -1077,13 +1198,10 @@ struct DecodeEngine::Impl {
                 !launch_rms_norm(ws.index_key,
                                  reinterpret_cast<const float *>(indexer_k_norm->data),
                                  ws.index_key, 128, nt, metadata.norm_eps, data.stream)) return false;
-            std::vector<int64_t> block_positions(nt);
-            for (uint32_t token = 0; token < nt; ++token) {
-                block_positions[token] = static_cast<int64_t>(position + token) -
-                                         (ratio == 2 ? 1 : 0);
-            }
-            cudaMemcpy(ws.block_positions, block_positions.data(), nt * sizeof(int64_t),
-                       cudaMemcpyHostToDevice);
+            // ホストからの同期コピーをやめ、ws.positions からデバイス上で作る。
+            compute_block_positions_kernel<<<(nt + 31) / 32, 32, 0, data.stream>>>(
+                ws.positions, ws.block_positions, nt, ratio == 2 ? 1 : 0);
+            if (cudaGetLastError() != cudaSuccess) return false;
             if (!launch_rope(ws.compressor_normed, ws.compressor_normed, 512, nt,
                              ws.block_positions, metadata.compressed_rope, data.stream) ||
                 !launch_indexer_rope(ws.index_key, ws.index_key, ws.block_positions,
@@ -1127,9 +1245,9 @@ struct DecodeEngine::Impl {
                                          data.stream) ||
                     !gemv(*indexer_proj, ws.cur, ws.indexer_w, nt, data) ||
                     !launch_scale(ws.indexer_w, 1.0f / 64.0f, nt * 32, data.stream)) return false;
-                std::vector<float> host_mask(static_cast<size_t>(visible) * nt, 0.0f);
-                cudaMemcpy(ws.indexer_mask, host_mask.data(),
-                           host_mask.size() * sizeof(float), cudaMemcpyHostToDevice);
+                if (cudaMemsetAsync(ws.indexer_mask, 0,
+                                    static_cast<size_t>(visible) * nt * sizeof(float),
+                                    data.stream) != cudaSuccess) return false;
                 data.stage = "Lightning Indexer score";
                 const __half * compressed_cache = owner_ratio == 2
                     ? kv_cache[rank].csa_k(owner) : kv_cache[rank].hca_k();
@@ -1285,52 +1403,132 @@ struct DecodeEngine::Impl {
             dump_debug("ffn_moe_weights_scaled-" + std::to_string(layer), ws.top_weights, 6);
         }
         cudaMemsetAsync(ws.moe_partial, 0, nt * kEmbedding * sizeof(float), data.stream);
-        data.host_top_ids.resize(nt * 6);
-        data.host_top_weights.resize(nt * 6);
-        cudaMemcpyAsync(data.host_top_ids.data(), ws.top_ids, data.host_top_ids.size() * sizeof(int32_t),
-                        cudaMemcpyDeviceToHost, data.stream);
-        cudaMemcpyAsync(data.host_top_weights.data(), ws.top_weights,
-                        data.host_top_weights.size() * sizeof(float), cudaMemcpyDeviceToHost, data.stream);
-        cudaStreamSynchronize(data.stream);
 
         const TensorInfo * gate_info = loader->find_tensor(layer_prefix + "ffn_gate_exps.weight");
         const TensorInfo * up_info = loader->find_tensor(layer_prefix + "ffn_up_exps.weight");
         const TensorInfo * down_info = loader->find_tensor(layer_prefix + "ffn_down_exps.weight");
         if (!gate_info || !up_info || !down_info) return false;
-        data.stage = "GPU experts";
-        std::vector<uint8_t> seen(384, 0);
-        std::vector<float> weights_for_expert(nt);
-        for (size_t slot = 0; slot < data.host_top_ids.size(); ++slot) {
-            const uint32_t id = static_cast<uint32_t>(data.host_top_ids[slot]);
-            const auto & expert = weights->expert(layer, id);
-            if (seen[id] || expert.location != (rank == 0 ? ExpertLocation::Gpu0 : ExpertLocation::Gpu1)) continue;
-            seen[id] = 1;
-            auto gate = expert_descriptor(*gate_info, expert, false, rank);
-            auto up = expert_descriptor(*up_info, expert, false, rank);
-            up.data = expert.device_up;
-            auto down = expert_descriptor(*down_info, expert, true, rank);
-            data.stage = "GPU expert gate";
-            if (!gemv(gate, ws.cur, ws.expert_gate, nt, data)) return false;
-            data.stage = "GPU expert up";
-            if (!gemv(up, ws.cur, ws.expert_up, nt, data)) return false;
-            data.stage = "GPU expert Q2";
-            if (!launch_q2_swiglu(ws.expert_gate, ws.expert_up, ws.expert_activation,
-                                  nt * kExpertFfn, data.stream)) return false;
-            data.stage = "GPU expert down";
-            if (!gemv(down, ws.expert_activation, ws.expert_down, nt, data)) return false;
-            std::fill(weights_for_expert.begin(), weights_for_expert.end(), 0.0f);
-            for (uint32_t token = 0; token < nt; ++token) {
-                for (uint32_t k = 0; k < 6; ++k) {
-                    if (static_cast<uint32_t>(data.host_top_ids[token * 6 + k]) == id) {
-                        weights_for_expert[token] = data.host_top_weights[token * 6 + k];
-                    }
+
+        const bool cpu_moe_active = (rank == 0 && options.enable_cpu_moe);
+        // CPU エキスパート選択とホスト側 GPU ループだけが host の top id を必要とする。
+        // デバイス MoE かつ CPU MoE 無効なら、router 後の同期・読み戻しを完全に省く。
+        const bool need_host_ids = cpu_moe_active || !flags.device_moe;
+        const size_t top_count = static_cast<size_t>(nt) * 6;
+        if (need_host_ids) {
+            cudaMemcpyAsync(data.pinned_top_ids, ws.top_ids, top_count * sizeof(int32_t),
+                            cudaMemcpyDeviceToHost, data.stream);
+            cudaMemcpyAsync(data.pinned_top_weights, ws.top_weights, top_count * sizeof(float),
+                            cudaMemcpyDeviceToHost, data.stream);
+        }
+        if (cpu_moe_active) {
+            cudaMemcpyAsync(data.pinned_cur, ws.cur,
+                            static_cast<size_t>(nt) * kEmbedding * sizeof(float),
+                            cudaMemcpyDeviceToHost, data.stream);
+        }
+        if (need_host_ids) {
+            if (cudaStreamSynchronize(data.stream) != cudaSuccess) return false;
+        }
+
+        // CPU MoE の gate/up フェーズを先に投入し、GPU エキスパート／共有専門家と
+        // オーバーラップさせる。down フェーズは GPU 側の後で投入する。
+        constexpr size_t kGateChunkRows = 256;
+        constexpr size_t kDownChunkRows = 512;
+        const auto submit_cpu_chunks = [&](uint8_t phase, size_t total_rows, size_t chunk_rows) {
+            for (const auto & base : cpu_requests) {
+                for (size_t begin = 0; begin < total_rows; begin += chunk_rows) {
+                    CpuMoeRequest request = base;
+                    request.phase = phase;
+                    request.row_begin = begin;
+                    request.row_end = std::min(begin + chunk_rows, total_rows);
+                    cpu_pool.submit(request);
                 }
             }
-            cudaMemcpy(ws.expert_weights, weights_for_expert.data(), nt * sizeof(float),
-                       cudaMemcpyHostToDevice);
-            data.stage = "GPU expert accumulate";
-            if (!launch_accumulate_weighted(ws.expert_down, ws.expert_weights, ws.moe_partial,
-                                            kEmbedding, nt, data.stream)) return false;
+        };
+        if (cpu_moe_active) {
+            cpu_input_q8.resize(nt * 20);
+            for (uint32_t token = 0; token < nt; ++token) {
+                cpu::quantize_q8_k(data.pinned_cur + token * kEmbedding,
+                                   cpu_input_q8.data() + token * 20, 20);
+            }
+            cpu_requests.clear();
+            cpu_mid.resize(nt * 6 * 9);
+            cpu_output.assign(nt * kEmbedding, 0.0f);
+            cpu_expert_out.assign(nt * 6 * kEmbedding, 0.0f);
+            for (uint32_t token = 0; token < nt; ++token) {
+                for (uint32_t k = 0; k < 6; ++k) {
+                    const uint32_t id = static_cast<uint32_t>(data.pinned_top_ids[token * 6 + k]);
+                    const auto & expert = weights->expert(layer, id);
+                    if (expert.location != ExpertLocation::Cpu) continue;
+                    CpuMoeRequest request;
+                    request.gate = expert.host_gate;
+                    request.up = expert.host_up;
+                    request.down = expert.host_down;
+                    request.gate_type = static_cast<quant::QuantType>(gate_info->type);
+                    request.up_type = static_cast<quant::QuantType>(up_info->type);
+                    request.down_type = static_cast<quant::QuantType>(down_info->type);
+                    request.input = cpu_input_q8.data() + token * 20;
+                    request.input_blocks = 20;
+                    request.activation = cpu_activation.data() + (token * 6 + k) * kExpertFfn;
+                    request.mid_blocks = 9;
+                    request.gate_rows = kExpertFfn;
+                    request.down_rows = kEmbedding;
+                    request.weight = data.pinned_top_weights[token * 6 + k];
+                    request.timeout = nullptr;
+                    const size_t slot = cpu_requests.size();
+                    request.mid = cpu_mid.data() + slot * 9;
+                    request.output = cpu_expert_out.data() + (token * 6 + k) * kEmbedding;
+                    cpu_requests.push_back(request);
+                }
+            }
+            submit_cpu_chunks(0, kExpertFfn, kGateChunkRows);
+        }
+
+        data.stage = "GPU experts";
+        if (flags.device_moe) {
+            // ws.cur の q8_K を作り、384 エキスパート・デバイステーブルで
+            // GPU 所有分をまとめて実行する。
+            if (!launch_quantize_q8_K(ws.cur, ws.q8_k_input, kEmbedding, nt, data.stream) ||
+                !launch_moe_gpu_routed(ws.top_ids, ws.top_weights, ws.cur, ws.q8_k_input,
+                                       expert_tables[rank][layer], ws.moe_partial, nt,
+                                       rank, data.stream)) return false;
+        } else {
+            std::vector<uint8_t> seen(384, 0);
+            // 重みステージは 1 レイヤー内の top スロットごとに別領域を使う。
+            // ホストループ経路は各レイヤー頭で router 同期があるため、次レイヤーで
+            // 上書きする前に前レイヤーの H2D は完了している。
+            for (size_t slot = 0; slot < top_count; ++slot) {
+                const uint32_t id = static_cast<uint32_t>(data.pinned_top_ids[slot]);
+                const auto & expert = weights->expert(layer, id);
+                if (seen[id] || expert.location != (rank == 0 ? ExpertLocation::Gpu0 : ExpertLocation::Gpu1)) continue;
+                seen[id] = 1;
+                auto gate = expert_descriptor(*gate_info, expert, false, rank);
+                auto up = expert_descriptor(*up_info, expert, false, rank);
+                up.data = expert.device_up;
+                auto down = expert_descriptor(*down_info, expert, true, rank);
+                data.stage = "GPU expert gate";
+                if (!gemv(gate, ws.cur, ws.expert_gate, nt, data)) return false;
+                data.stage = "GPU expert up";
+                if (!gemv(up, ws.cur, ws.expert_up, nt, data)) return false;
+                data.stage = "GPU expert Q2";
+                if (!launch_q2_swiglu(ws.expert_gate, ws.expert_up, ws.expert_activation,
+                                      nt * kExpertFfn, data.stream)) return false;
+                data.stage = "GPU expert down";
+                if (!gemv(down, ws.expert_activation, ws.expert_down, nt, data)) return false;
+                float * staged_weights = data.pinned_expert_weights + slot * nt;
+                std::fill(staged_weights, staged_weights + nt, 0.0f);
+                for (uint32_t token = 0; token < nt; ++token) {
+                    for (uint32_t k = 0; k < 6; ++k) {
+                        if (static_cast<uint32_t>(data.pinned_top_ids[token * 6 + k]) == id) {
+                            staged_weights[token] = data.pinned_top_weights[token * 6 + k];
+                        }
+                    }
+                }
+                cudaMemcpyAsync(ws.expert_weights, staged_weights, nt * sizeof(float),
+                                cudaMemcpyHostToDevice, data.stream);
+                data.stage = "GPU expert accumulate";
+                if (!launch_accumulate_weighted(ws.expert_down, ws.expert_weights, ws.moe_partial,
+                                                kEmbedding, nt, data.stream)) return false;
+            }
         }
 
         if (nt == 1) {
@@ -1364,72 +1562,21 @@ struct DecodeEngine::Impl {
                        ws.shared_partial, kEmbedding);
         }
         cudaMemsetAsync(ws.ffn_partial, 0, nt * kEmbedding * sizeof(float), data.stream);
-        std::vector<float> ones(nt, 1.0f);
-        cudaMemcpy(ws.expert_weights, ones.data(), nt * sizeof(float),
-                   cudaMemcpyHostToDevice);
+        // pinned_ones は内容が常に 1.0f なので、転送が完了する前に書き換わっても
+        // 値は同一。同一 stream 上の小さな H2D として非同期に投入する。
+        cudaMemcpyAsync(ws.expert_weights, data.pinned_ones, nt * sizeof(float),
+                        cudaMemcpyHostToDevice, data.stream);
         if (!launch_accumulate_weighted(ws.moe_partial, ws.expert_weights, ws.ffn_partial,
                                         kEmbedding, nt, data.stream) ||
             !launch_accumulate_weighted(ws.shared_partial, ws.expert_weights, ws.ffn_partial,
                                         kEmbedding, nt, data.stream)) return false;
         mark(data, ProfileSection::MOE_CPU);
         data.stage = "CPU MoE";
-        if (rank == 0 && options.enable_cpu_moe) {
-            cpu_hidden.resize(nt * kEmbedding);
-            cudaMemcpyAsync(cpu_hidden.data(), ws.cur, cpu_hidden.size() * sizeof(float),
-                            cudaMemcpyDeviceToHost, data.stream);
-            cudaStreamSynchronize(data.stream);
-            cpu_input_q8.resize(nt * 20);
-            for (uint32_t token = 0; token < nt; ++token) {
-                cpu::quantize_q8_k(cpu_hidden.data() + token * kEmbedding,
-                              cpu_input_q8.data() + token * 20, 20);
-            }
-            cpu_requests.clear();
-            cpu_mid.resize(nt * 6 * 9);
-            cpu_output.assign(nt * kEmbedding, 0.0f);
-            cpu_expert_out.assign(nt * 6 * kEmbedding, 0.0f);
-            for (uint32_t token = 0; token < nt; ++token) {
-                for (uint32_t k = 0; k < 6; ++k) {
-                    const uint32_t id = static_cast<uint32_t>(data.host_top_ids[token * 6 + k]);
-                    const auto & expert = weights->expert(layer, id);
-                    if (expert.location != ExpertLocation::Cpu) continue;
-                    CpuMoeRequest request;
-                    request.gate = expert.host_gate;
-                    request.up = expert.host_up;
-                    request.down = expert.host_down;
-                    request.gate_type = static_cast<quant::QuantType>(gate_info->type);
-                    request.up_type = static_cast<quant::QuantType>(up_info->type);
-                    request.down_type = static_cast<quant::QuantType>(down_info->type);
-                    request.input = cpu_input_q8.data() + token * 20;
-                    request.input_blocks = 20;
-                    request.activation = cpu_activation.data() + (token * 6 + k) * kExpertFfn;
-                    request.mid_blocks = 9;
-                    request.gate_rows = kExpertFfn;
-                    request.down_rows = kEmbedding;
-                    request.weight = data.host_top_weights[token * 6 + k];
-                    request.timeout = nullptr;
-                    const size_t slot = cpu_requests.size();
-                    request.mid = cpu_mid.data() + slot * 9;
-                    request.output = cpu_expert_out.data() + (token * 6 + k) * kEmbedding;
-                    cpu_requests.push_back(request);
-                }
-            }
-            // 行チャンク並列（gate/up -> down の 2 フェーズ）。
-            constexpr size_t kGateChunkRows = 256;
-            constexpr size_t kDownChunkRows = 512;
-            const auto submit_chunks = [&](uint8_t phase, size_t total_rows, size_t chunk_rows) {
-                for (const auto & base : cpu_requests) {
-                    for (size_t begin = 0; begin < total_rows; begin += chunk_rows) {
-                        CpuMoeRequest request = base;
-                        request.phase = phase;
-                        request.row_begin = begin;
-                        request.row_end = std::min(begin + chunk_rows, total_rows);
-                        cpu_pool.submit(request);
-                    }
-                }
-            };
-            submit_chunks(0, kExpertFfn, kGateChunkRows);
+        if (cpu_moe_active) {
+            // phase 0（gate/up）は GPU エキスパートより前に投入済み。
             bool cpu_ok = cpu_pool.wait_idle();
-            submit_chunks(1, kEmbedding, kDownChunkRows);
+            // phase 1（down）を投入してから mailbox の dispatch/combine を起動する。
+            submit_cpu_chunks(1, kEmbedding, kDownChunkRows);
             const uint64_t sequence = ++mailbox_sequence;
             if (!launch_cpu_dispatch(request_sequence, sequence, data.stream) ||
                 !launch_cpu_combine(done_sequence, sequence, ws.timeout_flag, 5000000000ULL,
@@ -1440,6 +1587,7 @@ struct DecodeEngine::Impl {
                 set_error("CPU MoE timeout");
                 return false;
             }
+            // k=0..5 の固定順加算は従来どおり（決定性維持）。
             for (uint32_t token = 0; token < nt; ++token) {
                 for (uint32_t k = 0; k < 6; ++k) {
                     const float * source = cpu_expert_out.data() + (token * 6 + k) * kEmbedding;
