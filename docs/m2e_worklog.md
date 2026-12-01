@@ -50,3 +50,26 @@
 - FA warp 版: 数値順変化 → 品質悪化
 - hc_mixes split/combine の単一化: 縮約順変化 → 品質悪化
 - dummy 重み読みの dual_2/4: 未実装（nt=4）
+
+## 実測推移（2026-12-02 追加）
+- fa shared-q + half2（bit一致）: GPU-only 47.33 → 47.58
+- CPU chunk 32/64（bit一致）: Hybrid 72.2 → 59.33（最良）。32/32 は 60.77、16/128 は 61.11 でやや悪化→ 32/64 確定。
+- cpu_threads 16/32/48: 32 が最良（16→70.2 / 32→60.9 / 48→92.0）
+- FA 512 スレッド: 差はノイズ範囲（47.3→47.3）→ 256 スレッド維持。
+- テンプレート化（FA 512）は無効と判断。
+- 現状: GPU-only 47.65 / Hybrid 59.3-67.5（構成管理とノイズで変動）
+
+## 残タスク（未達）
+- GPU 単体 ≤ 25.0: bit-exact では到達しない（残FA/MOE_GPU/HC の構造変更は数値順変化で品質超過）
+- Hybrid ≤ 35.0: GPU0 側セクション合計 52.3ms + ホストオーバーヘッド ~7ms が残る
+- CPU 増分 ≤ 10.0: 現状 ~14.3ms（GPU-only 47.6 → hybrid 62-63）
+- 品質ガード: env 由来（stash 診断でコード起因ではないことを確認済み）
+
+## 最終検証（2026-12-02）
+- ctest: 3/3 PASS（loader-smoke / unit / verify-nt4）
+- verify-nt4: gpu-only/hybrid max_abs = 0
+- verify-graph: 12 ステップ max_abs = 0
+- eval: KLD 0.035576 / CE-PPL 2.830427 / Top-1 60/64（全てベースライン同値）
+- 温度: GPU0 74℃ / GPU1 68℃（85℃未満）
+- MemAvailable: 113 GiB（16 GiBガード維持）
+- RTX 3090 新規割当: 0 MiB（変更なし）
