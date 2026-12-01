@@ -31,6 +31,7 @@ struct block_f32 { float value; };
 struct block_f16 { uint16_t bits; };
 struct block_bf16 { uint16_t bits; };
 struct block_q8_0 { uint16_t d; int8_t qs[32]; };
+struct block_q8_1 { uint16_t d; uint16_t s; int8_t qs[32]; };
 struct block_q5_K {
     uint16_t d;
     uint16_t dmin;
@@ -57,6 +58,8 @@ static_assert(sizeof(block_f16) == 2);
 static_assert(sizeof(block_bf16) == 2);
 static_assert(sizeof(block_q8_0) == 34);
 static_assert(offsetof(block_q8_0, qs) == 2);
+static_assert(sizeof(block_q8_1) == 36);
+static_assert(offsetof(block_q8_1, qs) == 4);
 static_assert(sizeof(block_q5_K) == 176);
 static_assert(offsetof(block_q5_K, scales) == 4);
 static_assert(sizeof(block_q6_K) == 210);

@@ -124,12 +124,13 @@ __device__ float quant_element(quant::QuantType type, const uint8_t * block, siz
             const size_t ib = k / 32;
             const size_t l = (k % 32) / 8;
             const size_t j = k % 8;
-            uint32_t aux[2];
-            *reinterpret_cast<uint64_t *>(aux) = *reinterpret_cast<const uint64_t *>(q->qs + 4 * ib);
-            const auto * bytes = reinterpret_cast<const uint8_t *>(aux);
-            const float db = half_to_float(q->d) * (0.5f + (aux[1] >> 28)) * 0.25f;
-            const uint8_t signs = d_ksigns_iq2xs[(aux[1] >> (7 * l)) & 127];
-            const auto * grid = reinterpret_cast<const uint8_t *>(d_iq2xxs_grid + bytes[l]);
+            const uint32_t high = static_cast<uint32_t>(q->qs[4 * ib + 2]) |
+                                  (static_cast<uint32_t>(q->qs[4 * ib + 3]) << 16);
+            const uint8_t grid_index = static_cast<uint8_t>(q->qs[4 * ib + l / 2] >>
+                                                            (8 * (l % 2)));
+            const float db = half_to_float(q->d) * (0.5f + (high >> 28)) * 0.25f;
+            const uint8_t signs = d_ksigns_iq2xs[(high >> (7 * l)) & 127];
+            const auto * grid = reinterpret_cast<const uint8_t *>(d_iq2xxs_grid + grid_index);
             return db * grid[j] * ((signs & d_kmask_iq2xs[j]) ? -1.0f : 1.0f);
         }
         case quant::QuantType::IQ2_XS: {
@@ -214,12 +215,12 @@ __global__ void hc_sinkhorn_kernel(const float * mixes, const float * scale,
             matrix[dst + 4 * src] = m[8 + dst + 4 * src] * scale[2] + base[8 + dst + 4 * src];
         }
     }
-    for (size_t dst = 0; dst < 4; ++dst) {
-        float maximum = matrix[dst];
-        for (size_t src = 1; src < 4; ++src) maximum = fmaxf(maximum, matrix[dst + 4 * src]);
+    for (size_t src = 0; src < 4; ++src) {
+        float maximum = matrix[4 * src];
+        for (size_t dst = 1; dst < 4; ++dst) maximum = fmaxf(maximum, matrix[dst + 4 * src]);
         float denom = 0.0f;
-        for (size_t src = 0; src < 4; ++src) denom += expf(matrix[dst + 4 * src] - maximum);
-        for (size_t src = 0; src < 4; ++src) {
+        for (size_t dst = 0; dst < 4; ++dst) denom += expf(matrix[dst + 4 * src] - maximum);
+        for (size_t dst = 0; dst < 4; ++dst) {
             matrix[dst + 4 * src] = expf(matrix[dst + 4 * src] - maximum) / denom + eps;
         }
     }
@@ -302,7 +303,7 @@ __global__ void rope_kernel(const float * input, float * output, size_t n,
             logf(static_cast<float>(params.n_ctx_orig) /
                  (params.beta_slow * 2.0f * static_cast<float>(M_PI))) /
             (2.0f * logf(params.freq_base)));
-        const float y = (static_cast<float>(params.offset + 2 * pair) / 2.0f - corr_low) /
+        const float y = (static_cast<float>(pair) - corr_low) /
                         fmaxf(0.001f, corr_high - corr_low);
         const float ramp = (1.0f - fminf(1.0f, fmaxf(0.0f, y))) * params.ext_factor;
         theta = params.freq_scale * theta_extrap * (1.0f - ramp) + theta_extrap * ramp;
@@ -318,11 +319,198 @@ __global__ void rope_kernel(const float * input, float * output, size_t n,
     (void) nt;
 }
 
+template <bool Inverse>
+__global__ void rope_heads_kernel(const float * input, float * output,
+                                  uint32_t heads, size_t head_dim, uint32_t nt,
+                                  const int64_t * positions, RopeParams params) {
+    const size_t token = blockIdx.x;
+    const size_t head = blockIdx.y;
+    const size_t pair = blockIdx.z;
+    const size_t i0 = params.offset + 2 * pair;
+    if (i0 + 1 >= head_dim) return;
+    const float theta_scale = powf(params.freq_base, -2.0f / params.dimension_count);
+    const float theta_extrap = static_cast<float>(positions[token]) *
+                               powf(theta_scale, static_cast<float>(pair));
+    float theta = params.freq_scale * theta_extrap;
+    float mscale = params.attn_factor;
+    if (params.ext_factor != 0.0f) {
+        const float corr_low = fmaxf(0.0f, params.dimension_count *
+            logf(static_cast<float>(params.n_ctx_orig) /
+                 (params.beta_fast * 2.0f * static_cast<float>(M_PI))) /
+            (2.0f * logf(params.freq_base)));
+        const float corr_high = fminf(static_cast<float>(params.dimension_count - 1),
+            params.dimension_count *
+            logf(static_cast<float>(params.n_ctx_orig) /
+                 (params.beta_slow * 2.0f * static_cast<float>(M_PI))) /
+            (2.0f * logf(params.freq_base)));
+        const float y = (static_cast<float>(pair) - corr_low) /
+                        fmaxf(0.001f, corr_high - corr_low);
+        const float ramp = (1.0f - fminf(1.0f, fmaxf(0.0f, y))) * params.ext_factor;
+        theta = params.freq_scale * theta_extrap * (1.0f - ramp) + theta_extrap * ramp;
+        mscale *= 1.0f + 0.1f * logf(1.0f / params.freq_scale);
+    }
+    float cosine = cosf(theta) * mscale;
+    float sine = sinf(theta) * mscale;
+    if constexpr (Inverse) sine = -sine;
+    const size_t base = (token * heads + head) * head_dim;
+    const float x0 = input[base + i0];
+    const float x1 = input[base + i0 + 1];
+    output[base + i0] = x0 * cosine - x1 * sine;
+    output[base + i0 + 1] = x0 * sine + x1 * cosine;
+    (void) nt;
+}
+
 __global__ void q2_kernel(const float * gate, const float * up, float * output) {
     const size_t i = blockIdx.x * blockDim.x + threadIdx.x;
     const float g = fminf(gate[i], 10.0f);
     const float u = fmaxf(-10.0f, fminf(10.0f, up[i]));
     output[i] = g / (1.0f + expf(-g)) * u;
+}
+
+__global__ void scale_kernel(float * values, float scale) {
+    const size_t index = blockIdx.x * blockDim.x + threadIdx.x;
+    values[index] *= scale;
+}
+
+__global__ void quantize_q8_1_kernel(const float * input, quant::block_q8_1 * output,
+                                     size_t n, uint32_t nt) {
+    const size_t token = blockIdx.x;
+    const size_t block = blockIdx.y;
+    const size_t base = token * n + block * 32;
+    const float value = base + threadIdx.x < token * n + n ? input[base + threadIdx.x] : 0.0f;
+    __shared__ float maximum[32];
+    maximum[threadIdx.x] = fabsf(value);
+    __syncthreads();
+    for (size_t offset = 16; offset > 0; offset >>= 1) {
+        if (threadIdx.x < offset) maximum[threadIdx.x] = fmaxf(maximum[threadIdx.x],
+                                                               maximum[threadIdx.x + offset]);
+        __syncthreads();
+    }
+    const float d = maximum[0] / 127.0f;
+    const int q = maximum[0] == 0.0f ? 0 : static_cast<int>(roundf(value / d));
+    __shared__ int sum[32];
+    sum[threadIdx.x] = q;
+    __syncthreads();
+    for (size_t offset = 16; offset > 0; offset >>= 1) {
+        if (threadIdx.x < offset) sum[threadIdx.x] += sum[threadIdx.x + offset];
+        __syncthreads();
+    }
+    output[token * (n / 32) + block].qs[threadIdx.x] = static_cast<int8_t>(q);
+    if (threadIdx.x == 0) {
+        auto & target = output[token * (n / 32) + block];
+        target.d = __half_as_ushort(__float2half(d));
+        target.s = __half_as_ushort(__float2half(d * sum[0]));
+    }
+    (void) nt;
+}
+
+__global__ void quantize_q8_K_kernel(const float * input, quant::block_q8_K * output,
+                                     size_t n, uint32_t nt) {
+    const size_t token = blockIdx.x;
+    const size_t block = blockIdx.y;
+    const float * values = input + token * n + block * 256;
+    __shared__ float magnitudes[256];
+    __shared__ float values_shared[256];
+    __shared__ float signed_maximum;
+    const float value = values[threadIdx.x];
+    values_shared[threadIdx.x] = value;
+    magnitudes[threadIdx.x] = fabsf(value);
+    __syncthreads();
+    for (size_t offset = 128; offset > 0; offset >>= 1) {
+        if (threadIdx.x < offset) magnitudes[threadIdx.x] = fmaxf(magnitudes[threadIdx.x],
+                                                                  magnitudes[threadIdx.x + offset]);
+        __syncthreads();
+    }
+    if (threadIdx.x == 0) {
+        const float amax = magnitudes[0];
+        float maximum = 0.0f;
+        bool found = false;
+        for (size_t i = 0; i < 256; ++i) {
+            if (!found && fabsf(values_shared[i]) == amax) {
+                maximum = values_shared[i];
+                found = true;
+            }
+        }
+        signed_maximum = maximum;
+    }
+    __syncthreads();
+    auto & target = output[token * (n / 256) + block];
+    if (signed_maximum == 0.0f) {
+        if (threadIdx.x == 0) {
+            target.d = 0.0f;
+            for (size_t i = 0; i < 256; ++i) target.qs[i] = 0;
+            for (size_t i = 0; i < 16; ++i) target.bsums[i] = 0;
+        }
+        return;
+    }
+    const float iscale = -127.0f / signed_maximum;
+    int q = static_cast<int>(nearbyintf(iscale * value));
+    q = q > 127 ? 127 : q;
+    target.qs[threadIdx.x] = static_cast<int8_t>(q);
+    __syncthreads();
+    if (threadIdx.x < 16) {
+        int sum = 0;
+        for (size_t i = 0; i < 16; ++i) sum += target.qs[threadIdx.x * 16 + i];
+        target.bsums[threadIdx.x] = static_cast<int16_t>(sum);
+    }
+    if (threadIdx.x == 0) target.d = 1.0f / iscale;
+    (void) nt;
+}
+
+__global__ void gemv_q8_K_kernel(const uint8_t * weight, size_t row_bytes,
+                                 const quant::block_q8_K * input, float * output,
+                                 size_t n_input, size_t n_output, uint32_t nt,
+                                 size_t block_bytes, quant::QuantType type) {
+    const size_t token = blockIdx.x / n_output;
+    const size_t row = blockIdx.x % n_output;
+    const size_t blocks = n_input / 256;
+    const uint8_t * row_data = weight + row * row_bytes;
+    float sum = 0.0f;
+    for (size_t block = 0; block < blocks; ++block) {
+        const uint8_t * data = row_data + block * block_bytes;
+        const quant::block_q8_K & quantized = input[token * blocks + block];
+        for (size_t k = threadIdx.x; k < 256; k += blockDim.x) {
+            sum += quant_element(type, data, k) * quantized.qs[k] * quantized.d;
+        }
+    }
+    __shared__ float partial[256];
+    partial[threadIdx.x] = sum;
+    __syncthreads();
+    for (size_t offset = 128; offset > 0; offset >>= 1) {
+        if (threadIdx.x < offset) partial[threadIdx.x] += partial[threadIdx.x + offset];
+        __syncthreads();
+    }
+    if (threadIdx.x == 0) output[token * n_output + row] = partial[0];
+}
+
+__global__ void gemv_q8_1_kernel(const uint8_t * weight, size_t row_bytes,
+                                 const quant::block_q8_1 * input, float * output,
+                                 size_t n_input, size_t n_output, uint32_t nt,
+                                 size_t block_size, size_t block_bytes,
+                                 quant::QuantType type) {
+    const size_t token = blockIdx.x / n_output;
+    const size_t row = blockIdx.x % n_output;
+    const size_t blocks = n_input / block_size;
+    const uint8_t * row_data = weight + row * row_bytes;
+    float sum = 0.0f;
+    for (size_t block = 0; block < blocks; ++block) {
+        const uint8_t * data = row_data + block * block_bytes;
+        const quant::block_q8_1 * q8 = input + token * (n_input / 32) +
+                                      block * (block_size / 32);
+        for (size_t k = threadIdx.x; k < block_size; k += blockDim.x) {
+            const quant::block_q8_1 & quantized = q8[k / 32];
+            sum += quant_element(type, data, k) * quantized.qs[k % 32] *
+                   half_to_float(quantized.d);
+        }
+    }
+    __shared__ float partial[256];
+    partial[threadIdx.x] = sum;
+    __syncthreads();
+    for (size_t offset = 128; offset > 0; offset >>= 1) {
+        if (threadIdx.x < offset) partial[threadIdx.x] += partial[threadIdx.x + offset];
+        __syncthreads();
+    }
+    if (threadIdx.x == 0) output[token * n_output + row] = partial[0];
 }
 
 __global__ void gemv_kernel(const uint8_t * weight, size_t row_bytes,
@@ -476,6 +664,7 @@ __global__ void topk_rows_kernel(const float * score, const uint8_t * candidate_
     float selected_score[512];
     uint32_t count = 0;
     const uint32_t wanted = k < n_visible ? k : n_visible;
+    for (uint32_t i = 0; i < k; ++i) ids[i * nt + token] = -1;
     for (uint32_t row = 0; row < n_visible; ++row) {
         if (candidate_mask != nullptr && candidate_mask[row * nt + token] == 0) continue;
         const float value = score[row * nt + token];
@@ -530,6 +719,23 @@ __global__ void gather_compressed_k_kernel(const __half * cache, const int32_t *
     }
 }
 
+__global__ void hadamard_rotate_kernel(float * data, size_t n) {
+    float * row = data + static_cast<size_t>(blockIdx.x) * n;
+    for (size_t stride = 1; stride < n; stride <<= 1) {
+        const size_t half = stride;
+        for (size_t i = threadIdx.x; i < n / 2; i += blockDim.x) {
+            const size_t base = (i / half) * (half * 2) + (i % half);
+            const float a = row[base];
+            const float b = row[base + half];
+            row[base] = a + b;
+            row[base + half] = a - b;
+        }
+        __syncthreads();
+    }
+    const float scale = rsqrtf(static_cast<float>(n));
+    for (size_t i = threadIdx.x; i < n; i += blockDim.x) row[i] *= scale;
+}
+
 __global__ void flash_attention_kernel(const float * q, const __half * k,
                                        const float * mask, const float * sinks,
                                        float * output, uint32_t n_heads,
@@ -548,7 +754,8 @@ __global__ void flash_attention_kernel(const float * q, const __half * k,
             weights[key] = dot * 0.044194173824159216f + mask[key * nt + token];
             maximum = fmaxf(maximum, weights[key]);
         }
-        float denominator = expf(sinks[head]);
+        maximum = fmaxf(maximum, sinks[head]);
+        float denominator = expf(sinks[head] - maximum);
         for (uint32_t key = 0; key < n_kv; ++key) {
             weights[key] = expf(weights[key] - maximum);
             denominator += weights[key];
@@ -677,6 +884,162 @@ __global__ void gather_raw_k_kernel(const __half * cache, const int64_t * positi
     }
 }
 
+__global__ void engram_apply_kernel(float * inp_l, const float * engram_output,
+                                    const float * gate_weight, size_t n,
+                                    uint32_t nt) {
+    const size_t token = blockIdx.x;
+    const size_t stream = blockIdx.y;
+    float * x = inp_l + (token * 4 + stream) * n;
+    const float * key = engram_output + token * 25600 + stream * n;
+    const float * value = engram_output + token * 25600 + 20480;
+    float sum_x = 0.0f;
+    float sum_k = 0.0f;
+    for (size_t i = threadIdx.x; i < n; i += blockDim.x) {
+        sum_x += x[i] * x[i];
+        sum_k += key[i] * key[i];
+    }
+    __shared__ float partial_x[256];
+    __shared__ float partial_k[256];
+    partial_x[threadIdx.x] = sum_x;
+    partial_k[threadIdx.x] = sum_k;
+    __syncthreads();
+    for (size_t offset = 128; offset > 0; offset >>= 1) {
+        if (threadIdx.x < offset) {
+            partial_x[threadIdx.x] += partial_x[threadIdx.x + offset];
+            partial_k[threadIdx.x] += partial_k[threadIdx.x + offset];
+        }
+        __syncthreads();
+    }
+    const float scale_x = rsqrtf(partial_x[0] / n + 1e-20f);
+    const float scale_k = rsqrtf(partial_k[0] / n + 1e-20f);
+    float dot = 0.0f;
+    for (size_t i = threadIdx.x; i < n; i += blockDim.x) {
+        dot += x[i] * scale_x * key[i] * scale_k * gate_weight[i + stream * n];
+    }
+    __shared__ float partial_dot[256];
+    partial_dot[threadIdx.x] = dot;
+    __syncthreads();
+    for (size_t offset = 128; offset > 0; offset >>= 1) {
+        if (threadIdx.x < offset) partial_dot[threadIdx.x] += partial_dot[threadIdx.x + offset];
+        __syncthreads();
+    }
+    const float score = partial_dot[0] * rsqrtf(static_cast<float>(n));
+    const float magnitude = sqrtf(fmaxf(fabsf(score), 1e-6f));
+    const float signed_magnitude = score < 0.0f ? -magnitude : magnitude;
+    const float gate = 1.0f / (1.0f + expf(-signed_magnitude));
+    for (size_t i = threadIdx.x; i < n; i += blockDim.x) x[i] += value[i] * gate;
+    (void) nt;
+}
+
+__global__ void compressor_state_kernel(const float * values, const float * scores,
+                                        const int64_t * positions, float * state_values,
+                                        float * state_scores, uint32_t state_size,
+                                        uint32_t ratio, float * compressed,
+                                        uint8_t * valid, uint32_t nt) {
+    const size_t token = blockIdx.x;
+    const int64_t position = positions[token];
+    const size_t state_index = static_cast<size_t>(position) % state_size;
+    for (size_t dim = threadIdx.x; dim < 512; dim += blockDim.x) {
+        state_values[state_index * 512 + dim] = values[token * 512 + dim];
+        state_scores[state_index * 512 + dim] = scores[token * 512 + dim];
+        if (ratio == 1) {
+            compressed[token * 512 + dim] = values[token * 512 + dim];
+        } else if ((position + 1) % 2 == 0) {
+            const size_t previous = (static_cast<size_t>(position) + state_size - 1) % state_size;
+            const float s0 = state_scores[previous * 512 + dim];
+            const float s1 = state_scores[state_index * 512 + dim];
+            const float maximum = fmaxf(s0, s1);
+            const float e0 = expf(s0 - maximum);
+            const float e1 = expf(s1 - maximum);
+            compressed[token * 512 + dim] =
+                (e0 * state_values[previous * 512 + dim] +
+                 e1 * state_values[state_index * 512 + dim]) / (e0 + e1 + 1e-20f);
+        } else {
+            compressed[token * 512 + dim] = values[token * 512 + dim];
+        }
+    }
+    __syncthreads();
+    if (threadIdx.x == 0) valid[token] = ratio == 1 || (position + 1) % 2 == 0;
+    (void) nt;
+}
+
+__global__ void write_compressed_k_kernel(const float * compressed,
+                                          const float * index_key,
+                                          const int64_t * positions,
+                                          const uint8_t * valid, uint32_t ratio,
+                                          __half * cache, uint32_t nt) {
+    const size_t index = blockIdx.x * blockDim.x + threadIdx.x;
+    if (index >= static_cast<size_t>(nt) * 640) return;
+    const size_t token = index / 640;
+    const size_t dim = index % 640;
+    if (!valid[token]) return;
+    const size_t row = ratio == 1 ? static_cast<size_t>(positions[token])
+                                  : static_cast<size_t>(positions[token]) / 2;
+    cache[row * 640 + dim] = __float2half(dim < 512 ? compressed[token * 512 + dim]
+                                                    : index_key[token * 128 + dim - 512]);
+}
+
+__global__ void indexer_rope_kernel(const float * input, float * output,
+                                    const int64_t * positions,
+                                    RopeParams params, uint32_t heads,
+                                    uint32_t nt) {
+    const size_t token = blockIdx.x;
+    const size_t head = blockIdx.y;
+    const size_t pair = blockIdx.z;
+    const size_t i0 = params.offset + 2 * pair;
+    if (i0 + 1 >= params.dimension_count + params.offset) return;
+    const float theta_scale = powf(params.freq_base, -2.0f / params.dimension_count);
+    const float theta_extrap = static_cast<float>(positions[token]) *
+                               powf(theta_scale, static_cast<float>(pair));
+    float theta = params.freq_scale * theta_extrap;
+    float mscale = params.attn_factor;
+    if (params.ext_factor != 0.0f) {
+        const float corr_low = fmaxf(0.0f, params.dimension_count *
+            logf(static_cast<float>(params.n_ctx_orig) /
+                 (params.beta_fast * 2.0f * static_cast<float>(M_PI))) /
+            (2.0f * logf(params.freq_base)));
+        const float corr_high = fminf(static_cast<float>(params.dimension_count - 1),
+            params.dimension_count *
+            logf(static_cast<float>(params.n_ctx_orig) /
+                 (params.beta_slow * 2.0f * static_cast<float>(M_PI))) /
+            (2.0f * logf(params.freq_base)));
+        const float y = (static_cast<float>(pair) - corr_low) /
+                        fmaxf(0.001f, corr_high - corr_low);
+        const float ramp = (1.0f - fminf(1.0f, fmaxf(0.0f, y))) * params.ext_factor;
+        theta = params.freq_scale * theta_extrap * (1.0f - ramp) + theta_extrap * ramp;
+        mscale *= 1.0f + 0.1f * logf(1.0f / params.freq_scale);
+    }
+    const float cosine = cosf(theta) * mscale;
+    const float sine = sinf(theta) * mscale;
+    const size_t base = (token * heads + head) * 128;
+    const float x0 = input[base + i0];
+    const float x1 = input[base + i0 + 1];
+    output[base + i0] = x0 * cosine - x1 * sine;
+    output[base + i0 + 1] = x0 * sine + x1 * cosine;
+    (void) nt;
+}
+
+__global__ void combine_attention_k_kernel(const __half * raw, const float * selected,
+                                           const int32_t * topk_ids, __half * output,
+                                           const float * raw_mask, float * output_mask,
+                                           uint32_t nt, uint32_t selected_count) {
+    const size_t index = blockIdx.x * blockDim.x + threadIdx.x;
+    if (index >= static_cast<size_t>(nt) * 768 * 512) return;
+    const size_t dim = index % 512;
+    const size_t row = (index / 512) % 768;
+    const size_t token = index / (768 * 512);
+    if (row < 256) {
+        output[index] = raw[(token * 256 + row) * 512 + dim];
+        output_mask[row * nt + token] = raw_mask[row * nt + token];
+    } else {
+        const uint32_t slot = row - 256;
+        const int32_t id = slot < selected_count ? topk_ids[slot * nt + token] : -1;
+        output[index] = id >= 0 ? __float2half(selected[(token * selected_count + slot) * 512 + dim])
+                                : __float2half(0.0f);
+        output_mask[row * nt + token] = id >= 0 ? 0.0f : -INFINITY;
+    }
+}
+
 } // namespace
 
 bool initialize_decode_kernels(int rank) {
@@ -751,6 +1114,36 @@ bool launch_derope(const float * input, float * output, size_t n, uint32_t nt,
     return cudaGetLastError() == cudaSuccess;
 }
 
+bool launch_rope_heads(const float * input, float * output, uint32_t heads,
+                       size_t head_dim, uint32_t nt, const int64_t * positions,
+                       const RopeParams & params, cudaStream_t stream) {
+    if (input == nullptr || output == nullptr || heads == 0 || head_dim == 0 ||
+        nt == 0 || positions == nullptr || params.dimension_count == 0 ||
+        params.offset + params.dimension_count > head_dim) return false;
+    if (input != output &&
+        cudaMemcpyAsync(output, input, static_cast<size_t>(nt) * heads * head_dim * sizeof(float),
+                        cudaMemcpyDeviceToDevice, stream) != cudaSuccess) return false;
+    const dim3 grid(nt, heads, params.dimension_count / 2);
+    rope_heads_kernel<false><<<grid, 32, 0, stream>>>(input, output, heads, head_dim,
+                                                     nt, positions, params);
+    return cudaGetLastError() == cudaSuccess;
+}
+
+bool launch_derope_heads(const float * input, float * output, uint32_t heads,
+                         size_t head_dim, uint32_t nt, const int64_t * positions,
+                         const RopeParams & params, cudaStream_t stream) {
+    if (input == nullptr || output == nullptr || heads == 0 || head_dim == 0 ||
+        nt == 0 || positions == nullptr || params.dimension_count == 0 ||
+        params.offset + params.dimension_count > head_dim) return false;
+    if (input != output &&
+        cudaMemcpyAsync(output, input, static_cast<size_t>(nt) * heads * head_dim * sizeof(float),
+                        cudaMemcpyDeviceToDevice, stream) != cudaSuccess) return false;
+    const dim3 grid(nt, heads, params.dimension_count / 2);
+    rope_heads_kernel<true><<<grid, 32, 0, stream>>>(input, output, heads, head_dim,
+                                                    nt, positions, params);
+    return cudaGetLastError() == cudaSuccess;
+}
+
 bool launch_q2_swiglu(const float * gate, const float * up, float * output,
                       size_t count, cudaStream_t stream) {
     if (gate == nullptr || up == nullptr || output == nullptr || count == 0) return false;
@@ -775,6 +1168,65 @@ bool launch_gemv(const DeviceTensor & weight, const float * input, float * outpu
     gemv_kernel<<<static_cast<unsigned int>(grid_size), 256, 0, stream>>>(weight.data, weight.row_bytes, input, output,
                                           n_input, n_output, nt, traits.block_size,
                                           traits.block_bytes, type);
+    return cudaGetLastError() == cudaSuccess;
+}
+
+bool launch_quantize_q8_1(const float * input, quant::block_q8_1 * output,
+                          size_t n, uint32_t nt, cudaStream_t stream) {
+    if (input == nullptr || output == nullptr || n == 0 || n % 32 != 0 || nt == 0) return false;
+    const dim3 grid(nt, static_cast<unsigned int>(n / 32));
+    quantize_q8_1_kernel<<<grid, 32, 0, stream>>>(input, output, n, nt);
+    return cudaGetLastError() == cudaSuccess;
+}
+
+bool launch_gemv_q8_1(const DeviceTensor & weight, const float * input,
+                      quant::block_q8_1 * quantized_input, float * output,
+                      uint32_t nt, cudaStream_t stream) {
+    if (weight.data == nullptr || weight.source == nullptr || input == nullptr ||
+        quantized_input == nullptr || output == nullptr || nt == 0 || weight.ne[0] <= 0) return false;
+    int device = 0;
+    if (cudaGetDevice(&device) != cudaSuccess || !ensure_tables(device)) return false;
+    const auto type = static_cast<quant::QuantType>(weight.source->type);
+    const auto traits = quant::traits(type);
+    const size_t n_input = static_cast<size_t>(weight.ne[0]);
+    if (n_input % traits.block_size != 0 || traits.block_size % 32 != 0 ||
+        weight.row_bytes == 0) return false;
+    const size_t n_output = static_cast<size_t>(weight.ne[1]) *
+                            static_cast<size_t>(weight.ne[2]) *
+                            static_cast<size_t>(weight.ne[3]);
+    const size_t grid_size = static_cast<size_t>(nt) * n_output;
+    gemv_q8_1_kernel<<<static_cast<unsigned int>(grid_size), 256, 0, stream>>>(
+        weight.data, weight.row_bytes, quantized_input, output, n_input, n_output,
+        nt, traits.block_size, traits.block_bytes, type);
+    return cudaGetLastError() == cudaSuccess;
+}
+
+bool launch_quantize_q8_K(const float * input, quant::block_q8_K * output,
+                          size_t n, uint32_t nt, cudaStream_t stream) {
+    if (input == nullptr || output == nullptr || n == 0 || n % 256 != 0 || nt == 0) return false;
+    const dim3 grid(nt, static_cast<unsigned int>(n / 256));
+    quantize_q8_K_kernel<<<grid, 256, 0, stream>>>(input, output, n, nt);
+    return cudaGetLastError() == cudaSuccess;
+}
+
+bool launch_gemv_q8_K(const DeviceTensor & weight, const float * input,
+                      quant::block_q8_K * quantized_input, float * output,
+                      uint32_t nt, cudaStream_t stream) {
+    if (weight.data == nullptr || weight.source == nullptr || input == nullptr ||
+        quantized_input == nullptr || output == nullptr || nt == 0 || weight.ne[0] <= 0) return false;
+    int device = 0;
+    if (cudaGetDevice(&device) != cudaSuccess || !ensure_tables(device)) return false;
+    const auto type = static_cast<quant::QuantType>(weight.source->type);
+    const auto traits = quant::traits(type);
+    const size_t n_input = static_cast<size_t>(weight.ne[0]);
+    if (n_input % 256 != 0 || traits.block_size != 256 || weight.row_bytes == 0) return false;
+    const size_t n_output = static_cast<size_t>(weight.ne[1]) *
+                            static_cast<size_t>(weight.ne[2]) *
+                            static_cast<size_t>(weight.ne[3]);
+    const size_t grid_size = static_cast<size_t>(nt) * n_output;
+    gemv_q8_K_kernel<<<static_cast<unsigned int>(grid_size), 256, 0, stream>>>(
+        weight.data, weight.row_bytes, quantized_input, output, n_input, n_output,
+        nt, traits.block_bytes, type);
     return cudaGetLastError() == cudaSuccess;
 }
 
@@ -803,8 +1255,8 @@ bool launch_engram_gather(const uint8_t * table, const int32_t * ids,
         if (ids[row] < 0) return false;
         const auto * source = reinterpret_cast<const quant::block_iq4_nl *>(
             table + static_cast<size_t>(ids[row]) * blocks * sizeof(quant::block_iq4_nl));
-        const float d = _cvtsh_ss(source[0].d);
         for (size_t block = 0; block < blocks; ++block) {
+            const float d = _cvtsh_ss(source[block].d);
             for (size_t i = 0; i < 16; ++i) {
                 host_rows[row * dim + block * 32 + i] =
                     d * quant::kvalues_iq4nl[source[block].qs[i] & 0xf];
@@ -813,8 +1265,11 @@ bool launch_engram_gather(const uint8_t * table, const int32_t * ids,
             }
         }
     }
-    return cudaMemcpyAsync(device_rows, host_rows, rows * dim * sizeof(float),
-                           cudaMemcpyHostToDevice, stream) == cudaSuccess;
+    // Synchronous: the host row buffer is shared by both ranks and must be
+    // consumed before the next rank overwrites it.
+    (void) stream;
+    return cudaMemcpy(device_rows, host_rows, rows * dim * sizeof(float),
+                      cudaMemcpyHostToDevice) == cudaSuccess;
 }
 
 bool launch_indexer_score(const float * iq, const __half * ik,
@@ -855,6 +1310,12 @@ bool launch_gather_compressed_k(const __half * cache, const int32_t * ids,
     const size_t count = static_cast<size_t>(nt) * k * 512;
     gather_compressed_k_kernel<<<static_cast<unsigned int>((count + 255) / 256), 256, 0, stream>>>(
         cache, ids, output, n_comp, nt, k);
+    return cudaGetLastError() == cudaSuccess;
+}
+
+bool launch_hadamard_rotate(float * data, uint32_t rows, size_t n, cudaStream_t stream) {
+    if (data == nullptr || rows == 0 || n == 0 || (n & (n - 1)) != 0) return false;
+    hadamard_rotate_kernel<<<rows, 256, 0, stream>>>(data, n);
     return cudaGetLastError() == cudaSuccess;
 }
 
@@ -913,6 +1374,12 @@ bool launch_accumulate_weighted(const float * values, const float * weights,
     return cudaGetLastError() == cudaSuccess;
 }
 
+bool launch_scale(float * values, float scale, size_t count, cudaStream_t stream) {
+    if (values == nullptr || count == 0) return false;
+    scale_kernel<<<static_cast<unsigned int>((count + 255) / 256), 256, 0, stream>>>(values, scale);
+    return cudaGetLastError() == cudaSuccess;
+}
+
 bool launch_write_raw_k(const float * values, __half * cache,
                         const int64_t * positions, uint32_t nt,
                         cudaStream_t stream) {
@@ -931,6 +1398,69 @@ bool launch_gather_raw_k(const __half * cache, const int64_t * positions,
     const size_t count = static_cast<size_t>(nt) * cells * 512;
     gather_raw_k_kernel<<<static_cast<unsigned int>((count + 255) / 256), 256, 0, stream>>>(
         cache, positions, output, mask, nt, cells);
+    return cudaGetLastError() == cudaSuccess;
+}
+
+bool launch_engram_apply(float * inp_l, const float * engram_output,
+                         const float * gate_weight, size_t n, uint32_t nt,
+                         cudaStream_t stream) {
+    if (inp_l == nullptr || engram_output == nullptr || gate_weight == nullptr ||
+        n != 5120 || nt == 0) return false;
+    const dim3 grid(nt, 4);
+    engram_apply_kernel<<<grid, 256, 0, stream>>>(inp_l, engram_output, gate_weight, n, nt);
+    return cudaGetLastError() == cudaSuccess;
+}
+
+bool launch_compressor_state(const float * values, const float * scores,
+                             const int64_t * positions, float * state_values,
+                             float * state_scores, uint32_t state_size,
+                             uint32_t ratio, float * compressed,
+                             uint8_t * valid, uint32_t nt, cudaStream_t stream) {
+    if (values == nullptr || scores == nullptr || positions == nullptr ||
+        state_values == nullptr || state_scores == nullptr || compressed == nullptr ||
+        valid == nullptr || (ratio != 1 && ratio != 2) || nt == 0) return false;
+    compressor_state_kernel<<<nt, 256, 0, stream>>>(values, scores, positions,
+                                                    state_values, state_scores,
+                                                    state_size, ratio, compressed,
+                                                    valid, nt);
+    return cudaGetLastError() == cudaSuccess;
+}
+
+bool launch_write_compressed_k(const float * compressed, const float * index_key,
+                               const int64_t * positions, const uint8_t * valid,
+                               uint32_t ratio, __half * cache,
+                               uint32_t nt, cudaStream_t stream) {
+    if (compressed == nullptr || index_key == nullptr || positions == nullptr ||
+        valid == nullptr || (ratio != 1 && ratio != 2) || cache == nullptr || nt == 0) return false;
+    const size_t count = static_cast<size_t>(nt) * 640;
+    write_compressed_k_kernel<<<static_cast<unsigned int>((count + 255) / 256), 256, 0, stream>>>(
+        compressed, index_key, positions, valid, ratio, cache, nt);
+    return cudaGetLastError() == cudaSuccess;
+}
+
+bool launch_indexer_rope(const float * input, float * output,
+                         const int64_t * positions, const RopeParams & params,
+                         uint32_t heads, uint32_t nt, cudaStream_t stream) {
+    if (input == nullptr || output == nullptr || positions == nullptr || heads == 0 ||
+        nt == 0 || params.dimension_count != 64 || params.offset + params.dimension_count > 128) return false;
+    if (input != output &&
+        cudaMemcpyAsync(output, input, static_cast<size_t>(nt) * heads * 128 * sizeof(float),
+                        cudaMemcpyDeviceToDevice, stream) != cudaSuccess) return false;
+    const dim3 grid(nt, heads, params.dimension_count / 2);
+    indexer_rope_kernel<<<grid, 32, 0, stream>>>(input, output, positions, params, heads, nt);
+    return cudaGetLastError() == cudaSuccess;
+}
+
+bool launch_combine_attention_k(const __half * raw, const float * selected,
+                                const int32_t * topk_ids, __half * output,
+                                const float * raw_mask, float * output_mask,
+                                uint32_t nt, uint32_t selected_count,
+                                cudaStream_t stream) {
+    if (raw == nullptr || selected == nullptr || topk_ids == nullptr || output == nullptr ||
+        raw_mask == nullptr || output_mask == nullptr || nt == 0 || selected_count > 512) return false;
+    const size_t count = static_cast<size_t>(nt) * 768 * 512;
+    combine_attention_k_kernel<<<static_cast<unsigned int>((count + 255) / 256), 256, 0, stream>>>(
+        raw, selected, topk_ids, output, raw_mask, output_mask, nt, selected_count);
     return cudaGetLastError() == cudaSuccess;
 }
 

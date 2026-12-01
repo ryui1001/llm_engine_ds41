@@ -18,6 +18,8 @@ public:
     void connect(P2pAllReduceRing & peer);
     bool launch(float * partial, float * output, size_t n_elems,
                 uint32_t call_index, cudaStream_t stream);
+    // step is the absolute sequence base. It must equal the number of launches
+    // already issued, so the peer wait counter stays monotonic across steps.
     bool set_step(uint32_t step, cudaStream_t stream);
     bool timeout_flag();
 

@@ -35,6 +35,7 @@ public:
                     const DecodeOptions & options);
     bool forward(const std::vector<uint32_t> & tokens, uint32_t position,
                  DecodeResult & result);
+    bool reset_sequence();
     const std::string & error() const;
 
 private:

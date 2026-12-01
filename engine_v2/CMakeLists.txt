@@ -13,7 +13,8 @@ find_package(Threads REQUIRED)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-O3 -march=znver2)
 endif()
-add_compile_options($<$<COMPILE_LANGUAGE:CUDA>:-use_fast_math>)
+# Do not enable -use_fast_math: the reference relies on precise expf/rsqrtf/RoPE
+# rounding, and fast intrinsics move intermediate values by more than 1e-4.
 
 find_program(CCACHE_PROGRAM ccache)
 if(CCACHE_PROGRAM)

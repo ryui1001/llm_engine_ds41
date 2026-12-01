@@ -1,5 +1,6 @@
 # Build outputs and binaries
 build_v2/
+build_v2_asan/
 *.o
 *.obj
 *.so

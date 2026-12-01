@@ -22,21 +22,29 @@ float half_to_float(uint16_t bits) {
     return _cvtsh_ss(bits);
 }
 
-int8_t grid_byte(uint64_t entry, size_t index) {
-    return static_cast<int8_t>((entry >> (8 * index)) & 0xffu);
+DS41_AVX2 __m128i signed_grid(uint64_t grid_value, uint8_t signs) {
+    const __m128i grid = _mm_cvtsi64_si128(static_cast<long long>(grid_value));
+    const __m128i masks = _mm_loadl_epi64(
+        reinterpret_cast<const __m128i *>(quant::kmask_iq2xs));
+    const __m128i sign_bits = _mm_set1_epi8(static_cast<char>(signs));
+    const __m128i sign_mask = _mm_cmpeq_epi8(_mm_and_si128(sign_bits, masks), masks);
+    return _mm_sub_epi8(_mm_xor_si128(grid, sign_mask), sign_mask);
 }
 
 DS41_AVX2 void dequant_iq1_s(const quant::block_iq1_s & block, float * output) {
     const float d = half_to_float(block.d);
-    for (size_t k = 0; k < 256; ++k) {
-        const size_t ib = k / 32;
-        const size_t l = (k % 32) / 8;
-        const size_t j = k % 8;
+    for (size_t ib = 0; ib < 8; ++ib) {
         const uint16_t qh = block.qh[ib];
-        const uint32_t index = block.qs[4 * ib + l] | (((qh >> (3 * l)) & 7u) << 8);
         const int scale = 2 * ((qh >> 12) & 7) + 1;
         const float delta = (qh & 0x8000) ? -quant::kIq1Delta : quant::kIq1Delta;
-        output[k] = d * scale * (grid_byte(quant::iq1s_grid[index], j) + delta);
+        for (size_t l = 0; l < 4; ++l) {
+            const uint32_t index = block.qs[4 * ib + l] | (((qh >> (3 * l)) & 7u) << 8);
+            const __m128i packed = _mm_cvtsi64_si128(static_cast<long long>(quant::iq1s_grid[index]));
+            const __m256 values = _mm256_add_ps(
+                _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(packed)), _mm256_set1_ps(delta));
+            _mm256_storeu_ps(output + ib * 32 + l * 8,
+                             _mm256_mul_ps(values, _mm256_set1_ps(d * scale)));
+        }
     }
 }
 
@@ -53,10 +61,11 @@ DS41_AVX2 void dequant_iq1_m(const quant::block_iq1_m & block, float * output) {
                 (((block.qh[g] >> (4 * p)) & 7u) << 8);
             const float delta = (block.qh[g] & (0x08u << (4 * p)))
                 ? -quant::kIq1Delta : quant::kIq1Delta;
-            for (size_t j = 0; j < 8; ++j) {
-                output[16 * g + 8 * p + j] =
-                    d * scale * (grid_byte(quant::iq1s_grid[index], j) + delta);
-            }
+            const __m128i packed = _mm_cvtsi64_si128(static_cast<long long>(quant::iq1s_grid[index]));
+            const __m256 values = _mm256_add_ps(
+                _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(packed)), _mm256_set1_ps(delta));
+            _mm256_storeu_ps(output + 16 * g + 8 * p,
+                             _mm256_mul_ps(values, _mm256_set1_ps(d * scale)));
         }
     }
 }
@@ -64,17 +73,17 @@ DS41_AVX2 void dequant_iq1_m(const quant::block_iq1_m & block, float * output) {
 DS41_AVX2 void dequant_iq2_xxs(const quant::block_iq2_xxs & block, float * output) {
     const float d = half_to_float(block.d);
     for (size_t ib = 0; ib < 8; ++ib) {
-        uint32_t aux[2];
-        std::memcpy(aux, block.qs + 4 * ib, sizeof(aux));
-        const auto * bytes = reinterpret_cast<const uint8_t *>(aux);
-        const float db = d * (0.5f + (aux[1] >> 28)) * 0.25f;
+        const uint32_t high = static_cast<uint32_t>(block.qs[4 * ib + 2]) |
+                              (static_cast<uint32_t>(block.qs[4 * ib + 3]) << 16);
+        const float db = d * (0.5f + (high >> 28)) * 0.25f;
         for (size_t l = 0; l < 4; ++l) {
-            const auto * grid = reinterpret_cast<const uint8_t *>(quant::iq2xxs_grid + bytes[l]);
-            const uint8_t signs = quant::ksigns_iq2xs[(aux[1] >> (7 * l)) & 127];
-            for (size_t j = 0; j < 8; ++j) {
-                output[ib * 32 + l * 8 + j] = db * grid[j] *
-                    ((signs & quant::kmask_iq2xs[j]) ? -1.0f : 1.0f);
-            }
+            const uint8_t grid_index = static_cast<uint8_t>(block.qs[4 * ib + l / 2] >>
+                                                            (8 * (l % 2)));
+            const uint8_t signs = quant::ksigns_iq2xs[(high >> (7 * l)) & 127];
+            const __m256 values = _mm256_cvtepi32_ps(
+                _mm256_cvtepi8_epi32(signed_grid(quant::iq2xxs_grid[grid_index], signs)));
+            _mm256_storeu_ps(output + ib * 32 + l * 8,
+                             _mm256_mul_ps(values, _mm256_set1_ps(db)));
         }
     }
 }
@@ -86,13 +95,11 @@ DS41_AVX2 void dequant_iq2_xs(const quant::block_iq2_xs & block, float * output)
         const float db1 = d * (0.5f + (block.scales[ib] >> 4)) * 0.25f;
         for (size_t l = 0; l < 4; ++l) {
             const uint16_t packed = block.qs[4 * ib + l];
-            const auto * grid = reinterpret_cast<const uint8_t *>(quant::iq2xs_grid + (packed & 511));
             const uint8_t signs = quant::ksigns_iq2xs[packed >> 9];
-            const float db = l < 2 ? db0 : db1;
-            for (size_t j = 0; j < 8; ++j) {
-                output[ib * 32 + l * 8 + j] = db * grid[j] *
-                    ((signs & quant::kmask_iq2xs[j]) ? -1.0f : 1.0f);
-            }
+            const __m256 values = _mm256_cvtepi32_ps(
+                _mm256_cvtepi8_epi32(signed_grid(quant::iq2xs_grid[packed & 511], signs)));
+            _mm256_storeu_ps(output + ib * 32 + l * 8,
+                             _mm256_mul_ps(values, _mm256_set1_ps(l < 2 ? db0 : db1)));
         }
     }
 }
@@ -106,25 +113,35 @@ DS41_AVX2 void dequant_iq2_s(const quant::block_iq2_s & block, float * output) {
         const float db1 = d * (0.5f + (block.scales[ib] >> 4)) * 0.25f;
         for (size_t l = 0; l < 4; ++l) {
             const size_t index = qs[l] | ((block.qh[ib] << (8 - 2 * l)) & 0x300);
-            const auto * grid = reinterpret_cast<const uint8_t *>(quant::iq2s_grid + index);
-            const float db = l < 2 ? db0 : db1;
-            for (size_t j = 0; j < 8; ++j) {
-                output[ib * 32 + l * 8 + j] = db * grid[j] *
-                    ((signs[l] & quant::kmask_iq2xs[j]) ? -1.0f : 1.0f);
-            }
+            const __m256 values = _mm256_cvtepi32_ps(
+                _mm256_cvtepi8_epi32(signed_grid(quant::iq2s_grid[index], signs[l])));
+            _mm256_storeu_ps(output + ib * 32 + l * 8,
+                             _mm256_mul_ps(values, _mm256_set1_ps(l < 2 ? db0 : db1)));
         }
         qs += 4;
         signs += 4;
     }
 }
 
-__attribute__((target("avx2,fma,f16c"), optimize("no-tree-vectorize")))
-float dot_block(const float * weights, const quant::block_q8_K & input) {
-    float sum = 0.0f;
-    for (size_t k = 0; k < 256; ++k) {
-        sum += weights[k] * input.qs[k];
+DS41_AVX2 double horizontal_sum(__m256d value) {
+    __m128d sum = _mm_add_pd(_mm256_castpd256_pd128(value),
+                             _mm256_extractf128_pd(value, 1));
+    sum = _mm_add_pd(sum, _mm_unpackhi_pd(sum, sum));
+    return _mm_cvtsd_f64(sum);
+}
+
+DS41_AVX2 float dot_block(const float * weights, const quant::block_q8_K & input) {
+    __m256d low = _mm256_setzero_pd();
+    __m256d high = _mm256_setzero_pd();
+    for (size_t k = 0; k < 256; k += 8) {
+        const __m256 w = _mm256_loadu_ps(weights + k);
+        const __m256i q8 = _mm256_cvtepi8_epi32(
+            _mm_loadl_epi64(reinterpret_cast<const __m128i *>(input.qs + k)));
+        const __m256 product = _mm256_mul_ps(w, _mm256_cvtepi32_ps(q8));
+        low = _mm256_add_pd(low, _mm256_cvtps_pd(_mm256_castps256_ps128(product)));
+        high = _mm256_add_pd(high, _mm256_cvtps_pd(_mm256_extractf128_ps(product, 1)));
     }
-    return input.d * sum;
+    return static_cast<float>(input.d * (horizontal_sum(low) + horizontal_sum(high)));
 }
 
 int32_t nearest_int(float value) {
@@ -315,6 +332,7 @@ struct CpuMoePool::Impl {
     std::atomic<bool> stop{false};
     std::atomic<size_t> pending{0};
     bool failed = false;
+    std::mutex output_mutex;
 
     void process(const CpuMoeRequest & request) {
         if (request.timeout != nullptr && request.timeout->load(std::memory_order_acquire)) {
@@ -344,6 +362,7 @@ struct CpuMoePool::Impl {
         }
         quantize_q8_k(activation.data(), request.mid, request.mid_blocks);
         const size_t down_stride = request.mid_blocks * quant::block_bytes(request.down_type);
+        std::lock_guard<std::mutex> output_lock(output_mutex);
         for (size_t row = 0; row < request.down_rows; ++row) {
             const float value = dot_by_type(request.down_type, request.down + row * down_stride,
                                             request.mid, request.mid_blocks);

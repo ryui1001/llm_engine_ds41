@@ -1,6 +1,7 @@
 #pragma once
 
 #include "model_weights.hpp"
+#include "quant_types.hpp"
 
 #include <cuda_runtime_api.h>
 #include <cuda_fp16.h>
@@ -43,10 +44,26 @@ bool launch_rope(const float * input, float * output, size_t n, uint32_t nt,
 bool launch_derope(const float * input, float * output, size_t n, uint32_t nt,
                    const int64_t * positions, const RopeParams & params,
                    cudaStream_t stream);
+bool launch_rope_heads(const float * input, float * output, uint32_t heads,
+                       size_t head_dim, uint32_t nt, const int64_t * positions,
+                       const RopeParams & params, cudaStream_t stream);
+bool launch_derope_heads(const float * input, float * output, uint32_t heads,
+                         size_t head_dim, uint32_t nt, const int64_t * positions,
+                         const RopeParams & params, cudaStream_t stream);
 bool launch_q2_swiglu(const float * gate, const float * up, float * output,
                       size_t count, cudaStream_t stream);
 bool launch_gemv(const DeviceTensor & weight, const float * input, float * output,
                  uint32_t nt, cudaStream_t stream);
+bool launch_quantize_q8_1(const float * input, quant::block_q8_1 * output,
+                          size_t n, uint32_t nt, cudaStream_t stream);
+bool launch_gemv_q8_1(const DeviceTensor & weight, const float * input,
+                      quant::block_q8_1 * quantized_input, float * output,
+                      uint32_t nt, cudaStream_t stream);
+bool launch_quantize_q8_K(const float * input, quant::block_q8_K * output,
+                          size_t n, uint32_t nt, cudaStream_t stream);
+bool launch_gemv_q8_K(const DeviceTensor & weight, const float * input,
+                      quant::block_q8_K * quantized_input, float * output,
+                      uint32_t nt, cudaStream_t stream);
 
 bool launch_cpu_dispatch(uint64_t * request_sequence, uint64_t sequence,
                          cudaStream_t stream);
@@ -71,6 +88,7 @@ bool launch_topk_rows(const float * score, const uint8_t * candidate_mask,
 bool launch_gather_compressed_k(const __half * cache, const int32_t * ids,
                                 float * output, size_t n_comp, uint32_t nt,
                                 uint32_t k, cudaStream_t stream);
+bool launch_hadamard_rotate(float * data, uint32_t rows, size_t n, cudaStream_t stream);
 bool launch_flash_attention(const float * q, const __half * k,
                             const float * mask, const float * sinks,
                             float * output, uint32_t n_heads, uint32_t n_kv,
@@ -88,11 +106,32 @@ bool launch_router_top6(const float * logits, const float * bias, float * probs,
 bool launch_accumulate_weighted(const float * values, const float * weights,
                                 float * output, size_t n, uint32_t nt,
                                 cudaStream_t stream);
+bool launch_scale(float * values, float scale, size_t count, cudaStream_t stream);
 bool launch_write_raw_k(const float * values, __half * cache,
                         const int64_t * positions, uint32_t nt,
                         cudaStream_t stream);
 bool launch_gather_raw_k(const __half * cache, const int64_t * positions,
                          __half * output, float * mask, uint32_t nt,
                          uint32_t cells, cudaStream_t stream);
+bool launch_engram_apply(float * inp_l, const float * engram_output,
+                         const float * gate_weight, size_t n, uint32_t nt,
+                         cudaStream_t stream);
+bool launch_compressor_state(const float * values, const float * scores,
+                             const int64_t * positions, float * state_values,
+                             float * state_scores, uint32_t state_size,
+                             uint32_t ratio, float * compressed,
+                             uint8_t * valid, uint32_t nt, cudaStream_t stream);
+bool launch_write_compressed_k(const float * compressed, const float * index_key,
+                               const int64_t * positions, const uint8_t * valid,
+                               uint32_t ratio, __half * cache,
+                               uint32_t nt, cudaStream_t stream);
+bool launch_indexer_rope(const float * input, float * output,
+                         const int64_t * positions, const RopeParams & params,
+                         uint32_t heads, uint32_t nt, cudaStream_t stream);
+bool launch_combine_attention_k(const __half * raw, const float * selected,
+                                const int32_t * topk_ids, __half * output,
+                                const float * raw_mask, float * output_mask,
+                                uint32_t nt, uint32_t selected_count,
+                                cudaStream_t stream);
 
 } // namespace ds41

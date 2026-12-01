@@ -16,6 +16,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iomanip>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -254,7 +256,7 @@ std::vector<ds41::quant::block_q8_K> make_cpu_inputs(size_t blocks) {
 
 float ref_iq1_s(const uint8_t * weights, const ds41::quant::block_q8_K * input) {
     const auto * block = reinterpret_cast<const ds41::quant::block_iq1_s *>(weights);
-    float sum = 0.0f;
+    double sum = 0.0;
     for (size_t k = 0; k < 256; ++k) {
         const size_t ib = k / 32;
         const size_t l = (k % 32) / 8;
@@ -275,7 +277,7 @@ float ref_iq1_m(const uint8_t * weights, const ds41::quant::block_q8_K * input) 
     std::memcpy(scales, block->scales, sizeof(scales));
     const uint16_t d_bits = static_cast<uint16_t>((scales[0] >> 12) |
         ((scales[1] >> 8) & 0x00f0) | ((scales[2] >> 4) & 0x0f00) | (scales[3] & 0xf000));
-    float sum = 0.0f;
+    double sum = 0.0;
     for (size_t g = 0; g < 16; ++g) {
         const int local_scale = 2 * ((block->scales[g / 4] >> (3 * (g % 4))) & 7) + 1;
         for (size_t p = 0; p < 2; ++p) {
@@ -294,7 +296,7 @@ float ref_iq1_m(const uint8_t * weights, const ds41::quant::block_q8_K * input) 
 
 float ref_iq2_xxs(const uint8_t * weights, const ds41::quant::block_q8_K * input) {
     const auto * block = reinterpret_cast<const ds41::quant::block_iq2_xxs *>(weights);
-    float sum = 0.0f;
+    double sum = 0.0;
     for (size_t ib = 0; ib < 8; ++ib) {
         uint32_t aux[2];
         std::memcpy(aux, block->qs + 4 * ib, sizeof(aux));
@@ -315,7 +317,7 @@ float ref_iq2_xxs(const uint8_t * weights, const ds41::quant::block_q8_K * input
 
 float ref_iq2_xs(const uint8_t * weights, const ds41::quant::block_q8_K * input) {
     const auto * block = reinterpret_cast<const ds41::quant::block_iq2_xs *>(weights);
-    float sum = 0.0f;
+    double sum = 0.0;
     for (size_t ib = 0; ib < 8; ++ib) {
         const float db0 = test_half_to_float(block->d) * (0.5f + (block->scales[ib] & 0xf)) * 0.25f;
         const float db1 = test_half_to_float(block->d) * (0.5f + (block->scales[ib] >> 4)) * 0.25f;
@@ -336,7 +338,7 @@ float ref_iq2_xs(const uint8_t * weights, const ds41::quant::block_q8_K * input)
 
 float ref_iq2_s(const uint8_t * weights, const ds41::quant::block_q8_K * input) {
     const auto * block = reinterpret_cast<const ds41::quant::block_iq2_s *>(weights);
-    float sum = 0.0f;
+    double sum = 0.0;
     const uint8_t * qs = block->qs;
     const uint8_t * signs = block->qs + 32;
     for (size_t ib = 0; ib < 8; ++ib) {
@@ -442,13 +444,16 @@ void test_cpu_moe_dots() {
                 case QuantType::IQ2_S: actual = ds41::cpu::dot_iq2_s(weights.data(), input.data(), blocks); break;
                 default: break;
             }
-            require_close(actual, expected, "CPU dot mismatch");
+            require_close(actual, expected, "CPU dot mismatch type=" +
+                          std::to_string(static_cast<uint32_t>(type)) +
+                          " blocks=" + std::to_string(blocks));
         }
     }
 
     const auto gate = make_cpu_weights(QuantType::IQ1_S, 4);
     const auto up = make_cpu_weights(QuantType::IQ1_M, 4);
     const auto input = make_cpu_inputs(4);
+    const auto input4 = make_cpu_inputs(16);
     float gate1 = 0.0f;
     float up1 = 0.0f;
     ds41::cpu::dot_iq1_s_dual_1(gate.data(), gate.data(), input.data(), 1, &gate1, &up1);
@@ -467,13 +472,13 @@ void test_cpu_moe_dots() {
     std::array<float, 4> single2_m{};
     std::array<float, 4> single4_m{};
     ds41::cpu::dot_iq1_s_dual_2(gate.data(), gate.data(), input.data(), 2, dual2_s.data());
-    ds41::cpu::dot_iq1_s_dual_4(gate.data(), gate.data(), input.data(), 4, dual4_s.data());
+    ds41::cpu::dot_iq1_s_dual_4(gate.data(), gate.data(), input4.data(), 4, dual4_s.data());
     ds41::cpu::dot_iq1_s_single_2(gate.data(), input.data(), 2, single2_s.data());
-    ds41::cpu::dot_iq1_s_single_4(gate.data(), input.data(), 4, single4_s.data());
+    ds41::cpu::dot_iq1_s_single_4(gate.data(), input4.data(), 4, single4_s.data());
     ds41::cpu::dot_iq1_m_dual_2(up.data(), up.data(), input.data(), 2, dual2_m.data());
-    ds41::cpu::dot_iq1_m_dual_4(up.data(), up.data(), input.data(), 4, dual4_m.data());
+    ds41::cpu::dot_iq1_m_dual_4(up.data(), up.data(), input4.data(), 4, dual4_m.data());
     ds41::cpu::dot_iq1_m_single_2(up.data(), input.data(), 2, single2_m.data());
-    ds41::cpu::dot_iq1_m_single_4(up.data(), input.data(), 4, single4_m.data());
+    ds41::cpu::dot_iq1_m_single_4(up.data(), input4.data(), 4, single4_m.data());
     for (size_t token = 0; token < 2; ++token) {
         const float expected_s = ref_cpu_dot(QuantType::IQ1_S, gate.data(), input.data() + token * 2, 2);
         const float expected_m = ref_cpu_dot(QuantType::IQ1_M, up.data(), input.data() + token * 2, 2);
@@ -485,8 +490,8 @@ void test_cpu_moe_dots() {
         require_close(dual2_m[2 * token + 1], expected_m, "IQ1_M dual2 up");
     }
     for (size_t token = 0; token < 4; ++token) {
-        const float expected_s = ref_cpu_dot(QuantType::IQ1_S, gate.data(), input.data() + token * 4, 4);
-        const float expected_m = ref_cpu_dot(QuantType::IQ1_M, up.data(), input.data() + token * 4, 4);
+        const float expected_s = ref_cpu_dot(QuantType::IQ1_S, gate.data(), input4.data() + token * 4, 4);
+        const float expected_m = ref_cpu_dot(QuantType::IQ1_M, up.data(), input4.data() + token * 4, 4);
         require_close(single4_s[token], expected_s, "IQ1_S single4");
         require_close(single4_m[token], expected_m, "IQ1_M single4");
         require_close(dual4_s[2 * token], expected_s, "IQ1_S dual4 gate");
@@ -718,12 +723,12 @@ void test_hc_kernels() {
             matrix[dst + 4 * src] = mixes[8 + dst + 4 * src] * scale[2] + base[8 + dst + 4 * src];
         }
     }
-    for (size_t dst = 0; dst < 4; ++dst) {
-        float maximum = matrix[dst];
-        for (size_t src = 1; src < 4; ++src) maximum = std::max(maximum, matrix[dst + 4 * src]);
+    for (size_t src = 0; src < 4; ++src) {
+        float maximum = matrix[4 * src];
+        for (size_t dst = 1; dst < 4; ++dst) maximum = std::max(maximum, matrix[dst + 4 * src]);
         float denom = 0.0f;
-        for (size_t src = 0; src < 4; ++src) denom += std::exp(matrix[dst + 4 * src] - maximum);
-        for (size_t src = 0; src < 4; ++src) {
+        for (size_t dst = 0; dst < 4; ++dst) denom += std::exp(matrix[dst + 4 * src] - maximum);
+        for (size_t dst = 0; dst < 4; ++dst) {
             matrix[dst + 4 * src] = std::exp(matrix[dst + 4 * src] - maximum) / denom + 1e-6f;
         }
     }
@@ -793,7 +798,7 @@ void test_rope_and_q2() {
                 float theta = params.freq_scale * theta_extrap;
                 float mscale = params.attn_factor;
                 if (params.ext_factor != 0.0f) {
-                    const float y = (static_cast<float>(i0) / 2.0f - corr_low) /
+                    const float y = (static_cast<float>(pair) - corr_low) /
                                     std::max(0.001f, corr_high - corr_low);
                     const float ramp = (1.0f - std::min(1.0f, std::max(0.0f, y))) * params.ext_factor;
                     theta = params.freq_scale * theta_extrap * (1.0f - ramp) + theta_extrap * ramp;
@@ -812,6 +817,38 @@ void test_rope_and_q2() {
         d_input.download(actual.data());
         for (size_t i = 0; i < input.size(); ++i) require_close(actual[i], input[i], "De-RoPE mismatch");
         d_input.upload(input.data());
+    }
+
+    std::vector<float> multi_head_input(nt * 2 * n);
+    for (size_t token = 0; token < nt; ++token) {
+        for (size_t head = 0; head < 2; ++head) {
+            std::copy_n(input.data() + token * n, n,
+                        multi_head_input.data() + (token * 2 + head) * n);
+        }
+    }
+    DeviceBuffer<float> d_multi_head(multi_head_input.size());
+    DeviceBuffer<float> d_multi_head_output(multi_head_input.size());
+    DeviceBuffer<float> d_single_head_output(n);
+    d_multi_head.upload(multi_head_input.data());
+    require(ds41::launch_rope_heads(d_multi_head.data(), d_multi_head_output.data(), 2, n,
+                                    nt, d_positions.data(), raw, stream),
+            "multi-head RoPE launch failed");
+    std::vector<float> multi_head_actual(multi_head_input.size());
+    d_multi_head_output.download(multi_head_actual.data());
+    for (size_t token = 0; token < nt; ++token) {
+        for (size_t head = 0; head < 2; ++head) {
+            require(ds41::launch_rope(d_multi_head.data() + (token * 2 + head) * n,
+                                      d_single_head_output.data(), n, 1,
+                                      d_positions.data() + token, raw, stream),
+                    "single-head RoPE launch failed");
+            require_cuda(cudaStreamSynchronize(stream), "multi-head RoPE sync failed");
+            std::vector<float> single_head_actual(n);
+            d_single_head_output.download(single_head_actual.data());
+            for (size_t i = 0; i < n; ++i) {
+                require_close(multi_head_actual[(token * 2 + head) * n + i],
+                              single_head_actual[i], "multi-head RoPE mismatch");
+            }
+        }
     }
 
     std::vector<float> gate = {-12.0f, -1.0f, 0.0f, 2.0f, 12.0f};
@@ -882,6 +919,69 @@ void test_gemv_and_mailbox() {
     run_gemv(iq1, d_iq1, ds41::quant::QuantType::IQ1_S, "IQ1_S GEMV");
     run_gemv(iq2, d_iq2, ds41::quant::QuantType::IQ2_S, "IQ2_S GEMV");
 
+    std::vector<uint8_t> q6(rows * sizeof(ds41::quant::block_q6_K));
+    for (size_t i = 0; i < q6.size(); ++i) q6[i] = static_cast<uint8_t>((i * 29 + 7) & 0xff);
+    for (size_t block = 0; block < rows; ++block) {
+        const uint16_t d = 0x3000;
+        std::memcpy(q6.data() + block * sizeof(ds41::quant::block_q6_K) + 208,
+                    &d, sizeof(d));
+    }
+    DeviceBuffer<uint8_t> d_q6(q6.size());
+    d_q6.upload(q6.data());
+    TensorInfo q6_source;
+    q6_source.type = static_cast<uint32_t>(ds41::quant::QuantType::Q6_K);
+    q6_source.ne = {256, static_cast<int64_t>(rows), 1, 1};
+    DeviceTensor q6_descriptor;
+    q6_descriptor.source = &q6_source;
+    q6_descriptor.data = reinterpret_cast<uint8_t *>(d_q6.data());
+    q6_descriptor.ne = q6_source.ne;
+    q6_descriptor.row_bytes = sizeof(ds41::quant::block_q6_K);
+    q6_descriptor.nbytes = q6.size();
+    DeviceBuffer<ds41::quant::block_q8_1> d_q6_q8(nt * 8);
+    require(ds41::launch_quantize_q8_1(d_input.data(), d_q6_q8.data(), 256, nt, stream) &&
+                ds41::launch_gemv_q8_1(q6_descriptor, d_input.data(), d_q6_q8.data(),
+                                       d_output.data(), nt, stream),
+            "Q6_K quantized GEMV launch failed");
+    require_cuda(cudaStreamSynchronize(stream), "Q6_K GEMV sync failed");
+    std::vector<ds41::quant::block_q8_1> q6_q8_host(nt * 8);
+    d_q6_q8.download(q6_q8_host.data());
+    std::vector<float> q6_actual(nt * rows);
+    d_output.download(q6_actual.data());
+    for (size_t token = 0; token < nt; ++token) {
+        for (size_t row = 0; row < rows; ++row) {
+            const auto * block = reinterpret_cast<const ds41::quant::block_q6_K *>(
+                q6.data() + row * sizeof(ds41::quant::block_q6_K));
+            const float d = test_half_to_float(block->d);
+            float expected = 0.0f;
+            std::array<float, 8> q8_scale{};
+            for (size_t sub = 0; sub < 8; ++sub) {
+                float amax = 0.0f;
+                for (size_t j = 0; j < 32; ++j) {
+                    amax = std::max(amax, std::fabs(input_float[token * 256 + sub * 32 + j]));
+                }
+                q8_scale[sub] = amax / 127.0f;
+            }
+            for (size_t k = 0; k < 256; ++k) {
+                const size_t group = k / 128;
+                const size_t lane = k % 128;
+                const size_t section = lane / 32;
+                const size_t l = lane % 32;
+                const uint8_t packed = block->ql[group * 64 + (section % 2) * 32 + l];
+                const uint8_t low = section < 2 ? packed & 0xf : packed >> 4;
+                const uint8_t high = (block->qh[group * 32 + l] >> (2 * section)) & 3;
+                const int value = static_cast<int>(low | (high << 4)) - 32;
+                const float scale = q8_scale[k / 32];
+                const int q = scale == 0.0f ? 0
+                    : static_cast<int>(std::round(input_float[token * 256 + k] / scale));
+                expected += d * block->scales[group * 8 + section * 2 + l / 16] * value *
+                            q * scale;
+            }
+            require(std::fabs(q6_actual[token * rows + row] - expected) <=
+                        1e-4f * std::max(1.0f, std::fabs(expected)),
+                    "Q6_K GEMV mismatch");
+        }
+    }
+
     DeviceBuffer<uint64_t> d_request(1);
     DeviceBuffer<uint64_t> d_done(1);
     DeviceBuffer<int32_t> d_timeout(1);
@@ -907,27 +1007,30 @@ void test_gemv_and_mailbox() {
 }
 
 void test_engram_and_attention() {
-    std::vector<uint8_t> engram(2 * sizeof(ds41::quant::block_iq4_nl));
-    for (size_t block = 0; block < 2; ++block) {
+    std::vector<uint8_t> engram(4 * sizeof(ds41::quant::block_iq4_nl));
+    for (size_t block = 0; block < 4; ++block) {
         auto * q = reinterpret_cast<ds41::quant::block_iq4_nl *>(engram.data() + block * sizeof(ds41::quant::block_iq4_nl));
-        q->d = 0x3000;
+        q->d = static_cast<uint16_t>(0x3000 + block * 0x100);
         for (size_t i = 0; i < 16; ++i) q->qs[i] = static_cast<uint8_t>(i * 17 + block);
     }
     std::array<int32_t, 2> ids = {0, 1};
-    std::array<float, 64> host_rows{};
-    DeviceBuffer<float> device_rows(64);
+    std::array<float, 128> host_rows{};
+    DeviceBuffer<float> device_rows(128);
     cudaStream_t stream = nullptr;
     require_cuda(cudaStreamCreate(&stream), "stream create failed");
-    require(ds41::launch_engram_gather(engram.data(), ids.data(), host_rows.data(), 2, 32,
+    require(ds41::launch_engram_gather(engram.data(), ids.data(), host_rows.data(), 2, 64,
                                        device_rows.data(), stream), "Engram gather launch failed");
     require_cuda(cudaStreamSynchronize(stream), "Engram gather sync failed");
     for (size_t row = 0; row < 2; ++row) {
-        const auto * q = reinterpret_cast<const ds41::quant::block_iq4_nl *>(engram.data() + row * 18);
-        for (size_t i = 0; i < 16; ++i) {
-            const float low = test_half_to_float(q->d) * ds41::quant::kvalues_iq4nl[q->qs[i] & 0xf];
-            const float high = test_half_to_float(q->d) * ds41::quant::kvalues_iq4nl[q->qs[i] >> 4];
-            require_close(host_rows[row * 32 + i], low, "Engram low nibble mismatch");
-            require_close(host_rows[row * 32 + 16 + i], high, "Engram high nibble mismatch");
+        for (size_t block = 0; block < 2; ++block) {
+            const auto * q = reinterpret_cast<const ds41::quant::block_iq4_nl *>(
+                engram.data() + (row * 2 + block) * 18);
+            for (size_t i = 0; i < 16; ++i) {
+                const float low = test_half_to_float(q->d) * ds41::quant::kvalues_iq4nl[q->qs[i] & 0xf];
+                const float high = test_half_to_float(q->d) * ds41::quant::kvalues_iq4nl[q->qs[i] >> 4];
+                require_close(host_rows[row * 64 + block * 32 + i], low, "Engram low nibble mismatch");
+                require_close(host_rows[row * 64 + block * 32 + 16 + i], high, "Engram high nibble mismatch");
+            }
         }
     }
 
@@ -1069,7 +1172,8 @@ void test_engram_and_attention() {
                 weights[key] = dot * scale + attention_mask[key * nt + token];
                 maximum = std::max(maximum, weights[key]);
             }
-            float denominator = std::exp(sinks[head]);
+            maximum = std::max(maximum, sinks[head]);
+            float denominator = std::exp(sinks[head] - maximum);
             for (size_t key = 0; key < n_kv; ++key) {
                 weights[key] = std::exp(weights[key] - maximum);
                 denominator += weights[key];
@@ -1106,7 +1210,8 @@ void test_verify_ref_entry() {
     ds41::LoadOptions load_options;
     load_options.placement_json = "models/UD-IQ1_M/ds41_expert_placement.json";
     ds41::ModelWeights weights;
-    require(weights.load(loader, load_options), "decode weight load failed: " + weights.error());
+    const bool weights_loaded = weights.load(loader, load_options);
+    require(weights_loaded, "decode weight load failed: " + weights.error());
     ds41::DecodeOptions options;
     options.use_graph = false;
     options.max_seq_len = 204800;
@@ -1118,17 +1223,152 @@ void test_verify_ref_entry() {
     require(!engine.forward(std::vector<uint32_t>(9, 1), 0, rejected), "nt=9 accepted");
     const std::vector<uint32_t> tokens = {19923, 2058, 14, 8470, 40492, 120988, 16};
     ds41::DecodeResult result;
-    const bool completed = engine.forward(tokens, 0, result);
-    if (completed || engine.error().find("40") == std::string::npos) {
-        std::fprintf(stderr, "partial decode completed=%d error=%s\n",
-                     completed ? 1 : 0, engine.error().c_str());
+    if (std::getenv("V2_VERIFY_BATCH") != nullptr) {
+        const bool completed = engine.forward(tokens, 0, result);
+        require(completed, "40-layer batch decode failed: " + engine.error());
+        const size_t vocab = 129280;
+        require(result.logits.size() == tokens.size() * vocab, "batch logits shape mismatch");
+        result.logits.erase(result.logits.begin(),
+                            result.logits.end() - static_cast<std::ptrdiff_t>(vocab));
+    } else {
+        for (uint32_t position = 0; position < tokens.size(); ++position) {
+            const bool completed = engine.forward({tokens[position]}, position, result);
+            require(completed, "40-layer decode failed: " + engine.error());
+        }
     }
-    require(!completed && engine.error().find("40") != std::string::npos,
-            "partial decode should report missing 40-layer implementation");
-    require(result.token_ids == tokens, "decode token echo mismatch");
-    require(result.logits.size() == tokens.size() * 129280, "partial logits shape mismatch");
-    for (float value : result.logits) require(std::isfinite(value), "partial logits are not finite");
-    std::puts("v2-test-decode Layer 0 finite PASS");
+    if (std::getenv("V2_VERIFY_BATCH") == nullptr) {
+        require(result.token_ids == std::vector<uint32_t>({tokens.back()}), "decode token echo mismatch");
+    }
+    require(result.logits.size() == 129280, "full logits shape mismatch");
+    for (float value : result.logits) require(std::isfinite(value), "full logits are not finite");
+    const auto top1 = static_cast<size_t>(std::max_element(result.logits.begin(), result.logits.end()) -
+                                          result.logits.begin());
+    std::vector<size_t> ranking(result.logits.size());
+    for (size_t i = 0; i < ranking.size(); ++i) ranking[i] = i;
+    std::partial_sort(ranking.begin(), ranking.begin() + 10, ranking.end(),
+                      [&](size_t a, size_t b) { return result.logits[a] > result.logits[b]; });
+    std::fprintf(stderr, "V2 Top-10:");
+    for (size_t i = 0; i < 10; ++i) {
+        std::fprintf(stderr, " %zu:%.6f", ranking[i], result.logits[ranking[i]]);
+    }
+    std::fprintf(stderr, "\n");
+    std::ofstream dump("build_v2/v2_candidate_logits.bin", std::ios::binary);
+    dump.write(reinterpret_cast<const char *>(result.logits.data()),
+               static_cast<std::streamsize>(result.logits.size() * sizeof(float)));
+    require(top1 == 1004, "V1 reference Top-1 mismatch");
+    std::puts("v2-test-decode 40-layer finite PASS");
+}
+
+void test_verify_seq_entry() {
+    const char * directory = std::getenv("V2_SEQ_DIR");
+    require(directory != nullptr, "V2_SEQ_DIR is not set");
+    ds41::GgufLoader loader;
+    require(loader.open(decode_model_paths("models/UD-IQ1_M")), "sequence model open failed");
+    ds41::LoadOptions load_options;
+    load_options.placement_json = "models/UD-IQ1_M/ds41_expert_placement.json";
+    ds41::ModelWeights weights;
+    require(weights.load(loader, load_options), "sequence weight load failed: " + weights.error());
+    ds41::DecodeOptions options;
+    options.use_graph = false;
+    options.max_seq_len = 204800;
+    ds41::DecodeEngine engine;
+    require(engine.initialize(loader, weights, options), "sequence engine init failed: " + engine.error());
+
+    for (uint32_t step = 0; step < 256; ++step) {
+        const std::string base = std::string(directory) + "/step_" + std::to_string(step);
+        std::ifstream meta(base + "/meta.txt");
+        if (!meta) break;
+        uint32_t token = 0;
+        bool found = false;
+        std::string line;
+        while (std::getline(meta, line)) {
+            const auto pos = line.find("tokens=");
+            if (pos != std::string::npos) {
+                token = static_cast<uint32_t>(std::stoul(line.substr(pos + 7)));
+                found = true;
+            }
+        }
+        require(found, "sequence meta has no token at step " + std::to_string(step));
+        ds41::DecodeResult result;
+        require(engine.forward({token}, step, result),
+                "sequence decode failed at step " + std::to_string(step) + ": " + engine.error());
+        require(result.logits.size() == 129280, "sequence logits shape mismatch");
+        std::ofstream out(base + "/v2_logits.bin", std::ios::binary);
+        out.write(reinterpret_cast<const char *>(result.logits.data()),
+                  static_cast<std::streamsize>(result.logits.size() * sizeof(float)));
+        std::fprintf(stderr, "[v2-seq] step %u token %u\n", step, token);
+    }
+}
+
+void test_eval_seq_entry(const char * input_path, const char * output_path) {
+    ds41::GgufLoader loader;
+    require(loader.open(decode_model_paths("models/UD-IQ1_M")), "eval-seq model open failed");
+    ds41::LoadOptions load_options;
+    load_options.placement_json = "models/UD-IQ1_M/ds41_expert_placement.json";
+    ds41::ModelWeights weights;
+    require(weights.load(loader, load_options), "eval-seq weight load failed: " + weights.error());
+    ds41::DecodeOptions options;
+    options.use_graph = false;
+    options.max_seq_len = 204800;
+    ds41::DecodeEngine engine;
+    require(engine.initialize(loader, weights, options), "eval-seq engine init failed: " + engine.error());
+
+    std::ifstream input(input_path);
+    require(static_cast<bool>(input), std::string("cannot open ") + input_path);
+    std::ofstream output(output_path);
+    require(static_cast<bool>(output), std::string("cannot write ") + output_path);
+    output << std::setprecision(10);
+    output << "{\"sequences\":[";
+    bool first_sequence = true;
+    std::string line;
+    while (std::getline(input, line)) {
+        if (line.empty()) continue;
+        require(engine.reset_sequence(), "eval-seq reset failed");
+        std::vector<uint32_t> tokens;
+        size_t start = 0;
+        while (start < line.size()) {
+            const size_t comma = line.find(',', start);
+            const std::string field = line.substr(start, comma == std::string::npos
+                                                      ? std::string::npos : comma - start);
+            if (!field.empty()) tokens.push_back(static_cast<uint32_t>(std::stoul(field)));
+            if (comma == std::string::npos) break;
+            start = comma + 1;
+        }
+        if (tokens.empty()) continue;
+        output << (first_sequence ? "" : ",") << "{\"steps\":[";
+        first_sequence = false;
+        for (size_t i = 0; i < tokens.size(); ++i) {
+            ds41::DecodeResult result;
+            require(engine.forward({tokens[i]}, static_cast<uint32_t>(i), result),
+                    "eval-seq decode failed: " + engine.error());
+            const float * logits = result.logits.data();
+            const size_t n = result.logits.size();
+            float maximum = logits[0];
+            for (size_t v = 1; v < n; ++v) maximum = std::max(maximum, logits[v]);
+            double denominator = 0.0;
+            for (size_t v = 0; v < n; ++v) denominator += std::exp(double(logits[v] - maximum));
+            std::vector<size_t> ranking(n);
+            for (size_t v = 0; v < n; ++v) ranking[v] = v;
+            std::partial_sort(ranking.begin(), ranking.begin() + 10, ranking.end(),
+                              [&](size_t a, size_t b) { return logits[a] > logits[b]; });
+            const int64_t target = i + 1 < tokens.size()
+                ? static_cast<int64_t>(tokens[i + 1]) : -1;
+            const double target_logprob = target >= 0
+                ? double(logits[target] - maximum) - std::log(denominator) : 0.0;
+            output << (i == 0 ? "" : ",") << "{\"position\":" << i
+                   << ",\"token\":" << tokens[i] << ",\"target\":" << target
+                   << ",\"target_logprob\":" << target_logprob << ",\"top10\":[";
+            for (size_t k = 0; k < 10; ++k) {
+                const size_t id = ranking[k];
+                const double prob = std::exp(double(logits[id] - maximum)) / denominator;
+                output << (k == 0 ? "" : ",") << "[" << id << "," << prob << "]";
+            }
+            output << "]}";
+            std::fprintf(stderr, "[eval-seq] seq pos %zu token %u\n", i, tokens[i]);
+        }
+        output << "]}";
+    }
+    output << "]}\n";
 }
 
 } // namespace
@@ -1148,6 +1388,14 @@ int main(int argc, char ** argv) {
             test_gemv_and_mailbox();
             test_engram_and_attention();
             std::puts("v2-test-decode unit PASS");
+            return 0;
+        }
+        if (argc == 4 && std::string(argv[1]) == "--eval-seq") {
+            test_eval_seq_entry(argv[2], argv[3]);
+            return 0;
+        }
+        if (argc == 2 && std::string(argv[1]) == "--verify-seq") {
+            test_verify_seq_entry();
             return 0;
         }
         if (argc == 2 && std::string(argv[1]) == "--verify-ref") {
