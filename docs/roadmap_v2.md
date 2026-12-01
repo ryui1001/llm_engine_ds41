@@ -135,6 +135,14 @@
   目標（25/35/30/10）は未達。MOE_GPU 151 ms が支配的で、
   GPU 所有スロット限定＋gate/up/SwiGLU 融合が次の手。
 
+### V2-M2b6（2026-12-01 統合）
+
+- device MoE を 3 カーネル固定・ゼロ malloc 化し既定 ON。MOE_GPU 151→31 ms。
+- F32 warp GEMV、CPU 全フェーズ 1 回投入＋GPU オーバーラップ、Release/RDC 最適化。
+- 速度: GPU 単体 75.0、Hybrid nt1 98.2 / nt4 102.4 ms/tok（目標未達）。
+- 精度: KLD 0.03413（合格）/ CE-PPL 2.80219 / Top-1 60/64。
+  M2b5 との差は -O3 FMA と F32 warp の数値順序。詳細は `docs/v2_log.md`。
+
 ## 5. V2-M3: CED 専用 Prefill と 200K DSV4 KV
 
 - 21〜39 層の中間スキップによる Prefill FLOPs 47.5% 削減

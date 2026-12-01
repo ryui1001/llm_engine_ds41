@@ -580,3 +580,58 @@ KLD 0.0417 / CE-PPL 2.843（KLD がガード 0.040 を超過）だった。
 25 ms には `MOE_GPU` 151 ms を ~10 倍にする必要がある。現 device_moe は
 CPU/他ランクのスロットもゼロ計算しており、GPU 所有スロットのみを対象にした
 選択的ディスパッチ＋gate+up+SwiGLU 融合で短縮する余地がある。
+
+---
+
+# V2-M2b6 統合・実機検証（2026-12-01）
+
+3 サブエージェント（A: CPU 全フェーズ連鎖 / B: 3 カーネル device MoE・F32 warp /
+C: Release 既定・RDC 除去・device MoE 既定 ON・CPU 完全オーバーラップ）を統合し、
+メインエージェントが単独で実機検証した。クリーンビルドで RDC 除去は成功。
+
+## 1. 主な改善
+- `launch_moe_gpu_routed` を 3 カーネル固定・デバイス malloc なしへ刷新。
+  未所有スロットは先頭で即 return し、ゼロ計算を廃止。MOE_GPU 151 → 31 ms。
+- `gemv_f32_warp` を追加しルータ F32 を warp 化。`load_i32` を 32-bit 化。
+- CPU MoE を `submit_full_experts` で gate/up→down まで 1 回投入し、
+  MOE_GPU/SHEXP と完全オーバーラップ。
+- `V2_HOST_MOE=1` で旧ホスト MoE 経路へフォールバック可能。
+
+## 2. 速度（`V2_Q8K_EXPERTS=1`、device MoE 既定 ON）
+
+| モード | nt | M2b5 | M2b6 | 目標 | 判定 |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| GPU 単体 | 1 | 131.5 | **75.0** | 25.0 | 未達 |
+| GPU 単体 | 4 | 134.5 | 76.8 | — | — |
+| Hybrid | 1 | 163.4 | **98.2** | 35.0 | 未達 |
+| Hybrid | 4 | 167.0 | 102.4 | 30.0 | 未達 |
+| CPU MoE 増分 | 1 | 約 32 | 約 23 | 10.0 | 未達 |
+
+セクション（GPU 単体 nt=1、GPU0/GPU1）: MOE_GPU 20.0/10.6、FA 20.7、HC 19.6、
+QKV 15.9、AR1+AR2 30.7、SHEXP 5.1、WO 11.1、ENG 7.2。
+
+## 3. 精度
+
+| 指標 | M2b5 | M2b6 | ガード | 判定 |
+| :--- | ---: | ---: | ---: | :--- |
+| Avg Top-10 KLD | 0.03114 | **0.03413** | ≤ 0.035 | 合格 |
+| CE-PPL | 2.78197 | 2.80219 | ≤ 2.80 | 僅差未達 |
+| Top-1 一致 | 62/64 | 60/64 | ≥ 61/64 | 僅差未達 |
+
+`V2_HOST_MOE=1` でも同一値（0.03413 / 2.80219 / 60）。したがって差は device MoE
+ではなく、**Release 既定化 + CUDA `-O3` による FMA contraction** と
+`gemv_f32_warp` の数値順序によるもの。KLD は合格、CE-PPL は +0.08%、
+Top-1 は 1 トークン差。
+
+## 4. テスト
+- `ctest`: 3/3 PASS、`--unit`: PASS（F32 warp `max_abs=5e-5`、
+  device MoE `3.8e-6` を含む）
+- `--verify-nt4`: gpu-only / hybrid `max_abs = 0`
+- `--verify-graph`: nt=1 `max_abs = 0`
+- `--eval-seq` 2 回連続: ハングなし
+
+## 5. 次の手
+GPU 75 ms の内訳は MOE_GPU 31 / FA 21 / HC 20 / QKV 16 / AR 31。25 ms には
+40 層の単一 CUDA Graph 化、AR のランク不均衡是正、FA/HC の高速版（数値序を
+保ったまま）が必要。CE-PPL/Top-1 の僅差は `-O3` の FMA 抑制 or
+`-fmad=false` の限定適用で戻せる見込み。

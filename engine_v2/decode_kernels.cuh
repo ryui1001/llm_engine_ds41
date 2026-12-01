@@ -71,8 +71,10 @@ bool launch_gemv_q8_K(const DeviceTensor & weight, const float * input,
                       quant::block_q8_K * quantized_input, float * output,
                       uint32_t nt, cudaStream_t stream, bool specialized = false);
 bool launch_moe_gpu_routed(const int32_t * d_top_ids, const float * d_top_weights,
-    const float * d_hidden, quant::block_q8_K * d_q8k, const ExpertDeviceEntry * d_table,
-    float * d_moe_partial, uint32_t nt, int rank, cudaStream_t stream);
+    const float * d_hidden, quant::block_q8_K * d_q8k,
+    const ExpertDeviceEntry * d_table, float * d_moe_partial,
+    float * moe_act, quant::block_q8_K * moe_act_q8k,
+    uint32_t nt, int rank, cudaStream_t stream);
 
 bool launch_cpu_dispatch(uint64_t * request_sequence, uint64_t sequence,
                          cudaStream_t stream);

@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstddef>
 #include <memory>
+#include <vector>
 
 namespace ds41::cpu {
 
@@ -70,7 +71,13 @@ public:
     CpuMoePool & operator=(const CpuMoePool &) = delete;
 
     bool start(uint32_t threads);
+    // 従来の 2 段階投入（phase 0 / phase 1）用。後方互換のため残す。
     void submit(const CpuMoeRequest & request);
+    // エキスパート全体（gate/up + SwiGLU → quantize → down）を 1 回の呼び出しで
+    // 非同期に完走させる。各要素は row_begin=row_end=0, phase=0 のフル指定で、
+    // activation / mid / output / gate_rows / down_rows が有効であること。
+    // 完了は wait_idle() で判定する。k=0..5 の加算は呼び出し側（エンジン）が行う。
+    void submit_full_experts(const std::vector<CpuMoeRequest> & experts);
     bool wait_idle();
     void stop();
 

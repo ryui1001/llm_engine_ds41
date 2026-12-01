@@ -490,15 +490,70 @@ void dot_iq1_m_single_4(const uint8_t * weights, const quant::block_q8_K * input
     }
 }
 
+namespace {
+
+// フルエキスパート投入時の行チャンク幅。gate/up は 1 行が軽いので細かく、
+// down は 1 行が重いので粗く分割して、キュー操作のオーバーヘッドを抑える。
+constexpr size_t kFullGateChunkRows = 256;
+constexpr size_t kFullDownChunkRows = 512;
+
+} // namespace
+
 struct CpuMoePool::Impl {
+    enum class TaskKind : uint8_t { Legacy, FullGate, FullDown };
+
+    // submit_full_experts で 1 エキスパートにつき 1 個だけ作る進行状態。
+    // キュー内のタスクは生ポインタでこれを参照する。unique_ptr で保持するので
+    // full_experts ベクターが再確保されても実体のアドレスは変わらない。
+    struct FullExpert {
+        CpuMoeRequest base;
+        size_t gate_remaining = 0; // mutex 下でのみ更新
+        size_t down_remaining = 0; // mutex 下でのみ更新
+    };
+
+    struct Task {
+        TaskKind kind = TaskKind::Legacy;
+        CpuMoeRequest request; // Legacy（従来 submit）のペイロード
+        FullExpert * expert = nullptr;
+        size_t row_begin = 0;
+        size_t row_end = 0;
+    };
+
     std::mutex mutex;
     std::condition_variable work_cv;
     std::condition_variable done_cv;
-    std::deque<CpuMoeRequest> queue;
+    std::deque<Task> queue;
+    std::vector<std::unique_ptr<FullExpert>> full_experts;
     std::vector<std::thread> workers;
     std::atomic<bool> stop{false};
     std::atomic<size_t> pending{0};
     bool failed = false;
+
+    // [begin, end) の gate/up + SwiGLU を activation に書く。
+    void run_gate(const CpuMoeRequest & request, size_t begin, size_t end,
+                  float * activation) {
+        const size_t gate_stride = request.input_blocks * quant::block_bytes(request.gate_type);
+        const size_t up_stride = request.input_blocks * quant::block_bytes(request.up_type);
+        for (size_t row = begin; row < end; ++row) {
+            const float gate = dot_by_type(request.gate_type, request.gate + row * gate_stride,
+                                           request.input, request.input_blocks);
+            const float up = dot_by_type(request.up_type, request.up + row * up_stride,
+                                         request.input, request.input_blocks);
+            const float clamped_gate = std::min(gate, 10.0f);
+            const float clamped_up = std::max(-10.0f, std::min(10.0f, up));
+            activation[row] = clamped_gate / (1.0f + std::exp(-clamped_gate)) * clamped_up;
+        }
+    }
+
+    // [begin, end) の down を output に書く。mid は量子化済みであること。
+    void run_down(const CpuMoeRequest & request, size_t begin, size_t end) {
+        const size_t down_stride = request.mid_blocks * quant::block_bytes(request.down_type);
+        for (size_t row = begin; row < end; ++row) {
+            const float value = dot_by_type(request.down_type, request.down + row * down_stride,
+                                            request.mid, request.mid_blocks);
+            request.output[row] = request.weight * value;
+        }
+    }
 
     void process(const CpuMoeRequest & request) {
         if (request.timeout != nullptr && request.timeout->load(std::memory_order_acquire)) {
@@ -524,28 +579,123 @@ struct CpuMoePool::Impl {
         const size_t rows = request.phase == 0 ? request.gate_rows : request.down_rows;
         const size_t begin = std::min(request.row_begin, rows);
         const size_t end = request.row_end == 0 ? rows : std::min(request.row_end, rows);
-        const size_t gate_stride = request.input_blocks * quant::block_bytes(request.gate_type);
-        const size_t up_stride = request.input_blocks * quant::block_bytes(request.up_type);
-        for (size_t row = (!chunked || request.phase == 0) ? begin : end; row < end; ++row) {
-            const float gate = dot_by_type(request.gate_type, request.gate + row * gate_stride,
-                                           request.input, request.input_blocks);
-            const float up = dot_by_type(request.up_type, request.up + row * up_stride,
-                                         request.input, request.input_blocks);
-            const float clamped_gate = std::min(gate, 10.0f);
-            const float clamped_up = std::max(-10.0f, std::min(10.0f, up));
-            activation[row] = clamped_gate / (1.0f + std::exp(-clamped_gate)) * clamped_up;
-        }
+        // phase 1 のチャンクは gate/up を再計算しない（従来挙動を維持）。
+        run_gate(request, (!chunked || request.phase == 0) ? begin : end, end, activation);
         if (chunked && request.phase == 0) return;
         quantize_q8_k(activation, request.mid, request.mid_blocks);
-        const size_t down_stride = request.mid_blocks * quant::block_bytes(request.down_type);
         const size_t down_begin = chunked ? std::min(request.row_begin, request.down_rows) : 0;
         const size_t down_end = chunked ? std::min(request.row_end, request.down_rows)
                                         : request.down_rows;
-        for (size_t row = down_begin; row < down_end; ++row) {
-            const float value = dot_by_type(request.down_type, request.down + row * down_stride,
-                                            request.mid, request.mid_blocks);
-            request.output[row] = request.weight * value;
+        run_down(request, down_begin, down_end);
+    }
+
+    static bool valid_full_expert(const CpuMoeRequest & request) {
+        return request.gate != nullptr && request.up != nullptr && request.down != nullptr &&
+               request.input != nullptr && request.activation != nullptr &&
+               request.mid != nullptr && request.output != nullptr &&
+               request.input_blocks != 0 && request.mid_blocks != 0 &&
+               request.gate_rows != 0 && request.down_rows != 0;
+    }
+
+    // mutex 保持前提。down チャンクを積み、pending を加算する。積んだ数を返す。
+    size_t enqueue_down_locked(FullExpert & expert) {
+        const CpuMoeRequest & base = expert.base;
+        size_t begin = 0;
+        size_t chunks = 0;
+        while (begin < base.down_rows) {
+            const size_t end = std::min(begin + kFullDownChunkRows, base.down_rows);
+            Task task;
+            task.kind = TaskKind::FullDown;
+            task.expert = &expert;
+            task.row_begin = begin;
+            task.row_end = end;
+            queue.push_back(std::move(task));
+            ++chunks;
+            begin = end;
         }
+        expert.down_remaining = chunks;
+        pending.fetch_add(chunks, std::memory_order_release);
+        return chunks;
+    }
+
+    // mutex 保持前提。フルエキスパート状態を解放する。全 down タスク完了後にのみ呼ぶ。
+    void release_expert_locked(FullExpert * expert) {
+        full_experts.erase(
+            std::remove_if(full_experts.begin(), full_experts.end(),
+                           [expert](const std::unique_ptr<FullExpert> & entry) {
+                               return entry.get() == expert;
+                           }),
+            full_experts.end());
+    }
+
+    // gate/up チャンク 1 個を処理する。担当エキスパートの最後のチャンクなら、
+    // mid を 1 回だけ量子化して down チャンクを投入する。
+    void run_full_gate_task(const Task & task) {
+        FullExpert * expert = task.expert;
+        const CpuMoeRequest & base = expert->base;
+        run_gate(base, task.row_begin, task.row_end, base.activation);
+
+        bool last = false;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            // 残数カウンタは必ず mutex 下で減らす。最後の 1 個を観測した
+            // スレッドだけが phase 遷移を起こすので、遷移の取りこぼしはない。
+            if (--expert->gate_remaining == 0) {
+                last = true;
+            } else {
+                pending.fetch_sub(1, std::memory_order_acq_rel);
+            }
+        }
+        if (!last) {
+            return;
+        }
+
+        // このタスクは down 投入まで pending に数えられたままなので、
+        // 量子化中に wait_idle() が pending==0 を観測して早期復帰することはない。
+        quantize_q8_k(base.activation, base.mid, base.mid_blocks);
+
+        bool enqueued = false;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            enqueued = enqueue_down_locked(*expert) != 0;
+            if (!enqueued) {
+                // down_rows == 0 の防御経路。状態を即解放する。
+                release_expert_locked(expert);
+            }
+            // down チャンクは加算済み。最後に gate タスク自身を retire する。
+            pending.fetch_sub(1, std::memory_order_acq_rel);
+        }
+        if (enqueued) {
+            work_cv.notify_all();
+        }
+    }
+
+    // down チャンク 1 個を処理する。最後の 1 個でエキスパート状態を解放する。
+    void run_full_down_task(const Task & task) {
+        FullExpert * expert = task.expert;
+        const CpuMoeRequest & base = expert->base;
+        run_down(base, task.row_begin, task.row_end);
+
+        bool last = false;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (--expert->down_remaining == 0) {
+                last = true;
+            }
+            // 完了カウントの更新と通知の判定を同じ mutex 下で行う。
+            pending.fetch_sub(1, std::memory_order_acq_rel);
+            if (last) {
+                release_expert_locked(expert);
+            }
+        }
+    }
+
+    void run_legacy_task(const CpuMoeRequest & request) {
+        process(request);
+        // 完了カウントの更新と通知を同じ mutex 下で行う。
+        // ロック外での更新では待機側の予測評価と競合し通知を取りこぼせる。
+        std::lock_guard<std::mutex> lock(mutex);
+        pending.fetch_sub(1, std::memory_order_acq_rel);
     }
 
     void worker_main() {
@@ -554,7 +704,7 @@ struct CpuMoePool::Impl {
                  ++spin) {
                 _mm_pause();
             }
-            CpuMoeRequest request;
+            Task task;
             {
                 std::unique_lock<std::mutex> lock(mutex);
                 work_cv.wait(lock, [&]() { return stop.load(std::memory_order_acquire) ||
@@ -562,15 +712,19 @@ struct CpuMoePool::Impl {
                 if (stop.load(std::memory_order_acquire)) {
                     return;
                 }
-                request = std::move(queue.front());
+                task = std::move(queue.front());
                 queue.pop_front();
             }
-            process(request);
-            // 完了カウントの更新と通知を同じ mutex 下で行う。
-            // ロック外での更新では待機側の予測評価と競合し通知を取りこぼせる。
-            {
-                std::lock_guard<std::mutex> lock(mutex);
-                pending.fetch_sub(1, std::memory_order_acq_rel);
+            switch (task.kind) {
+                case TaskKind::Legacy:
+                    run_legacy_task(task.request);
+                    break;
+                case TaskKind::FullGate:
+                    run_full_gate_task(task);
+                    break;
+                case TaskKind::FullDown:
+                    run_full_down_task(task);
+                    break;
             }
             done_cv.notify_all();
         }
@@ -602,10 +756,66 @@ void CpuMoePool::submit(const CpuMoeRequest & request) {
     }
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
-        impl_->queue.push_back(request);
+        Impl::Task task;
+        task.kind = Impl::TaskKind::Legacy;
+        task.request = request;
+        impl_->queue.push_back(std::move(task));
         impl_->pending.fetch_add(1, std::memory_order_release);
     }
     impl_->work_cv.notify_one();
+}
+
+void CpuMoePool::submit_full_experts(const std::vector<CpuMoeRequest> & experts) {
+    if (impl_ == nullptr || experts.empty()) {
+        return;
+    }
+    size_t enqueued = 0;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        for (const CpuMoeRequest & request : experts) {
+            if (request.timeout != nullptr &&
+                request.timeout->load(std::memory_order_acquire)) {
+                impl_->failed = true;
+                continue;
+            }
+            if (!Impl::valid_full_expert(request)) {
+                impl_->failed = true;
+                continue;
+            }
+            // 1 エキスパートにつき 1 個だけ確保する（チャンクごとの確保はしない）。
+            auto state = std::make_unique<Impl::FullExpert>();
+            state->base = request;
+            state->base.row_begin = 0;
+            state->base.row_end = 0;
+            state->base.phase = 0;
+            // 先に所有を確定させ、キュー投入が例外を投げても宙に浮いた
+            // タスクポインタを残さない。
+            impl_->full_experts.push_back(std::move(state));
+            Impl::FullExpert * expert = impl_->full_experts.back().get();
+
+            size_t chunks = 0;
+            size_t begin = 0;
+            while (begin < expert->base.gate_rows) {
+                const size_t end = std::min(begin + kFullGateChunkRows, expert->base.gate_rows);
+                Impl::Task task;
+                task.kind = Impl::TaskKind::FullGate;
+                task.expert = expert;
+                task.row_begin = begin;
+                task.row_end = end;
+                impl_->queue.push_back(std::move(task));
+                ++chunks;
+                begin = end;
+            }
+            expert->gate_remaining = chunks;
+            // 投入と pending 加算を同じ mutex 下で行い、wait_idle() との競合を防ぐ。
+            impl_->pending.fetch_add(chunks, std::memory_order_release);
+            enqueued += chunks;
+        }
+    }
+    if (enqueued != 0) {
+        // 複数エキスパート分の gate チャンクを一括投入するので全員を起こす。
+        impl_->work_cv.notify_all();
+    }
 }
 
 bool CpuMoePool::wait_idle() {

@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 3.24)
 project(ds41_engine_v2 LANGUAGES CXX CUDA)
 
+# ビルド種別が未指定なら Release を既定にする。Release では CUDA に -O3 が付くが、
+# 明示的な指定に依存しないよう後段の target_compile_options でも -O3 を保証する。
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type (Debug/Release/RelWithDebInfo)" FORCE)
+endif()
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CUDA_STANDARD 17)
@@ -13,6 +19,9 @@ find_package(Threads REQUIRED)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-O3 -march=znver2)
 endif()
+
+add_compile_options($<$<COMPILE_LANGUAGE:CUDA>:-O3>)
+
 # Do not enable -use_fast_math: the reference relies on precise expf/rsqrtf/RoPE
 # rounding, and fast intrinsics move intermediate values by more than 1e-4.
 
@@ -32,9 +41,11 @@ target_link_libraries(ds41_v2_weights PUBLIC ds41_v2_core CUDA::cudart Threads::
 add_library(ds41_v2_decode p2p_allreduce.cu cpu_moe_avx2.cpp kv_cache_dsv4.cu decode_kernels.cu decode_engine.cu)
 target_include_directories(ds41_v2_decode PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(ds41_v2_decode PUBLIC ds41_v2_weights ds41_v2_core CUDA::cudart)
-set_target_properties(ds41_v2_decode PROPERTIES
-    CUDA_SEPARABLE_COMPILATION ON
-    CUDA_RESOLVE_DEVICE_SYMBOLS ON)
+# 旧設定は CUDA_SEPARABLE_COMPILATION / CUDA_RESOLVE_DEVICE_SYMBOLS を有効にしていたが、
+# クロス TU で参照する __device__ シンボルは無い。decode_engine.cu の __global__ は
+# 同一 TU 内でのみ起動し、launch_* は通常のホスト関数、ExpertDeviceEntry などの
+# デバイス構造体はヘッダ定義のみ。よって RDC は不要で、リンク時間と -rdc 由来の
+# レジスタ制約を避けるため無効化する。
 
 add_executable(v2-test-loader tests/test_loader.cu)
 target_link_libraries(v2-test-loader PRIVATE ds41_v2_core ds41_v2_weights)

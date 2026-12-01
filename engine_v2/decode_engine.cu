@@ -241,6 +241,10 @@ struct RankWorkspace {
     float * expert_down = nullptr;
     float * expert_weights = nullptr;
     float * moe_partial = nullptr;
+    // デバイス MoE のエキスパート作業領域。nt<=8、top-6 スロット分を起動時に確保し、
+    // cudaMallocAsync を毎レイヤー呼ばない。moe_act_q8k は 2304/256 = 9 ブロック。
+    float * moe_act = nullptr;
+    quant::block_q8_K * moe_act_q8k = nullptr;
     float * ffn_partial = nullptr;
     float * ffn_output = nullptr;
     float * cpu_partial = nullptr;
@@ -309,6 +313,8 @@ struct RankWorkspace {
         expert_down = allocator.allocate<float>(8 * kEmbedding);
         expert_weights = allocator.allocate<float>(8);
         moe_partial = allocator.allocate<float>(8 * kEmbedding);
+        moe_act = allocator.allocate<float>(8 * 6 * kExpertFfn);
+        moe_act_q8k = allocator.allocate<quant::block_q8_K>(8 * 6 * (kExpertFfn / 256));
         ffn_partial = allocator.allocate<float>(8 * kEmbedding);
         ffn_output = allocator.allocate<float>(8 * kEmbedding);
         cpu_partial = allocator.allocate<float>(8 * kEmbedding);
@@ -427,7 +433,7 @@ struct RuntimeFlags {
     bool force_fp32 = false;
     bool q8k_all = false;
     bool q8k_experts = false;
-    bool device_moe = false;
+    bool device_moe = true;
     bool type_inventory = false;
     bool inject_enabled = false;
     int32_t inject_layer = -1;
@@ -444,7 +450,10 @@ struct RuntimeFlags {
         force_fp32 = present("V2_FORCE_GEMV_FP32");
         q8k_all = present("V2_Q8K_ALL");
         q8k_experts = present("V2_Q8K_EXPERTS");
-        device_moe = present("V2_DEVICE_MOE");
+        // デバイス MoE を既定にする。GPU のみの構成では router 後の host 読み戻しと
+        // stream 同期が 40 層分なくなる。V2_HOST_MOE=1 のときだけ従来の
+        // ホストループ（top id を CPU に読み戻す経路）へフォールバックする。
+        device_moe = !present("V2_HOST_MOE");
         type_inventory = present("V2_TYPE_INVENTORY");
         const char * dump = std::getenv("V2_DUMP_DIR");
         dump_dir = dump != nullptr ? dump : "";
@@ -1429,21 +1438,8 @@ struct DecodeEngine::Impl {
             if (cudaStreamSynchronize(data.stream) != cudaSuccess) return false;
         }
 
-        // CPU MoE の gate/up フェーズを先に投入し、GPU エキスパート／共有専門家と
-        // オーバーラップさせる。down フェーズは GPU 側の後で投入する。
-        constexpr size_t kGateChunkRows = 256;
-        constexpr size_t kDownChunkRows = 512;
-        const auto submit_cpu_chunks = [&](uint8_t phase, size_t total_rows, size_t chunk_rows) {
-            for (const auto & base : cpu_requests) {
-                for (size_t begin = 0; begin < total_rows; begin += chunk_rows) {
-                    CpuMoeRequest request = base;
-                    request.phase = phase;
-                    request.row_begin = begin;
-                    request.row_end = std::min(begin + chunk_rows, total_rows);
-                    cpu_pool.submit(request);
-                }
-            }
-        };
+        // CPU MoE はエキスパート単位で丸ごと（gate/up → down まで）投入し、
+        // GPU エキスパート／共有専門家とオーバーラップさせる。wait はまだしない。
         if (cpu_moe_active) {
             cpu_input_q8.resize(nt * 20);
             for (uint32_t token = 0; token < nt; ++token) {
@@ -1477,10 +1473,14 @@ struct DecodeEngine::Impl {
                     const size_t slot = cpu_requests.size();
                     request.mid = cpu_mid.data() + slot * 9;
                     request.output = cpu_expert_out.data() + (token * 6 + k) * kEmbedding;
+                    // row_begin/row_end は 0 のまま（チャンク分割なし）にして、
+                    // submit_full_experts が gate/up と down を 1 回で完走できるようにする。
                     cpu_requests.push_back(request);
                 }
             }
-            submit_cpu_chunks(0, kExpertFfn, kGateChunkRows);
+            if (!cpu_requests.empty()) {
+                cpu_pool.submit_full_experts(cpu_requests);
+            }
         }
 
         data.stage = "GPU experts";
@@ -1489,7 +1489,8 @@ struct DecodeEngine::Impl {
             // GPU 所有分をまとめて実行する。
             if (!launch_quantize_q8_K(ws.cur, ws.q8_k_input, kEmbedding, nt, data.stream) ||
                 !launch_moe_gpu_routed(ws.top_ids, ws.top_weights, ws.cur, ws.q8_k_input,
-                                       expert_tables[rank][layer], ws.moe_partial, nt,
+                                       expert_tables[rank][layer], ws.moe_partial,
+                                       ws.moe_act, ws.moe_act_q8k, nt,
                                        rank, data.stream)) return false;
         } else {
             std::vector<uint8_t> seen(384, 0);
@@ -1573,17 +1574,9 @@ struct DecodeEngine::Impl {
         mark(data, ProfileSection::MOE_CPU);
         data.stage = "CPU MoE";
         if (cpu_moe_active) {
-            // phase 0（gate/up）は GPU エキスパートより前に投入済み。
-            bool cpu_ok = cpu_pool.wait_idle();
-            // phase 1（down）を投入してから mailbox の dispatch/combine を起動する。
-            submit_cpu_chunks(1, kEmbedding, kDownChunkRows);
-            const uint64_t sequence = ++mailbox_sequence;
-            if (!launch_cpu_dispatch(request_sequence, sequence, data.stream) ||
-                !launch_cpu_combine(done_sequence, sequence, ws.timeout_flag, 5000000000ULL,
-                                    data.stream)) return false;
-            cpu_ok = cpu_pool.wait_idle() && cpu_ok;
-            *done_sequence = sequence;
-            if (!cpu_ok) {
+            // submit_full_experts は router 直後に投入済み。ここで初めて完了を待ち、
+            // その後 k=0..5 の固定順で加算して H2D する（決定性維持）。
+            if (!cpu_pool.wait_idle()) {
                 set_error("CPU MoE timeout");
                 return false;
             }

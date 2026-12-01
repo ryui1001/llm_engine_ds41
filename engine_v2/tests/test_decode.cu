@@ -1016,6 +1016,54 @@ void test_typed_gemv_parity() {
     require_cuda(cudaStreamDestroy(stream), "typed gemv stream destroy failed");
 }
 
+void test_gemv_f32_warp() {
+    using ds41::quant::QuantType;
+    constexpr size_t n_input = 512;
+    constexpr size_t n_output = 37;
+    constexpr uint32_t nt = 2;
+    std::vector<float> weights(n_input * n_output);
+    for (size_t i = 0; i < weights.size(); ++i) {
+        weights[i] = std::sin(static_cast<float>(i) * 0.017f) * 0.75f;
+    }
+    std::vector<float> input(nt * n_input);
+    for (size_t i = 0; i < input.size(); ++i) {
+        input[i] = std::cos(static_cast<float>(i) * 0.011f) * 0.5f;
+    }
+    DeviceBuffer<float> d_weights(weights.size());
+    DeviceBuffer<float> d_input(input.size());
+    DeviceBuffer<float> d_generic(nt * n_output);
+    DeviceBuffer<float> d_warp(nt * n_output);
+    d_weights.upload(weights.data());
+    d_input.upload(input.data());
+    TensorInfo source;
+    source.type = static_cast<uint32_t>(QuantType::F32);
+    source.ne = {static_cast<int64_t>(n_input), static_cast<int64_t>(n_output), 1, 1};
+    DeviceTensor descriptor;
+    descriptor.source = &source;
+    descriptor.data = reinterpret_cast<uint8_t *>(d_weights.data());
+    descriptor.ne = source.ne;
+    descriptor.row_bytes = n_input * sizeof(float);
+    descriptor.nbytes = weights.size() * sizeof(float);
+    cudaStream_t stream = nullptr;
+    require_cuda(cudaStreamCreate(&stream), "f32 gemv stream create failed");
+    require(ds41::launch_gemv(descriptor, d_input.data(), d_generic.data(),
+                              nt, stream, false), "generic f32 gemv launch failed");
+    require(ds41::launch_gemv(descriptor, d_input.data(), d_warp.data(),
+                              nt, stream, true), "warp f32 gemv launch failed");
+    require_cuda(cudaStreamSynchronize(stream), "f32 gemv sync failed");
+    std::vector<float> generic(nt * n_output);
+    std::vector<float> warp(nt * n_output);
+    d_generic.download(generic.data());
+    d_warp.download(warp.data());
+    double maximum = 0.0;
+    for (size_t i = 0; i < generic.size(); ++i) {
+        maximum = std::max(maximum, std::fabs(double(generic[i]) - double(warp[i])));
+    }
+    std::printf("[gemv-f32-warp] nt=%u rows=%zu max_abs=%.9g\n", nt, n_output, maximum);
+    require(maximum <= 1e-3, "F32 warp GEMV parity mismatch");
+    require_cuda(cudaStreamDestroy(stream), "f32 gemv stream destroy failed");
+}
+
 void test_gemv_and_mailbox() {
     constexpr size_t blocks = 1;
     constexpr size_t rows = 2;
@@ -1675,15 +1723,23 @@ void test_moe_gpu_routed() {
     require(ds41::launch_quantize_q8_K(d_hidden.data(), d_q8k.data(), hidden, nt, stream),
             "moe q8_K quantize failed");
     DeviceBuffer<float> d_moe(nt * hidden);
-    require_cuda(cudaMemsetAsync(d_moe.data(), 0, nt * hidden * sizeof(float), stream),
-                 "moe memset failed");
-    require(ds41::launch_moe_gpu_routed(d_top_ids.data(), d_top_weights.data(),
-                                        d_hidden.data(), d_q8k.data(), d_table.data(),
-                                        d_moe.data(), nt, rank, stream),
-            "moe gpu routed launch failed");
-    require_cuda(cudaStreamSynchronize(stream), "moe sync failed");
-    std::vector<float> actual(nt * hidden);
-    d_moe.download(actual.data());
+    // 呼び出し側が用意する MoE 作業領域 (3 カーネル経路はこれ以外を確保しない)。
+    DeviceBuffer<float> d_moe_act(nt * 6 * ffn);
+    DeviceBuffer<ds41::quant::block_q8_K> d_moe_act_q8k(nt * 6 * (ffn / 256));
+    auto run_routed = [&]() {
+        require_cuda(cudaMemsetAsync(d_moe.data(), 0, nt * hidden * sizeof(float), stream),
+                     "moe memset failed");
+        require(ds41::launch_moe_gpu_routed(d_top_ids.data(), d_top_weights.data(),
+                                            d_hidden.data(), d_q8k.data(), d_table.data(),
+                                            d_moe.data(), d_moe_act.data(),
+                                            d_moe_act_q8k.data(), nt, rank, stream),
+                "moe gpu routed launch failed");
+        require_cuda(cudaStreamSynchronize(stream), "moe sync failed");
+        std::vector<float> out(nt * hidden);
+        d_moe.download(out.data());
+        return out;
+    };
+    std::vector<float> actual = run_routed();
 
     std::vector<float> expected(nt * hidden, 0.0f);
     TensorInfo gate_source;
@@ -1746,6 +1802,11 @@ void test_moe_gpu_routed() {
     }
     std::printf("[moe-gpu-routed] nt=%u experts=%zu max_abs=%.9g\n", nt, experts, maximum);
     require(maximum <= 1e-3, "moe gpu routed mismatch");
+    // 加算順が固定であることの確認: 同一入力で 2 回実行してビット一致を要求する。
+    std::vector<float> actual_again = run_routed();
+    require(std::memcmp(actual.data(), actual_again.data(),
+                        actual.size() * sizeof(float)) == 0,
+            "moe gpu routed is not deterministic");
     require_cuda(cudaStreamDestroy(stream), "moe stream destroy failed");
 }
 
@@ -2100,6 +2161,7 @@ int main(int argc, char ** argv) {
             test_p2p_allreduce();
             test_q8_k_quantizer();
             test_typed_gemv_parity();
+            test_gemv_f32_warp();
             test_cpu_moe_dots();
             test_cpu_moe_pool();
             test_dsv4_kv_layout();
