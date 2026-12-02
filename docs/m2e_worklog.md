@@ -135,3 +135,11 @@
   verify-nt4 max_abs=0 / verify-graph 12 ステップ max_abs=0 / unit PASS / ctest 3/3。
   eval: KLD 0.0435 / PPL 2.8865 / Top-1 61/64（passed ✓）
 - 撤去/非採用: smem staging 削除（MOE_GPU 悪化）、unroll 4（悪化、2 へ戻し）。
+
+## V2-M2f Step 2 進捗（2026-12-02 セッション 4）
+- warp GEMV 16 warp/block（256→512 スレッド × grid 半減）: QKV/WO/SHEXP 微改善。
+- FA 正規化フェーズ並列化（max 木依存・expf 並列・denominator 逐次・divide 並列、ビット一致維持）:
+  FA 4.81 → 1.19ms（nt=1 gpu-only 40.34 → 38.28ms）。verify-nt4 max_abs=0 / graph max_abs=0 / unit PASS 維持。
+  eval: KLD 0.0435 / PPL 2.8865 / Top-1 61/64（passed ✓）
+- Q5_K dot: 8B ロード化（qs/qh を uint2 に、aligned8 フォールバック付き）。
+- Q8_0 側 uint4 化は断念（qs が offset 2 で 16B アラインしない）。

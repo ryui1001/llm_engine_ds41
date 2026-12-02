@@ -1262,6 +1262,9 @@ __device__ __forceinline__ float dot_q5k_lane(const uint8_t * row_data,
     const size_t group = lane >> 3;         // 0..3
     const size_t sub_hi = (lane >> 2) & 1u; // 0/1
     const size_t sub = lane & 3u;
+    const uint8_t bit = static_cast<uint8_t>((sub_hi ? 2u : 1u) << (2 * group));
+    const bool aligned8 = (block_stride % 8u) == 0u &&
+                          (reinterpret_cast<uintptr_t>(row_data) & 7u) == 0u;
     float lane_sum = 0.0f;
     for (size_t b = 0; b < blocks; ++b) {
         const auto * w = reinterpret_cast<const quant::block_q5_K *>(row_data + b * block_stride);
@@ -1275,14 +1278,34 @@ __device__ __forceinline__ float dot_q5k_lane(const uint8_t * row_data,
             minimum = (w->scales[sidx + 4] >> 4) | ((w->scales[sidx] >> 6) << 4);
         }
         int vals_lo = 0, vals_hi = 0;
-        const uint8_t bit = static_cast<uint8_t>((sub_hi ? 2u : 1u) << (2 * group));
-        for (int j = 0; j < 8; ++j) {
-            const size_t l = sub * 8 + j;
-            const uint8_t packed = w->qs[group * 32 + l];
-            const uint8_t high_bit = (w->qh[l] & bit) ? 16 : 0;
-            const int value = static_cast<int>(sub_hi ? (packed >> 4) : (packed & 0xf)) + high_bit;
-            if (j < 4) vals_lo |= (value & 0xff) << (8 * j);
-            else vals_hi |= (value & 0xff) << (8 * (j - 4));
+        if (aligned8) {
+            const uint2 qp = *reinterpret_cast<const uint2 *>(&w->qs[group * 32 + sub * 8]);
+            const uint2 qp_hi = *reinterpret_cast<const uint2 *>(&w->qh[sub * 8]);
+            uint8_t qs_bytes[8], qh_bytes[8];
+            qs_bytes[0] = (uint8_t)(qp.x & 0xffu); qs_bytes[1] = (uint8_t)(qp.x >> 8);
+            qs_bytes[2] = (uint8_t)(qp.x >> 16); qs_bytes[3] = (uint8_t)(qp.x >> 24);
+            qs_bytes[4] = (uint8_t)(qp.y & 0xffu); qs_bytes[5] = (uint8_t)(qp.y >> 8);
+            qs_bytes[6] = (uint8_t)(qp.y >> 16); qs_bytes[7] = (uint8_t)(qp.y >> 24);
+            qh_bytes[0] = (uint8_t)(qp_hi.x & 0xffu); qh_bytes[1] = (uint8_t)(qp_hi.x >> 8);
+            qh_bytes[2] = (uint8_t)(qp_hi.x >> 16); qh_bytes[3] = (uint8_t)(qp_hi.x >> 24);
+            qh_bytes[4] = (uint8_t)(qp_hi.y & 0xffu); qh_bytes[5] = (uint8_t)(qp_hi.y >> 8);
+            qh_bytes[6] = (uint8_t)(qp_hi.y >> 16); qh_bytes[7] = (uint8_t)(qp_hi.y >> 24);
+            for (int j = 0; j < 8; ++j) {
+                const uint8_t packed = qs_bytes[j];
+                const uint8_t high_bit = (qh_bytes[j] & bit) ? 16 : 0;
+                const int value = static_cast<int>(sub_hi ? (packed >> 4) : (packed & 0xf)) + high_bit;
+                if (j < 4) vals_lo |= (value & 0xff) << (8 * j);
+                else vals_hi |= (value & 0xff) << (8 * (j - 4));
+            }
+        } else {
+            for (int j = 0; j < 8; ++j) {
+                const size_t l = sub * 8 + j;
+                const uint8_t packed = w->qs[group * 32 + l];
+                const uint8_t high_bit = (w->qh[l] & bit) ? 16 : 0;
+                const int value = static_cast<int>(sub_hi ? (packed >> 4) : (packed & 0xf)) + high_bit;
+                if (j < 4) vals_lo |= (value & 0xff) << (8 * j);
+                else vals_hi |= (value & 0xff) << (8 * (j - 4));
+            }
         }
         const int qa = load_i32(q8[b * 8 + group * 2 + sub_hi].qs + sub * 8);
         const int qb = load_i32(q8[b * 8 + group * 2 + sub_hi].qs + sub * 8 + 4);
@@ -1506,13 +1529,13 @@ __global__ void moe_down_accumulate_kernel(const int32_t * top_ids,
         const unsigned int smem_bytes_q8k =                                                \
             static_cast<unsigned int>((n_input / 256) * sizeof(quant::block_q8_K) * nt);    \
         if (type == quant::QuantType::IQ1_S) {                                             \
-            gemv_q8k_iq1s_warp<<<GRID, 256, smem_bytes_q8k, stream>>>(__VA_ARGS__);        \
+            gemv_q8k_iq1s_warp<<<GRID, 512, smem_bytes_q8k, stream>>>(__VA_ARGS__);        \
         } else if (type == quant::QuantType::IQ2_XXS) {                                    \
-            gemv_q8k_iq2_warp<0><<<GRID, 256, smem_bytes_q8k, stream>>>(__VA_ARGS__);       \
+            gemv_q8k_iq2_warp<0><<<GRID, 512, smem_bytes_q8k, stream>>>(__VA_ARGS__);       \
         } else if (type == quant::QuantType::IQ2_XS) {                                     \
-            gemv_q8k_iq2_warp<1><<<GRID, 256, smem_bytes_q8k, stream>>>(__VA_ARGS__);       \
+            gemv_q8k_iq2_warp<1><<<GRID, 512, smem_bytes_q8k, stream>>>(__VA_ARGS__);       \
         } else if (type == quant::QuantType::IQ2_S) {                                      \
-            gemv_q8k_iq2_warp<2><<<GRID, 256, smem_bytes_q8k, stream>>>(__VA_ARGS__);       \
+            gemv_q8k_iq2_warp<2><<<GRID, 512, smem_bytes_q8k, stream>>>(__VA_ARGS__);       \
         } else {                                                                           \
             gemv_q8_K_kernel<<<static_cast<unsigned int>(n_output * nt), 256, 0, stream>>>(__VA_ARGS__, block_stride, type); \
         }                                                                                  \
@@ -1523,11 +1546,11 @@ __global__ void moe_down_accumulate_kernel(const int32_t * top_ids,
         const unsigned int smem_bytes_q81 =                                                \
             static_cast<unsigned int>((n_input / 32) * sizeof(quant::block_q8_1) * nt);    \
         if (type == quant::QuantType::Q6_K) {                                              \
-            gemv_q81_q6k_warp<<<GRID, 256, smem_bytes_q81, stream>>>(__VA_ARGS__);         \
+            gemv_q81_q6k_warp<<<GRID, 512, smem_bytes_q81, stream>>>(__VA_ARGS__);         \
         } else if (type == quant::QuantType::Q8_0) {                                       \
-            gemv_q81_q80_warp<<<GRID, 256, smem_bytes_q81, stream>>>(__VA_ARGS__);         \
+            gemv_q81_q80_warp<<<GRID, 512, smem_bytes_q81, stream>>>(__VA_ARGS__);         \
         } else if (type == quant::QuantType::Q5_K) {                                       \
-            gemv_q81_q5k_warp<<<GRID, 256, smem_bytes_q81, stream>>>(__VA_ARGS__);         \
+            gemv_q81_q5k_warp<<<GRID, 512, smem_bytes_q81, stream>>>(__VA_ARGS__);         \
         } else {                                                                           \
             gemv_q8_1_kernel<<<static_cast<unsigned int>(n_output * nt), 256, 0, stream>>>(__VA_ARGS__, traits.block_size, block_stride, type); \
         }                                                                                  \
@@ -1759,6 +1782,8 @@ __global__ void flash_attention_kernel_warp(const float * q, const __half * k,
     const float * qrow = q + (token * n_heads + head) * 512;
     __shared__ float q_s[512];
     __shared__ float weights[768];
+    __shared__ float reduce_buf[512];
+    __shared__ float denom_accum[1];
     for (size_t dim = threadIdx.x; dim < 512; dim += blockDim.x) q_s[dim] = qrow[dim];
     __syncthreads();
     const uint32_t warps = blockDim.x >> 5;
@@ -1782,17 +1807,31 @@ __global__ void flash_attention_kernel_warp(const float * q, const __half * k,
         if (lane == 0) weights[key] = acc * 0.044194173824159216f + mask_value;
     }
     __syncthreads();
-    if (threadIdx.x == 0) {
-        float maximum = -INFINITY;
-        for (uint32_t key = 0; key < n_kv; ++key) maximum = fmaxf(maximum, weights[key]);
-        maximum = fmaxf(maximum, sinks[head]);
-        float denominator = expf(sinks[head] - maximum);
-        for (uint32_t key = 0; key < n_kv; ++key) {
-            weights[key] = expf(weights[key] - maximum);
-            denominator += weights[key];
-        }
-        for (uint32_t key = 0; key < n_kv; ++key) weights[key] /= denominator;
+    // 最大値は fmaxf で順序不変なので木で並列に取れる（ビット一致）。
+    float local_max = -INFINITY;
+    for (uint32_t key = threadIdx.x; key < n_kv; key += blockDim.x)
+        local_max = fmaxf(local_max, weights[key]);
+    reduce_buf[threadIdx.x] = local_max;
+    __syncthreads();
+    for (size_t offset = blockDim.x >> 1; offset > 0; offset >>= 1) {
+        if (threadIdx.x < offset)
+            reduce_buf[threadIdx.x] = fmaxf(reduce_buf[threadIdx.x], reduce_buf[threadIdx.x + offset]);
+        __syncthreads();
     }
+    const float maximum = fmaxf(reduce_buf[0], sinks[head]);
+    // expf はキーごとに同一式なのでスレッド並列でもビット一致する。
+    for (uint32_t key = threadIdx.x; key < n_kv; key += blockDim.x)
+        weights[key] = expf(weights[key] - maximum);
+    __syncthreads();
+    // denominator のみ逐次左からの加算を維持する（加算順はビット一致条件）。
+    if (threadIdx.x == 0) {
+        float denominator = expf(sinks[head] - maximum);
+        for (uint32_t key = 0; key < n_kv; ++key) denominator += weights[key];
+        denom_accum[0] = denominator;
+    }
+    __syncthreads();
+    const float denominator = denom_accum[0];
+    for (uint32_t key = threadIdx.x; key < n_kv; key += blockDim.x) weights[key] /= denominator;
     __syncthreads();
     for (size_t dim = threadIdx.x; dim < 512; dim += blockDim.x) {
         float sum = 0.0f;
@@ -2296,15 +2335,15 @@ bool launch_gemv(const DeviceTensor & weight, const float * input, float * outpu
     const size_t grid_size = static_cast<size_t>(nt) * n_output;
     const size_t block_stride = weight.row_bytes / (n_input / traits.block_size);
     if (specialized) {
-        const unsigned int warp_grid = static_cast<unsigned int>((n_output + 7) / 8);
+        const unsigned int warp_grid = static_cast<unsigned int>((n_output + 15) / 16);
         if (type == quant::QuantType::BF16) {
-            gemv_bf16_warp<<<warp_grid, 256, 0, stream>>>(
+            gemv_bf16_warp<<<warp_grid, 512, 0, stream>>>(
                 weight.data, weight.row_bytes, input, output, n_input, n_output, nt);
         } else if (type == quant::QuantType::F32 && n_input % 4 == 0 &&
                    weight.row_bytes % (4 * sizeof(float)) == 0 &&
                    (reinterpret_cast<uintptr_t>(weight.data) & 15u) == 0u &&
                    (reinterpret_cast<uintptr_t>(input) & 15u) == 0u) {
-            gemv_f32_warp<<<warp_grid, 256, 0, stream>>>(
+            gemv_f32_warp<<<warp_grid, 512, 0, stream>>>(
                 weight.data, weight.row_bytes, input, output, n_input, n_output, nt);
         } else {
             gemv_kernel<<<static_cast<unsigned int>(grid_size), 256, 0, stream>>>(
@@ -2345,7 +2384,7 @@ bool launch_gemv_q8_1(const DeviceTensor & weight, const float * input,
     const size_t grid_size = static_cast<size_t>(nt) * n_output;
     const size_t block_stride = weight.row_bytes / (n_input / traits.block_size);
     if (specialized) {
-        const unsigned int warp_grid = static_cast<unsigned int>((n_output + 7) / 8);
+        const unsigned int warp_grid = static_cast<unsigned int>((n_output + 15) / 16);
         DS41_WARP_Q81_DISPATCH(warp_grid, weight.data, weight.row_bytes, quantized_input,
                                output, n_input, n_output, nt);
     } else {
@@ -2381,7 +2420,7 @@ bool launch_gemv_q8_K(const DeviceTensor & weight, const float * input,
     const size_t grid_size = static_cast<size_t>(nt) * n_output;
     const size_t block_stride = weight.row_bytes / (n_input / 256);
     if (specialized) {
-        const unsigned int warp_grid = static_cast<unsigned int>((n_output + 7) / 8);
+        const unsigned int warp_grid = static_cast<unsigned int>((n_output + 15) / 16);
         DS41_WARP_Q8K_DISPATCH(warp_grid, weight.data, weight.row_bytes, quantized_input,
                                output, n_input, n_output, nt);
     } else {
@@ -2525,7 +2564,7 @@ bool launch_flash_attention(const float * q, const __half * k,
         output == nullptr || n_heads == 0 || n_kv == 0 || n_kv > 768 || nt == 0) return false;
     const dim3 grid(nt, n_heads);
 #if defined(DS41_FA_WARP) && DS41_FA_WARP
-    flash_attention_kernel_warp<<<grid, 256, 0, stream>>>(q, k, mask, sinks, output,
+    flash_attention_kernel_warp<<<grid, 512, 0, stream>>>(q, k, mask, sinks, output,
                                                           n_heads, n_kv, nt);
 #else
     flash_attention_kernel<<<grid, 256, 0, stream>>>(q, k, mask, sinks, output,
