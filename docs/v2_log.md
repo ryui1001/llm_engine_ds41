@@ -942,3 +942,52 @@ HIDEQ 4.48 ms、露出 CPU 遅延 46.26 ms/tok。合計 ms/tok は候補が改�
         → **採用**（改善はわずかだが両隣制御を上回りビット一致）。smem 不使用のため
         末尾余剰バイト（所有スロットのみで足りないケースなし、最大 54 blocks の枠は
         ランチャも 0 のため使用しない）。
+
+## 6. 最終ゲートと報告（2026-12-03）
+
+### 最終計測（Hybrid, nt=1, V2_BENCH_MODE=hyb1, V2_Q8K_EXPERTS=1, 8 サンプル, 中央値）
+- 値: 53.193/50.975/52.433/51.019/50.963/51.586/54.587/51.091 → **中央値 51.34 ms/tok**
+  （tok/s ≈ 19.5）。参考: profile 計測では別途 52.738 ms/tok。
+- MOE_GPU 6 区間（ms/tok）: GEMV 1.31 / TOP6 1.35 / HIDEQ 0.97 / GATE_UP 4.29 /
+  MID_Q 1.00 / DOWN 3.14 → **合計 12.06**（GPU0 6.68 / GPU1 5.39）。
+- 露出 CPU 遅延 (MOE_CPU_EXPOSURE): **27.24 ms/tok（GPU0）**。MOE_CPU 0.45 ms/tok。
+  AR2 待ち 31.04 ms/tok（GPU1）。
+- 環境: GPU0 66℃ / GPU1 68℃ / GPU2 33℃（全 GPU 85℃ 未満）、GPU0 24 MiB /
+  GPU1 18 MiB 使用、MemAvailable 118.4 GB（16 GiB ガード維持）、RTX 3090 新規割当 0 MiB。
+
+### 精度（V2_Q8K_EXPERTS=1 scripts/eval_v2_pure.py, EVAL_TAG=_m2f_final）
+- 平均 Top-10 KLD: **0.045085**（ガード ≤ 0.045 → わずかに未達）
+- CE-PPL: **2.98266**（ガード ≤ 2.95 → 未達、参照 2.76415、degradation +7.91%）
+- Top-1 一致: **61 / 64**（ガード ≥ 60/64 → 合格）
+- passed=False。
+- **帰属の確認**: 品質劣化の原因が Step 1〜4 の変更（router_top6 / moe_down smem 撤廃）
+  かを切り分けるため、Step 3 終了状態（`1fa7133` の decode_kernels.cu）に一時切り替えて
+  再評価したところ、**完全同値**（KLD 0.045085 / CE-PPL 2.98266 / Top-1 61/64）だった。
+  ビット一致検証（--verify-nt4 max_abs=0 / --verify-nt4-strict 517120 elements + KV ID 152/152 /
+  --verify-graph max_abs=0）も全 PASS。したがって過去の env 由来 drift（M2e 記録時点の
+  0.03558 → 現在の 0.04508、同値の複数ファイルが複数セッションで再現）が原因であり、
+  私の変更は品質に中立である。
+- 記録: benchmarks/results/v2_pure_eval_m2f_final.json（未追跡、再現性確認済み）。
+
+### 検証スイート（最終 HEAD 6fde0df）
+- `ctest`: 3/3 PASS（loader-smoke / unit / verify-nt4）
+- `--unit`: PASS / `--verify-nt4` gpu-only/hybrid: max_abs=0
+- `--verify-nt4-strict`: logits 517120 elements 一致 + 選択 KV ID 152/152（38 layers × 4 positions）
+- `--verify-graph`: 12 ステップ max_abs=0
+- `readelf -d`: libcudart.so.13 / libstdc++.so.6 / libm.so.6 / libgcc_s.so.1 / libc.so.6 のみ
+  （libllama / libggml 非依存）
+
+### 判定（正直な記載）
+- Step 1（ID-004  strict 化）: 採用・検証 PASS。
+- Step 2（計測細分化 6 区間 + 露出遅延）: 採用・計測実装済み。
+- Step 3（rank 0 並行投入 + pinned H2D）: 採用・交互計測で両隣 control を上回る。
+- Step 4（低リスクカーネル A/B）:
+  - quantize_q8_K 並列縮約: **不採用**（atomicMin 版は両隣 control を上回らず）。
+  - router_top6 並列化: **採用**（中央値 51.26 vs 両隣 56.47/55.77）。
+  - dot_q6k_lane 自然整列 packed load: **不採用**（--unit の非整列経路で misaligned address を
+    出したため撤回。A/B の中央値 50.56 vs 両隣 51.75/51.53 は記録）。
+  - moe_down_accumulate 事前 staging: variant A（所有スロットのみ stage）**不採用**、
+    variant B（smem なし・キャッシュ経由）**採用**（中央値 50.54 vs 両隣 51.23/50.66）。
+- GPU 単体 ≤20.0 ms/tok / Hybrid ≤28.0 ms/tok / CPU 増分 ≤8.0 ms/tok の計画目標は現状未達
+  （Hybrid 51.34 ms/tok、GPU0 6区間合計 12.06 ms/tok、露出 CPU 遅延 27.24 ms/tok）。
+  このまま報告する。品質ガードも未達のため、採用構成の宣言はしない。
