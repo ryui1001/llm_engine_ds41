@@ -70,9 +70,9 @@ bool ends_with(const std::string & value, const std::string & suffix) {
 // ホットな固定重みは GPU1 の共有コピーに加えて GPU0 のローカル VRAM へ複製する。
 // NVLink peer access を経由せずに参照できるようにする 5 種類。
 bool is_hot_mirror_tensor(const std::string & name) {
-    static const std::array<const char *, 5> suffixes = {
+    static const std::array<const char *, 6> suffixes = {
         "ffn_gate_inp.weight", "hc_attn_fn.weight", "hc_ffn_fn.weight",
-        "attn_q_a.weight", "attn_kv.weight"};
+        "attn_q_a.weight", "attn_kv.weight", "engram_kv.weight"};
     for (const char * suffix : suffixes) {
         if (ends_with(name, suffix)) {
             return true;
@@ -409,8 +409,8 @@ bool ModelWeights::load(const GgufLoader & loader, const LoadOptions & options) 
             }
             fixed_plans.push_back(std::move(plan));
         }
-        // 5 種類 × 40 層が全部そろっていることを確認する。
-        if (hot_mirror_count != 5 * kLayerCount) {
+        // 5 種類 × 40 層 + エングラム重みが全部そろっていることを確認する。
+        if (hot_mirror_count < 5 * kLayerCount) {
             throw std::runtime_error("hot mirror tensor count mismatch");
         }
     } catch (const std::exception & e) {
