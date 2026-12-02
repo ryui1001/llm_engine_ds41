@@ -1,0 +1,32 @@
+0.00.367.257 I srv  llama_server: initializing ...
+0.00.367.274 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.369.994 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.378.080 I srv    load_model: loading model 'models/UD-IQ1_M/DeepSeek-V4.1-Flash-1017-UD-IQ1_M-00001-of-00005.gguf'
+0.00.378.516 W common_fit_params: failed to fit params to free device memory: llama_params_fit is not implemented for SPLIT_MODE_TENSOR, abort
+0.00.922.104 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.00.922.186 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.10.229.720 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+[DS41-HYBRID-MOE] Initialized: layers=40, gpu_experts=248/384, threads=32, mailbox=0x720c4e600000
+[DS41-RAM-GUARD] CPU MoE plan: n_cpu=136/layer, qtype=iq1_s, estimated=35.02 GiB (limit=95.00 GiB)
+3.49.181.783 W NCCL not compiled in; falling back to internal AllReduce.  Recompile with -DGGML_CUDA_NCCL=ON for best multi-GPU performance.
+3.49.370.070 I cmn          init: llama threadpool init, n_threads = 8
+[DS41-CUSTOM] 40-layer TP=2 custom forward engine initialized (skip_cpu=0, output_split=0, mailbox=0x720c4e600000)
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(1,2) hw=(2,1) ghit=0 caches=0 h2d=0.43ms run=336.01ms
+[DS41-STEP] nt=2 mask1=0.03ms mask2=0.01ms eng=3.40ms fwd=336.85ms tot=340.28ms
+[DS41-TOP5 step=0 custom=1 nt=2] (5:13.191) (201:12.524) (372:11.885) (30:11.356) (271:10.957)
+3.49.750.020 I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 4096, kv_unified = 'false'
+3.49.804.547 W srv          init: chat template supports preserving reasoning, it is enabled by default (may use more tokens, disable via --no-reasoning-preserve)
+3.49.804.704 I srv  server_run_i: model loaded
+3.49.804.922 I srv  server_on_li: listening on http://127.0.0.1:8083
+3.49.916.117 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+3.49.916.156 I slot launch_slot_: id  0 | task 0 | processing task, is_child = 0
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(2,2) hw=(4,1) ghit=0 caches=0 h2d=0.16ms run=105.19ms
+[DS41-STEP] nt=4 mask1=0.01ms mask2=0.02ms eng=3.20ms fwd=105.46ms tot=108.69ms
+[DS41-TOP5 step=1 custom=1 nt=4] (1:21.565) (20456:20.805) (28231:20.363) (9085:20.156) (5715:19.496)
+3.51.609.780 I slot print_timing: id  0 | task 0 | prompt eval time =    1693.58 ms /    23 tokens (   73.63 ms per token,    13.58 tokens per second)
+3.51.609.789 I slot print_timing: id  0 | task 0 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.51.609.792 I slot print_timing: id  0 | task 0 |       total time =    1693.58 ms /    24 tokens
+3.51.609.798 I slot print_timing: id  0 | task 0 |    graphs reused =          0
+3.51.609.800 I slot print_timing: id  0 | task 0 |   graph reallocs =          0    /     0        (same size) / (changed size)
+3.51.610.808 I slot      release: id  0 | task 0 | stop processing: n_tokens = 23, truncated = 0
+3.51.614.033 I srv    operator(): operator(): cleaning up before exit...

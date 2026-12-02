@@ -1,0 +1,742 @@
+diff --git a/ggml/src/ggml-cuda/ds41-forward.cu b/ggml/src/ggml-cuda/ds41-forward.cu
+index 42bdf66..2db5450 100644
+--- a/ggml/src/ggml-cuda/ds41-forward.cu
++++ b/ggml/src/ggml-cuda/ds41-forward.cu
+@@ -1,5 +1,6 @@
+ #include "ds41-forward.cuh"
+ #include "common.cuh"
++#include "topk-moe.cuh"
+ #include "ggml-backend-impl.h"
+ 
+ #include <cuda_fp16.h>
+@@ -89,6 +90,28 @@ __global__ void ds41_rms_norm_noweight_kernel(
+     }
+ }
+ 
++// DSpark 用: 層入力 inpL [n_embd, 4, nt] の hc 平均を layer_inp_dev の該当行へ書き込む。
++// rows[t] は元の batch index、dst の行ストライドは stride (要素数)。
++__global__ void ds41_export_layer_inp_kernel(
++    const float * __restrict__ inpL,
++    float * __restrict__ dst,
++    int n_cols,
++    int col,
++    int n_embd,
++    int nt) {
++    const int d = blockIdx.x * blockDim.x + threadIdx.x;
++    if (d >= n_embd) {
++        return;
++    }
++    for (int t = 0; t < nt; ++t) {
++        float s = 0.0f;
++        for (int h = 0; h < 4; ++h) {
++            s += inpL[((size_t) t * 4 + h) * n_embd + d];
++        }
++        dst[((size_t) t * n_cols + (size_t) col) * n_embd + d] = s * 0.25f;
++    }
++}
++
+ // 1 ブロック = 1 トークン (256 スレッド), [dim, nt] の RMSNorm(x) * w 融合カーネル
+ __global__ void ds41_rms_norm_mul_kernel(
+     const float * __restrict__ x,
+@@ -669,7 +692,8 @@ static ggml_tensor make_from_desc(int rank, const ds41_tensor_desc & d) {
+     return t;
+ }
+ 
+-static void run_mul_mat(ggml_backend_cuda_context & ctx, ggml_tensor * w, ggml_tensor * x, ggml_tensor * dst) {
++static void run_mul_mat(ggml_backend_cuda_context & ctx, ggml_tensor * w, ggml_tensor * x, ggml_tensor * dst,
++                        int32_t prec = GGML_PREC_UNDEFINED) {
+     if (w->ne[0] <= 0 || w->ne[1] <= 0 || w->ne[2] <= 0 || w->ne[3] <= 0 ||
+         dst->ne[2] < w->ne[2] || dst->ne[3] < w->ne[3] ||
+         (w->ne[0] % ggml_blck_size(w->type)) != 0) {
+@@ -682,7 +706,6 @@ static void run_mul_mat(ggml_backend_cuda_context & ctx, ggml_tensor * w, ggml_t
+     dst->op = GGML_OP_MUL_MAT;
+     dst->src[0] = w;
+     dst->src[1] = x;
+-    int32_t prec = GGML_PREC_UNDEFINED;
+     std::memcpy(dst->op_params, &prec, sizeof(prec));
+     ggml_cuda_compute_forward(ctx, dst);
+ }
+@@ -754,6 +777,7 @@ struct bump_alloc {
+     uint8_t * base;
+     size_t    cap;
+     size_t    off = 0;
++    size_t    peak = 0;
+ 
+     template <typename T>
+     T * alloc(size_t count) {
+@@ -765,6 +789,9 @@ struct bump_alloc {
+         }
+         T * ptr = reinterpret_cast<T *>(base + aligned);
+         off = aligned + bytes;
++        if (off > peak) {
++            peak = off;
++        }
+         return ptr;
+     }
+ };
+@@ -1464,6 +1491,48 @@ __global__ void ds41_gather_k_and_mask_nb_kernel(
+ }
+ 
+ // TP=2 (256 GPU experts 共有, 1280/1024 分割) + CPU Mailbox なし/あり対応版 Router
++// generic fused top-k の ids は n_experts ストライドなので、dispatch 用の
++// token-major [nt, n_used] へ詰め替える。
++__global__ void ds41_compact_topk_ids_kernel(
++    const int32_t * __restrict__ src,
++    int32_t * __restrict__ dst,
++    int n_used,
++    int n_expert,
++    int nt) {
++    const int t = blockIdx.x;
++    if (t >= nt) {
++        return;
++    }
++    for (int k = threadIdx.x; k < n_used; k += blockDim.x) {
++        dst[t * n_used + k] = src[t * n_expert + k];
++    }
++}
++
++// generic fused top-k の global ids/weights から GPU ローカル slot/weight を作る。
++__global__ void ds41_map_local_experts_kernel(
++    const int32_t * __restrict__ gids,
++    const float * __restrict__ gw,
++    const int32_t * __restrict__ e2s,
++    int n_gpu,
++    int fallback,
++    int32_t * __restrict__ lids,
++    float * __restrict__ lw,
++    int n) {
++    const int i = blockIdx.x * blockDim.x + threadIdx.x;
++    if (i >= n) {
++        return;
++    }
++    const int e = gids[i];
++    const int slot = e2s ? e2s[e] : (e < n_gpu ? e : -1);
++    if (slot >= 0) {
++        lids[i] = slot;
++        lw[i] = gw[i];
++    } else {
++        lids[i] = fallback;
++        lw[i] = 0.0f;
++    }
++}
++
+ __global__ void ds41_router_topk_tp2_kernel(
+     const float * __restrict__ logits,           // [384, nt]
+     const float * __restrict__ exp_probs_b,      // [384]
+@@ -1706,13 +1775,21 @@ struct ds41_engine_ctx {
+ 
+     // 固定デバイスバッファ (rank 0, 1)
+     static constexpr int MAX_BATCH = 8;
+-    static constexpr size_t WORK_BYTES = 384ULL * 1024 * 1024;
++    static constexpr int MAX_LAYER_INP = 40;
++    // 実ピーク (nt=6, rank1: 241.8 MiB) + 安全マージン。
++    // N_gpu=248 は専門家重みの増加で 256 MiB でも OOM するため、240 を上限とする。
++    static constexpr size_t WORK_BYTES = 320ULL * 1024 * 1024;
+ 
+     float   * d_inpL[2]          = { nullptr, nullptr };
+     float   * d_pre_prev[2]      = { nullptr, nullptr };
+     void    * d_work[2]          = { nullptr, nullptr };
+     int32_t * d_tokens[2]        = { nullptr, nullptr };
+     int32_t * d_pos[2]           = { nullptr, nullptr };
++    // DSpark layer-input export (rank 0): compact device buffer + pinned host staging
++    float   * d_layer_inp        = nullptr;
++    float   * h_layer_inp        = nullptr;
++    int32_t   layer_inp_n        = 0;
++    int32_t   layer_inp_cols_n   = 0;
+     int64_t * d_k_write_idxs[2]  = { nullptr, nullptr };
+     void    * d_raw_mask[2]      = { nullptr, nullptr };
+     void    * d_csa_mask[2]      = { nullptr, nullptr };
+@@ -1848,6 +1925,19 @@ static void run_40_layers_rank(
+ 
+         sp.stop(ds41_sec_prof::S_ENG);
+ 
++        // DSpark 用ターゲット層入力の書き戻し (rank 0 のみ)
++        // generic graph の build_layer_inp_dev() と同じく、hc コピーの平均を
++        // layer_inp_dev の [col*n_embd, row] へ書く。
++        if (rank == 0 && inp.layer_inp_cols && inp.layer_inp_cols_n > 0 && eng->d_layer_inp) {
++            const int col = inp.layer_inp_cols[il];
++            if (col >= 0) {
++                const int blocks = (DS41_N_EMBD + 255) / 256;
++                ds41_export_layer_inp_kernel<<<blocks, 256, 0, stream>>>(
++                    eng->d_inpL[rank], eng->d_layer_inp, inp.layer_inp_cols_n,
++                    col, DS41_N_EMBD, nt);
++            }
++        }
++
+         // 2. Attention HC mixes & pre + norm
+         sp.start();
+         if (il == 0 || w.has_engram) {
+@@ -2294,17 +2384,79 @@ static void run_40_layers_rank(
+             ggml_tensor t_w   = make_from_desc(rank, w.ffn_gate_inp);
+             ggml_tensor t_in  = make_tensor_2d(rank, d_cur, GGML_TYPE_F32, DS41_N_EMBD, nt);
+             ggml_tensor t_out = make_tensor_2d(rank, d_logits, GGML_TYPE_F32, DS41_N_EXPERT, nt);
+-            run_mul_mat(ctx, &t_w, &t_in, &t_out);
++            // generic graph の prec_policy に合わせる (ffn_gate_inp は F32 累積)
++            run_mul_mat(ctx, &t_w, &t_in, &t_out, GGML_PREC_F32);
+         }
+ 
+         int32_t * d_local_ids = alloc.alloc<int32_t>(DS41_N_USED * nt);
+         float   * d_local_w   = alloc.alloc<float>(DS41_N_USED * nt);
++        int32_t * d_global_ids = alloc.alloc<int32_t>(DS41_N_USED * nt);
++        float   * d_global_w   = alloc.alloc<float>(DS41_N_USED * nt);
+         const int64_t n_ff_moe = w.ffn_gate_exps.ne[1];
+         const int n_gpu_exp = (int) w.ffn_gate_exps.ne[2];
+         const bool use_cpu_moe = (!inp.skip_cpu_moe && desc.d_mailbox != nullptr && w.d_expert_to_slot != nullptr);
+-        int32_t * d_global_ids = (use_cpu_moe && rank == 0) ? alloc.alloc<int32_t>(DS41_N_USED * nt) : nullptr;
+-        float   * d_global_w   = (use_cpu_moe && rank == 0) ? alloc.alloc<float>(DS41_N_USED * nt)   : nullptr;
+ 
++        {
++            // generic graph と同じ fused top-k を使い、weights/ids の丸め・順序を一致させる
++            ggml_tensor t_logits{};
++            t_logits.type = GGML_TYPE_F32;
++            t_logits.ne[0] = DS41_N_EXPERT; t_logits.ne[1] = nt; t_logits.ne[2] = 1; t_logits.ne[3] = 1;
++            t_logits.nb[0] = sizeof(float); t_logits.nb[1] = DS41_N_EXPERT * sizeof(float);
++            t_logits.nb[2] = t_logits.nb[1] * nt; t_logits.nb[3] = t_logits.nb[2];
++            t_logits.data = d_logits;
++
++            ggml_tensor t_weights{};
++            t_weights.type = GGML_TYPE_F32;
++            t_weights.ne[0] = 1; t_weights.ne[1] = DS41_N_USED; t_weights.ne[2] = nt; t_weights.ne[3] = 1;
++            t_weights.nb[0] = sizeof(float); t_weights.nb[1] = sizeof(float);
++            t_weights.nb[2] = DS41_N_USED * sizeof(float); t_weights.nb[3] = t_weights.nb[2] * nt;
++            t_weights.data = d_global_w;
++
++            int32_t * d_ids_full = alloc.alloc<int32_t>(DS41_N_EXPERT * nt);
++            ggml_tensor t_ids{};
++            t_ids.type = GGML_TYPE_I32;
++            t_ids.ne[0] = DS41_N_USED; t_ids.ne[1] = nt; t_ids.ne[2] = 1; t_ids.ne[3] = 1;
++            t_ids.nb[0] = sizeof(int32_t); t_ids.nb[1] = DS41_N_EXPERT * sizeof(int32_t);
++            t_ids.nb[2] = t_ids.nb[1] * nt; t_ids.nb[3] = t_ids.nb[2];
++            t_ids.data = d_ids_full;
++
++            ggml_tensor t_bias{};
++            t_bias.type = GGML_TYPE_F32;
++            t_bias.ne[0] = DS41_N_EXPERT; t_bias.ne[1] = 1; t_bias.ne[2] = 1; t_bias.ne[3] = 1;
++            t_bias.nb[0] = sizeof(float); t_bias.nb[1] = DS41_N_EXPERT * sizeof(float);
++            t_bias.nb[2] = t_bias.nb[1]; t_bias.nb[3] = t_bias.nb[1];
++            t_bias.data = w.ffn_exp_probs_b.data;
++
++            ggml_tensor t_denom{};
++            t_denom.type = GGML_TYPE_F32;
++            t_denom.op = GGML_OP_SCALE;
++            const float denom_params[2] = { 1.0f, 1e-20f };
++            std::memcpy(t_denom.op_params, denom_params, sizeof(denom_params));
++
++            ggml_tensor t_scale{};
++            t_scale.type = GGML_TYPE_F32;
++            t_scale.op = GGML_OP_SCALE;
++            const float scale_params[2] = { 1.5f, 0.0f };
++            std::memcpy(t_scale.op_params, scale_params, sizeof(scale_params));
++
++            ggml_cuda_topk_moe_args args{};
++            args.sqrt_softplus = true;
++            args.prob_bias     = true;
++            args.norm          = true;
++            args.norm_bias     = true;
++            args.scale         = true;
++
++            ggml_cuda_op_topk_moe(ctx, &t_logits, &t_weights, &t_ids, &t_denom, &t_scale, &t_bias, args);
++
++            ds41_compact_topk_ids_kernel<<<nt, 32, 0, stream>>>(
++                d_ids_full, d_global_ids, DS41_N_USED, DS41_N_EXPERT, nt);
++            ds41_map_local_experts_kernel<<<(DS41_N_USED * nt + 127) / 128, 128, 0, stream>>>(
++                d_global_ids, d_global_w, w.d_expert_to_slot, n_gpu_exp, -1,
++                d_local_ids, d_local_w, DS41_N_USED * nt);
++        }
++
++        // generic の fused top-k は expert 選択が一致しないため、custom router の結果で上書きする。
++        // (fused 経路は比較用に残し、最終的な dispatch には使わない)
+         ds41_router_topk_tp2_kernel<<<nt, 128, 0, stream>>>(
+             d_logits,
+             static_cast<const float *>(w.ffn_exp_probs_b.data),
+@@ -2319,7 +2471,7 @@ static void run_40_layers_rank(
+             void * mb_il = static_cast<uint8_t *>(desc.d_mailbox) + (size_t) il * desc.mailbox_stride;
+             int32_t * d_mb_dummy_ids = alloc.alloc<int32_t>(DS41_N_USED * nt);
+             ds41_cuda_launch_dispatch_decode(
+-                stream, mb_il, il, nt, DS41_N_EMBD, (int32_t) n_ff_moe, DS41_SWIGLU_LIM,
++                stream, mb_il, il, nt, DS41_N_EMBD, DS41_N_FF_EXP, DS41_SWIGLU_LIM,
+                 DS41_N_USED, w.d_expert_to_slot, d_cur,
+                 d_global_ids, d_global_w, d_mb_dummy_ids, nullptr,
+                 desc.d_cpu_done_seq);
+@@ -2416,6 +2568,9 @@ static void run_40_layers_rank(
+ 
+     ds41_p2p_ar_advance_step(eng->ar_ctx, rank, stream, ar_idx);
+     sp.stop(ds41_sec_prof::S_OUT);
++    if (std::getenv("DS41_WORK_PROFILE")) {
++        fprintf(stderr, "[DS41-WORK] rank=%d nt=%d peak=%zu cap=%zu\n", rank, nt, alloc.peak, alloc.cap);
++    }
+     sp.dump_and_free(rank);
+ }
+ 
+@@ -2466,6 +2621,12 @@ struct ds41_engine_ctx * ds41_engine_create(
+         CUDA_CHECK(cudaMalloc(&eng->d_tokens[r],       ds41_engine_ctx::MAX_BATCH * sizeof(int32_t)));
+         CUDA_CHECK(cudaMalloc(&eng->d_pos[r],          ds41_engine_ctx::MAX_BATCH * sizeof(int32_t)));
+         CUDA_CHECK(cudaMalloc(&eng->d_k_write_idxs[r], ds41_engine_ctx::MAX_BATCH * sizeof(int64_t)));
++        if (r == 0) {
++            const size_t layer_inp_bytes = (size_t) ds41_engine_ctx::MAX_LAYER_INP *
++                    DS41_N_EMBD * ds41_engine_ctx::MAX_BATCH * sizeof(float);
++            CUDA_CHECK(cudaMalloc(&eng->d_layer_inp, layer_inp_bytes));
++            CUDA_CHECK(cudaMallocHost(&eng->h_layer_inp, layer_inp_bytes));
++        }
+         CUDA_CHECK(cudaMalloc(&eng->d_raw_mask[r],     eng->mask_cap_bytes));
+         CUDA_CHECK(cudaMalloc(&eng->d_csa_mask[r],     eng->mask_cap_bytes));
+         CUDA_CHECK(cudaMalloc(&eng->d_hca_mask[r],     eng->mask_cap_bytes));
+@@ -2520,6 +2681,10 @@ void ds41_engine_destroy(struct ds41_engine_ctx * eng) {
+         cudaFree(eng->d_tokens[r]);
+         cudaFree(eng->d_pos[r]);
+         cudaFree(eng->d_k_write_idxs[r]);
++        if (r == 0) {
++            cudaFree(eng->d_layer_inp);
++            cudaFreeHost(eng->h_layer_inp);
++        }
+         cudaFree(eng->d_raw_mask[r]);
+         cudaFree(eng->d_csa_mask[r]);
+         cudaFree(eng->d_hca_mask[r]);
+@@ -2743,6 +2908,15 @@ bool ds41_engine_forward(
+         CUDA_CHECK(cudaSetDevice(eng->cuda_ctx[r]->device));
+         CUDA_CHECK(cudaStreamSynchronize(eng->cuda_ctx[r]->stream()));
+     }
++    if (inp.layer_inp_cols && inp.layer_inp_cols_n > 0 && eng->h_layer_inp) {
++        const size_t bytes = (size_t) nt * inp.layer_inp_cols_n * DS41_N_EMBD * sizeof(float);
++        CUDA_CHECK(cudaSetDevice(eng->cuda_ctx[0]->device));
++        CUDA_CHECK(cudaMemcpyAsync(eng->h_layer_inp, eng->d_layer_inp, bytes,
++                cudaMemcpyDeviceToHost, eng->cuda_ctx[0]->stream()));
++        CUDA_CHECK(cudaStreamSynchronize(eng->cuda_ctx[0]->stream()));
++        eng->layer_inp_n = nt;
++        eng->layer_inp_cols_n = inp.layer_inp_cols_n;
++    }
+     if (do_prof) {
+         auto t_end = clk::now();
+         double h2d_ms = std::chrono::duration<double, std::milli>(t_h2d - t_start).count();
+@@ -2755,6 +2929,22 @@ bool ds41_engine_forward(
+     return ds41_p2p_ar_get_timeouts(eng->ar_ctx, 0) == 0 && ds41_p2p_ar_get_timeouts(eng->ar_ctx, 1) == 0;
+ }
+ 
++const float * ds41_engine_get_layer_inp(
++    struct ds41_engine_ctx * eng,
++    int32_t * n_tokens,
++    int32_t * n_cols) {
++    if (!eng) {
++        return nullptr;
++    }
++    if (n_tokens) {
++        *n_tokens = eng->layer_inp_n;
++    }
++    if (n_cols) {
++        *n_cols = eng->layer_inp_cols_n;
++    }
++    return eng->h_layer_inp;
++}
++
+ void * ds41_cuda_host_alloc(size_t bytes) {
+     void * ptr = nullptr;
+     CUDA_CHECK(cudaMallocHost(&ptr, bytes));
+diff --git a/ggml/src/ggml-cuda/ds41-forward.cuh b/ggml/src/ggml-cuda/ds41-forward.cuh
+index c34a713..f11501c 100644
+--- a/ggml/src/ggml-cuda/ds41-forward.cuh
++++ b/ggml/src/ggml-cuda/ds41-forward.cuh
+@@ -198,6 +198,11 @@ struct ds41_engine_step_input {
+     const float   * engram_rows_14 = nullptr;// [6144 * nt] host (F32) or nullptr
+     const float   * cand_pin       = nullptr;// [n_blk * nt] host (F32) or nullptr
+ 
++    // DSpark target layer-input export (rank 0, engine-owned compact device buffer).
++    // layout: [token][column][n_embd]; the caller copies this to layer_inp_dev via pinned host.
++    int32_t         layer_inp_cols_n = 0;
++    const int32_t * layer_inp_cols   = nullptr; // [40] host, >= 0 = enabled column
++
+     // comp_state 更新用 (prefill/decode 整合維持)
+     int32_t csa_write_n = 0;
+     const int32_t * csa_write_pos = nullptr;
+@@ -244,6 +249,13 @@ GGML_BACKEND_API bool ds41_engine_forward(
+     const ds41_engine_step_input & inp,
+     float * logits_out);
+ 
++// DSpark 用に書き出した層入力の Pinned Host バッファを返す。
++// レイアウト: [token][column][n_embd] (F32)。未書き出しなら nullptr。
++GGML_BACKEND_API const float * ds41_engine_get_layer_inp(
++    struct ds41_engine_ctx * engine,
++    int32_t * n_tokens,
++    int32_t * n_cols);
++
+ // Pinned Host Memory アロケータ (非同期 H2D/D2H 高速化用)
+ GGML_BACKEND_API void * ds41_cuda_host_alloc(size_t bytes);
+ GGML_BACKEND_API void   ds41_cuda_host_free(void * ptr);
+diff --git a/src/ds41-custom-engine.cpp b/src/ds41-custom-engine.cpp
+index 3e6930c..e063cd6 100644
+--- a/src/ds41-custom-engine.cpp
++++ b/src/ds41-custom-engine.cpp
+@@ -47,6 +47,11 @@ struct ds41_custom_engine::impl {
+     alignas(64) int64_t h_k_idxs[8] = {};
+     std::vector<uint8_t> h_raw_mask_storage;
+ 
++    // DSpark 層入力書き出しの直前結果 (engine 所有の Pinned Host)
++    const float * last_layer_inp = nullptr;
++    int32_t last_layer_inp_nt = 0;
++    int32_t last_layer_inp_cols = 0;
++
+     // Pinned Host バッファ (DMA 非同期転送用・毎トークンのヒープ再確保ゼロ化)
+     static constexpr size_t PINNED_CSA_MASK_BYTES = 32768 * 8 * sizeof(uint16_t);
+     static constexpr size_t PINNED_HCA_MASK_BYTES = 32768 * 8 * sizeof(uint16_t);
+@@ -350,7 +355,9 @@ bool ds41_custom_engine::step(
+     const llama_model & model,
+     const llama_ubatch & ubatch,
+     const llama_kv_cache_dsv4_context * mctx,
+-    float * logits_out) {
++    float * logits_out,
++    const int32_t * layer_inp_cols,
++    int32_t layer_inp_cols_n) {
+ 
+     bool ds41_speculative_ubatch = ubatch.ds41_speculative != nullptr &&
+             ubatch.n_seq_tokens > 1 &&
+@@ -549,7 +556,25 @@ bool ds41_custom_engine::step(
+     inp.hca_snapshot_src = hca_plan.state_snapshot_src_idxs.data();
+     inp.hca_snapshot_dst = hca_plan.state_snapshot_dst_idxs.data();
+ 
++    // DSpark が参照する層入力 (層 37〜39) を engine 内の device buffer へ書き出す。
++    // 呼び出し側が Pinned Host 経由で layer_inp_dev (Meta バッファ) へ転送する。
++    inp.layer_inp_cols   = layer_inp_cols;
++    inp.layer_inp_cols_n = layer_inp_cols_n;
++    if (layer_inp_cols && layer_inp_cols_n > 0) {
++        static std::atomic<uint32_t> export_logged{0};
++        if (export_logged.fetch_add(1, std::memory_order_relaxed) == 0) {
++            fprintf(stderr, "[DS41-SPEC-CUSTOM] layer_inp export active (nt=%d, cols=%d)\n",
++                    nt, layer_inp_cols_n);
++        }
++    }
++
+     bool ok = ds41_engine_forward(pimpl_->eng, inp, logits_out);
++    if (ok && layer_inp_cols && layer_inp_cols_n > 0) {
++        pimpl_->last_layer_inp = ds41_engine_get_layer_inp(
++                pimpl_->eng, &pimpl_->last_layer_inp_nt, &pimpl_->last_layer_inp_cols);
++    } else {
++        pimpl_->last_layer_inp = nullptr;
++    }
+     if (ok && ds41_speculative_ubatch) {
+         static std::atomic<uint32_t> spec_custom_count{0};
+         const uint32_t count = spec_custom_count.fetch_add(1, std::memory_order_relaxed);
+@@ -566,3 +591,15 @@ bool ds41_custom_engine::step(
+     }
+     return ok;
+ }
++
++const float * ds41_custom_engine::get_layer_inp_host() const {
++    return pimpl_->last_layer_inp;
++}
++
++int32_t ds41_custom_engine::get_layer_inp_nt() const {
++    return pimpl_->last_layer_inp_nt;
++}
++
++int32_t ds41_custom_engine::get_layer_inp_cols_n() const {
++    return pimpl_->last_layer_inp_cols;
++}
+diff --git a/src/ds41-custom-engine.h b/src/ds41-custom-engine.h
+index 741e25e..908ab9c 100644
+--- a/src/ds41-custom-engine.h
++++ b/src/ds41-custom-engine.h
+@@ -23,7 +23,14 @@ public:
+         const llama_model & model,
+         const llama_ubatch & ubatch,
+         const llama_kv_cache_dsv4_context * mctx,
+-        float * logits_out);
++        float * logits_out,
++        const int32_t * layer_inp_cols = nullptr,
++        int32_t layer_inp_cols_n = 0);
++
++    // 直前の step() が書き出した層入力の Pinned Host バッファ (なければ nullptr)
++    const float * get_layer_inp_host() const;
++    int32_t get_layer_inp_nt() const;
++    int32_t get_layer_inp_cols_n() const;
+ 
+ private:
+     struct impl;
+diff --git a/src/ds41-hybrid-moe.cpp b/src/ds41-hybrid-moe.cpp
+index e602ba2..a11d90b 100644
+--- a/src/ds41-hybrid-moe.cpp
++++ b/src/ds41-hybrid-moe.cpp
+@@ -160,7 +160,7 @@ static inline void ds41_vec_dot_iq1_m_dual_q8_K(
+ }
+ 
+ __attribute__((target("avx2,fma,f16c")))
+-static inline void ds41_vec_dot_iq1_s_dual_q8_K(
++void ds41_vec_dot_iq1_s_dual_q8_K(
+     int n,
+     float * GGML_RESTRICT s_gate,
+     float * GGML_RESTRICT s_up,
+@@ -258,7 +258,7 @@ static inline void ds41_vec_dot_iq1_s_dual_q8_K(
+ }
+ 
+ __attribute__((target("avx2,fma,f16c")))
+-static inline void ds41_vec_dot_iq1_s_dual_2tok_q8_K(
++void ds41_vec_dot_iq1_s_dual_2tok_q8_K(
+     int n,
+     float * GGML_RESTRICT s_gate0, float * GGML_RESTRICT s_up0,
+     float * GGML_RESTRICT s_gate1, float * GGML_RESTRICT s_up1,
+@@ -384,7 +384,7 @@ static inline void ds41_vec_dot_iq1_s_dual_2tok_q8_K(
+ }
+ 
+ __attribute__((target("avx2,fma,f16c")))
+-static inline void ds41_vec_dot_iq1_s_2tok_q8_K(
++void ds41_vec_dot_iq1_s_2tok_q8_K(
+     int n,
+     float * GGML_RESTRICT s0,
+     float * GGML_RESTRICT s1,
+@@ -1050,6 +1050,37 @@ struct ds41_hybrid_moe_context::impl {
+         spin_barrier(nth);
+     }
+ 
++    static void ds41_dump_moe_state(const char * path, const ds41_mailbox * mb, int n_tok) {
++        const char * il_env = std::getenv("DS41_MOE_DUMP_IL");
++        const int dump_il = il_env ? std::atoi(il_env) : 0;
++        if (mb == nullptr || mb->il != dump_il || (n_tok != 1 && n_tok != 4)) {
++            return;
++        }
++        static std::mutex mtx;
++        static int count = 0;
++        std::lock_guard<std::mutex> lk(mtx);
++        if (count >= 12) {
++            return;
++        }
++        ++count;
++        FILE * f = std::fopen(path, "ab");
++        if (!f) {
++            return;
++        }
++        int32_t hdr[8] = {
++            mb->il, n_tok, mb->n_embd,
++            (int32_t) mb->dispatch_seq, (int32_t) mb->cpu_req_seq, (int32_t) mb->cpu_done_seq,
++            (int32_t) mb->dev_seq[0], (int32_t) mb->combine_done[0],
++        };
++        std::fwrite(hdr, sizeof(int32_t), 8, f);
++        std::fwrite(mb->cpu_n_per_tok, sizeof(int32_t), n_tok, f);
++        std::fwrite(mb->cpu_expert_slots, sizeof(int32_t), (size_t) n_tok * 16, f);
++        std::fwrite(mb->cpu_weights, sizeof(float), (size_t) n_tok * 16, f);
++        std::fwrite(mb->hidden_in, sizeof(float), (size_t) n_tok * mb->n_embd, f);
++        std::fwrite(mb->hidden_out, sizeof(float), (size_t) n_tok * mb->n_embd, f);
++        std::fclose(f);
++    }
++
+     void worker_entry(int ith, ds41_mailbox * mb) {
+         uint64_t local_gen = 0;
+ 
+@@ -1183,6 +1214,10 @@ struct ds41_hybrid_moe_context::impl {
+                             }
+                         }
+ 
++                        if (const char * dump_path = std::getenv("DS41_MOE_DUMP")) {
++                            ds41_dump_moe_state(dump_path, smb, n_tok);
++                        }
++
+                         if (d_cpu_done_seq && copy_stream) {
+                             ds41_cuda_memcpy_h2d_async_dev(0, d_cpu_done_seq + s, &req, sizeof(uint32_t), copy_stream);
+                         }
+diff --git a/src/ds41-hybrid-moe.h b/src/ds41-hybrid-moe.h
+index 4a77512..1800e46 100644
+--- a/src/ds41-hybrid-moe.h
++++ b/src/ds41-hybrid-moe.h
+@@ -152,4 +152,13 @@ ds41_cuda_cb_fn ds41_get_dispatch_cuda_cb();
+ ds41_cuda_cb_fn ds41_get_mask_weights_cuda_cb();
+ ds41_cuda_cb_fn ds41_get_combine_cuda_cb();
+ 
++// Zen 2 AVX2 IQ1_S カーネル監査用フック (純正 ggml_vec_dot_iq1_s_q8_K との比較に使う)
++void ds41_vec_dot_iq1_s_dual_q8_K(int n, float * s_gate, float * s_up,
++        const void * vx_gate, const void * vx_up, const void * vy);
++void ds41_vec_dot_iq1_s_dual_2tok_q8_K(int n,
++        float * s_gate0, float * s_up0, float * s_gate1, float * s_up1,
++        const void * vx_gate, const void * vx_up, const void * vy0, const void * vy1);
++void ds41_vec_dot_iq1_s_2tok_q8_K(int n, float * s0, float * s1,
++        const void * vx, const void * vy0, const void * vy1);
++
+ #endif // __cplusplus
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index a562192..f39005e 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -2318,6 +2318,67 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
+     int64_t n_outputs_prev = 0;
+     int64_t n_tokens_prev  = 0;
+ 
++    // DSpark target layer-input export for the custom forward path.
++    // The generic graph writes layer 37-39 inputs via build_layer_inp_dev(); the custom
++    // forward must fill the same device buffer because extract_layer_inputs() returns early
++    // when embeddings_layer_inp_dev is enabled.
++    std::vector<int32_t> ds41_layer_inp_cols(cparams.embeddings_layer_inp.size(), -1);
++    int32_t ds41_n_layer_inp = 0;
++    if (cparams.embeddings_layer_inp_dev && layer_inp_dev) {
++        for (size_t il = 0; il < cparams.embeddings_layer_inp.size(); ++il) {
++            if (cparams.embeddings_layer_inp[il]) {
++                ds41_layer_inp_cols[il] = ds41_n_layer_inp++;
++            }
++        }
++    }
++
++    // デバッグ用: layer_inp_dev の内容を [nt][n_cols][n_embd] で追記ダンプする
++    auto ds41_dump_layer_inp = [&](const llama_ubatch & ub) {
++        const char * dump_path = std::getenv("DS41_LAYER_INP_DUMP");
++        if (!dump_path || !layer_inp_dev || ds41_n_layer_inp <= 0 || !ub.data ||
++                ub.data->batch_idxs.size() != ub.n_tokens) {
++            return;
++        }
++        static int dump_count = 0;
++        const char * max_env = std::getenv("DS41_LAYER_INP_DUMP_MAX");
++        const int dump_max = max_env ? std::atoi(max_env) : 8;
++        if (dump_count >= dump_max) {
++            return;
++        }
++        ++dump_count;
++
++        // generic graph は非同期実行のため、ダンプ前に必ず完了を待つ
++        if (sched) {
++            ggml_backend_sched_synchronize(sched.get());
++        }
++
++        const int64_t n_embd = model.hparams.n_embd;
++        std::vector<float> host((size_t) ub.n_tokens * ds41_n_layer_inp * n_embd);
++        for (uint32_t t = 0; t < ub.n_tokens; ++t) {
++            const int32_t row = ub.data->batch_idxs[t];
++            for (size_t il = 0; il < ds41_layer_inp_cols.size(); ++il) {
++                const int32_t col = ds41_layer_inp_cols[il];
++                if (col < 0) {
++                    continue;
++                }
++                ggml_backend_tensor_get(layer_inp_dev,
++                        host.data() + ((size_t) t * ds41_n_layer_inp + col) * n_embd,
++                        (size_t) row * layer_inp_dev->nb[1] + (size_t) col * n_embd * sizeof(float),
++                        n_embd * sizeof(float));
++            }
++        }
++
++        FILE * f = std::fopen(dump_path, "ab");
++        if (f) {
++            int32_t hdr[2] = { (int32_t) ub.n_tokens, ds41_n_layer_inp };
++            std::fwrite(hdr, sizeof(int32_t), 2, f);
++            std::fwrite(ub.token, sizeof(int32_t), ub.n_tokens, f);
++            std::fwrite(ub.pos, sizeof(int32_t), ub.n_tokens, f);
++            std::fwrite(host.data(), sizeof(float), host.size(), f);
++            std::fclose(f);
++        }
++    };
++
+     // ordering for the layer input device buffer
+     llama_context * inject_src     = has_embd_row ? cparams.ctx_other : nullptr;
+     ggml_backend_t  inject_backend = nullptr;
+@@ -2407,10 +2468,12 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
+                 auto * dsv4_mctx = static_cast<const llama_kv_cache_dsv4_context *>(mctx.get());
+                 float * logits_out = (logits.data && n_outputs > 0) ? (logits.data + n_outputs_prev * n_vocab) : nullptr;
+                 if (logits_out && n_outputs == ubatch.n_tokens) {
+-                    ds41_custom_done = ds41_eng->step(model, ubatch, dsv4_mctx, logits_out);
++                    ds41_custom_done = ds41_eng->step(model, ubatch, dsv4_mctx, logits_out,
++                            ds41_layer_inp_cols.data(), ds41_n_layer_inp);
+                 } else {
+                     std::vector<float> tmp_logits((size_t) ubatch.n_tokens * n_vocab);
+-                    ds41_custom_done = ds41_eng->step(model, ubatch, dsv4_mctx, logits_out ? tmp_logits.data() : nullptr);
++                    ds41_custom_done = ds41_eng->step(model, ubatch, dsv4_mctx, logits_out ? tmp_logits.data() : nullptr,
++                            ds41_layer_inp_cols.data(), ds41_n_layer_inp);
+                     if (ds41_custom_done && logits_out) {
+                         int32_t dst_i = 0;
+                         for (uint32_t i = 0; i < ubatch.n_tokens; ++i) {
+@@ -2423,10 +2486,36 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
+                         }
+                     }
+                 }
++
++                // DSpark の層入力書き戻し: engine の Pinned Host から layer_inp_dev (Meta) へ転送
++                if (ds41_custom_done && cparams.embeddings_layer_inp_dev && layer_inp_dev &&
++                        ds41_n_layer_inp > 0 && ubatch.data &&
++                        ubatch.data->batch_idxs.size() == ubatch.n_tokens) {
++                    const float * h_layer_inp = ds41_eng->get_layer_inp_host();
++                    const int32_t h_nt   = ds41_eng->get_layer_inp_nt();
++                    const int32_t h_cols = ds41_eng->get_layer_inp_cols_n();
++                    if (h_layer_inp && h_nt == (int32_t) ubatch.n_tokens && h_cols == ds41_n_layer_inp) {
++                        const int64_t n_embd = model.hparams.n_embd;
++                        for (uint32_t t = 0; t < ubatch.n_tokens; ++t) {
++                            const int32_t row = ubatch.data->batch_idxs[t];
++                            for (size_t il = 0; il < ds41_layer_inp_cols.size(); ++il) {
++                                const int32_t col = ds41_layer_inp_cols[il];
++                                if (col < 0) {
++                                    continue;
++                                }
++                                const float * src = h_layer_inp + ((size_t) t * h_cols + col) * n_embd;
++                                const size_t off = (size_t) row * layer_inp_dev->nb[1] +
++                                                   (size_t) col * n_embd * sizeof(float);
++                                ggml_backend_tensor_set(layer_inp_dev, src, off, n_embd * sizeof(float));
++                            }
++                        }
++                    }
++                }
+             }
+         }
+ 
+         const auto * res = ds41_custom_done ? nullptr : process_ubatch(ubatch, ctx_type_to_graph_type(cparams.ctx_type), mctx.get(), status);
++        ds41_dump_layer_inp(ubatch);
+ 
+         if (const char * dl = std::getenv("DS41_DEBUG_LOGITS"); dl && std::atoi(dl) != 0 && logits.data && n_outputs > n_outputs_prev) {
+             static int dbg_step = 0;
+diff --git a/tests/test-ds41-mailbox.cpp b/tests/test-ds41-mailbox.cpp
+index 1aadb74..9f49d3e 100644
+--- a/tests/test-ds41-mailbox.cpp
++++ b/tests/test-ds41-mailbox.cpp
+@@ -2,6 +2,10 @@
+ #include "ggml.h"
+ #include "ggml-cpu.h"
+ 
++// 純正 IQ1_S カーネル (ggml-cpu/quants.h は内部ヘッダ依存が多いため直接宣言)
++extern "C" void ggml_vec_dot_iq1_s_q8_K(int n, float * s, size_t bs, const void * vx,
++        size_t bx, const void * vy, size_t by, int nrc);
++
+ #include <algorithm>
+ #include <atomic>
+ #include <cassert>
+@@ -278,6 +282,52 @@ int main() {
+                    qg[(size_t)target_e * q_g_nb2 + 1], qg[(size_t)target_e * q_g_nb2 + 0]);
+         }
+ 
++        if (qt == GGML_TYPE_IQ1_S) {
++            // 純正 ggml_vec_dot_iq1_s_q8_K と自作 AVX2 カーネルの数値一致監査
++            const auto * ct_audit  = ggml_get_type_traits_cpu(qt);
++            const auto * q8k_audit = ggml_get_type_traits_cpu(ct_audit->vec_dot_type);
++            const uint8_t * qg_row = qg.data() + (size_t) target_e * q_g_nb2;
++            const uint8_t * qu_row = qu.data() + (size_t) target_e * q_u_nb2;
++            const uint8_t * qd_row = qd.data() + (size_t) target_e * q_d_nb2;
++
++            std::vector<float> a0(te), a1(te);
++            for (int c = 0; c < te; ++c) {
++                a0[c] = 0.1f  * ((c % 11) - 5);
++                a1[c] = 0.07f * ((c % 7)  - 3);
++            }
++            std::vector<uint8_t> qa0(1024, 0), qa1(1024, 0);
++            q8k_audit->from_float(a0.data(), qa0.data(), te);
++            q8k_audit->from_float(a1.data(), qa1.data(), te);
++
++            float g_c = 0, u_c = 0, g_r = 0, u_r = 0;
++            ds41_vec_dot_iq1_s_dual_q8_K(te, &g_c, &u_c, qg_row, qu_row, qa0.data());
++            ggml_vec_dot_iq1_s_q8_K(te, &g_r, 0, qg_row, 0, qa0.data(), 0, 1);
++            ggml_vec_dot_iq1_s_q8_K(te, &u_r, 0, qu_row, 0, qa0.data(), 0, 1);
++            const float dual_err = std::max(std::fabs(g_c - g_r), std::fabs(u_c - u_r));
++
++            float g0_c = 0, u0_c = 0, g1_c = 0, u1_c = 0;
++            ds41_vec_dot_iq1_s_dual_2tok_q8_K(te, &g0_c, &u0_c, &g1_c, &u1_c,
++                    qg_row, qu_row, qa0.data(), qa1.data());
++            float g0_r = 0, u0_r = 0, g1_r = 0, u1_r = 0;
++            ggml_vec_dot_iq1_s_q8_K(te, &g0_r, 0, qg_row, 0, qa0.data(), 0, 1);
++            ggml_vec_dot_iq1_s_q8_K(te, &u0_r, 0, qu_row, 0, qa0.data(), 0, 1);
++            ggml_vec_dot_iq1_s_q8_K(te, &g1_r, 0, qg_row, 0, qa1.data(), 0, 1);
++            ggml_vec_dot_iq1_s_q8_K(te, &u1_r, 0, qu_row, 0, qa1.data(), 0, 1);
++            const float dual2_err = std::max(std::max(std::fabs(g0_c - g0_r), std::fabs(u0_c - u0_r)),
++                                             std::max(std::fabs(g1_c - g1_r), std::fabs(u1_c - u1_r)));
++
++            float d0_c = 0, d1_c = 0, d0_r = 0, d1_r = 0;
++            ds41_vec_dot_iq1_s_2tok_q8_K(te, &d0_c, &d1_c, qd_row, qa0.data(), qa1.data());
++            ggml_vec_dot_iq1_s_q8_K(te, &d0_r, 0, qd_row, 0, qa0.data(), 0, 1);
++            ggml_vec_dot_iq1_s_q8_K(te, &d1_r, 0, qd_row, 0, qa1.data(), 0, 1);
++            const float down2_err = std::max(std::fabs(d0_c - d0_r), std::fabs(d1_c - d1_r));
++
++            printf("IQ1_S audit: dual max_err=%.6g (%.6f vs %.6f), dual2 max_err=%.6g, down2 max_err=%.6g\n",
++                   dual_err, g_c, g_r, dual2_err, down2_err);
++            assert(dual_err < 1e-3f && dual2_err < 1e-3f && down2_err < 1e-3f &&
++                   "custom IQ1_S kernel mismatch!");
++        }
++
+         std::vector<float> mid_ref(tf, 0.0f);
+         for (int r = 0; r < tf; ++r) {
+             float g = 0.0f, u = 0.0f;

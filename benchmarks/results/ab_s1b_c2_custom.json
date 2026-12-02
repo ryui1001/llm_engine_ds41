@@ -1,0 +1,39 @@
+{
+ "args": {
+  "custom": 1,
+  "profile": 0,
+  "skip_cpu": 0,
+  "gpu_exp": 256,
+  "ctx": 8192,
+  "np": 2,
+  "kv": "f16",
+  "ts": "40,48",
+  "prompts": "coding_512,math_512",
+  "n": 128,
+  "c2": true,
+  "port": 8099,
+  "tag": "s1b_c2_custom"
+ },
+ "runs": [
+  {
+   "prompt": "coding_512",
+   "mode": "C2",
+   "per_slot_tps": [
+    34.74894706586184,
+    34.75829573781188
+   ],
+   "sum_tps_timings": 69.50724280367372,
+   "agg_tps_wall": 38.81799152682202
+  },
+  {
+   "prompt": "math_512",
+   "mode": "C2",
+   "per_slot_tps": [
+    33.24687400848398,
+    33.255205421593516
+   ],
+   "sum_tps_timings": 66.50207943007749,
+   "agg_tps_wall": 42.12424831428165
+  }
+ ]
+}

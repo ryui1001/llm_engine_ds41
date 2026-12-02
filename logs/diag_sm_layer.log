@@ -1,0 +1,10 @@
+0.00.541.761 I srv  llama_server: initializing ...
+0.00.541.780 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.543.999 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.551.744 I srv    load_model: loading model 'models/UD-IQ1_M/DeepSeek-V4.1-Flash-1017-UD-IQ1_M-00001-of-00005.gguf'
+0.01.280.801 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.01.280.858 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.05.650.724 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.09.361.655 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+[DS41-HYBRID-MOE] Initialized: layers=40, gpu_experts=240/384, threads=32, mailbox=0x7b36bc600000
+[DS41-RAM-GUARD] CPU MoE plan: n_cpu=144/layer, qtype=iq1_s, estimated=37.08 GiB (limit=95.00 GiB)

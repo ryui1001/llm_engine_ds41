@@ -1,0 +1,132 @@
+{
+ "args": {
+  "dspark": 0,
+  "custom": 1,
+  "skip_cpu": 0,
+  "tag": "q2_off",
+  "prompts": "coding_512,math_512",
+  "n": 128,
+  "reps": 1,
+  "port": 8099,
+  "ctx": 204800,
+  "np": 2,
+  "gpu_exp": 240,
+  "p_min": 0.0,
+  "n_max": 3,
+  "profile": 0,
+  "eval": true
+ },
+ "runs": [
+  {
+   "prompt": "coding_512",
+   "rep": 0,
+   "wall_s": 5.852,
+   "decode_tps": 33.05030647002689,
+   "ms_per_tok": 30.256905511811024,
+   "predicted_n": 128,
+   "prompt_n": 100,
+   "prompt_ms": 1963.327,
+   "prompt_tps": 50.933950381164216,
+   "draft_n": null,
+   "draft_n_accepted": null,
+   "spec_custom_lines": 0,
+   "spec_custom_graph_hits": 0,
+   "dspark_bypass": 0,
+   "draft_acceptance": null,
+   "mean_accepted_len": null,
+   "dur_bga_ms": [],
+   "calls_bga": [],
+   "acc_per_pos": null,
+   "vram": [
+    {
+     "index": 0,
+     "used_mib": 47348,
+     "free_mib": 1191
+    },
+    {
+     "index": 1,
+     "used_mib": 45366,
+     "free_mib": 3177
+    },
+    {
+     "index": 2,
+     "used_mib": 300,
+     "free_mib": 23827
+    }
+   ]
+  },
+  {
+   "prompt": "math_512",
+   "rep": 0,
+   "wall_s": 5.047,
+   "decode_tps": 37.63218304293832,
+   "ms_per_tok": 26.573,
+   "predicted_n": 128,
+   "prompt_n": 92,
+   "prompt_ms": 1643.103,
+   "prompt_tps": 55.991620732236505,
+   "draft_n": null,
+   "draft_n_accepted": null,
+   "spec_custom_lines": 0,
+   "spec_custom_graph_hits": 0,
+   "dspark_bypass": 0,
+   "draft_acceptance": null,
+   "mean_accepted_len": null,
+   "dur_bga_ms": [],
+   "calls_bga": [],
+   "acc_per_pos": null,
+   "vram": [
+    {
+     "index": 0,
+     "used_mib": 47367,
+     "free_mib": 1172
+    },
+    {
+     "index": 1,
+     "used_mib": 45382,
+     "free_mib": 3161
+    },
+    {
+     "index": 2,
+     "used_mib": 300,
+     "free_mib": 23827
+    }
+   ]
+  }
+ ],
+ "vram": {
+  "after_load": [
+   {
+    "index": 0,
+    "used_mib": 46924,
+    "free_mib": 1615
+   },
+   {
+    "index": 1,
+    "used_mib": 44954,
+    "free_mib": 3589
+   },
+   {
+    "index": 2,
+    "used_mib": 300,
+    "free_mib": 23827
+   }
+  ]
+ },
+ "eval_before": {
+  "gate": "benchmarks/results/m4_ab_eval_q2_off_before.json",
+  "cand": "benchmarks/results/m4_ab_cand_q2_off_before.json",
+  "rc": 1
+ },
+ "eval_after": {
+  "gate": "benchmarks/results/m4_ab_eval_q2_off_after.json",
+  "cand": "benchmarks/results/m4_ab_cand_q2_off_after.json",
+  "rc": 1
+ },
+ "log_summary": {
+  "spec_custom_total": 0,
+  "spec_custom_graph1_total": 0,
+  "dspark_bypass_total": 0,
+  "dspark_enabled_total": 0
+ }
+}

@@ -1,4 +1,6 @@
 # Build outputs and binaries
+build_v2/
+build_v2_asan/
 *.o
 *.obj
 *.so
@@ -13,6 +15,8 @@ tmp/
 temp/
 *.tmp
 *.log
+# Benchmark/server logs under logs/ are kept in the repository
+!logs/*.log
 *.swp
 *.swo
 *~

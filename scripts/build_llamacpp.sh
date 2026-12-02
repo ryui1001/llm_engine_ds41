@@ -20,8 +20,8 @@ if [ ! -d "$LLAMA_CPP_DIR" ]; then
     git clone --depth 1 https://github.com/ggerganov/llama.cpp.git "$LLAMA_CPP_DIR"
 fi
 
-# Clean previous failed build cache
-rm -rf "$BUILD_DIR"
+# Keep the existing build directory for incremental builds.
+# (Do not rm -rf "$BUILD_DIR"; a clean build is only needed when changing the toolchain.)
 
 echo "Configuring CMake..."
 cmake -B "$BUILD_DIR" -S "$LLAMA_CPP_DIR" \

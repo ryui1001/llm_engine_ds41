@@ -1,0 +1,59 @@
+{
+ "args": {
+  "custom": 0,
+  "profile": 1,
+  "skip_cpu": 0,
+  "gpu_exp": 256,
+  "ctx": 8192,
+  "np": 1,
+  "kv": "f16",
+  "ts": "40,48",
+  "prompts": "coding_4k,math_4k",
+  "n": 128,
+  "c2": false,
+  "port": 8099,
+  "tag": "s4_4k_c0"
+ },
+ "runs": [
+  {
+   "prompt": "coding_4k",
+   "mode": "C1",
+   "decode_tps": 36.5136218810323,
+   "ms_per_tok": 27.38703937007874,
+   "n": 128,
+   "prompt_n": 3520,
+   "prompt_ms": 9256.686,
+   "prof": {
+    "n": 128,
+    "cpu_ms": 6.278046875,
+    "gpu_wait_ms": 4.87515625,
+    "cpu_experts": 20.0390625
+   },
+   "vram_used_mib": [
+    47761,
+    47042,
+    28
+   ]
+  },
+  {
+   "prompt": "math_4k",
+   "mode": "C1",
+   "decode_tps": 37.54772552435251,
+   "ms_per_tok": 26.63277165354331,
+   "n": 128,
+   "prompt_n": 3498,
+   "prompt_ms": 8854.564,
+   "prof": {
+    "n": 128,
+    "cpu_ms": 5.6165625,
+    "gpu_wait_ms": 4.22109375,
+    "cpu_experts": 18.3984375
+   },
+   "vram_used_mib": [
+    47765,
+    47042,
+    28
+   ]
+  }
+ ]
+}

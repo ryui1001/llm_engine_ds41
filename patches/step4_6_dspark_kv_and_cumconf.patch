@@ -1,0 +1,81 @@
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index db54aef..a1df76f 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -1010,6 +1010,10 @@ struct common_speculative_impl_draft_dflash : public common_speculative_impl {
+     // inject target features from the target's device buffer instead of host copies (env LLAMA_DFLASH_DEV=0 disables)
+     bool use_dev_features = false;
+ 
++    // position of the first draft candidate of the last block per sequence (-1: none)
++    // used by accept() to roll back the rejected draft KV positions.
++    std::vector<llama_pos> last_draft_pos;
++
+     common_speculative_impl_draft_dflash(const common_params_speculative & params, uint32_t n_seq)
+         : common_speculative_impl_draft_dflash(params, n_seq, COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH)
+     {
+@@ -1090,6 +1094,7 @@ protected:
+         batch_inject = common_batch(ctx_dft);
+ 
+         smpls.resize(n_seq);
++        last_draft_pos.assign(n_seq, -1);
+         for (auto & s : smpls) {
+             common_params_sampling sparams;
+             sparams.no_perf  = false;
+@@ -1365,8 +1370,24 @@ public:
+         }
+     }
+ 
+-    void accept(llama_seq_id /*seq_id*/, uint16_t /*n_accepted*/, bool /*is_other*/) override {
+-        // noop
++    void accept(llama_seq_id seq_id, uint16_t n_accepted, bool is_other) override {
++        if (is_other || seq_id < 0 || (size_t) seq_id >= last_draft_pos.size()) {
++            return;
++        }
++        const llama_pos pos = last_draft_pos[seq_id];
++        last_draft_pos[seq_id] = -1;
++        if (pos < 0 || params.ctx_dft == nullptr) {
++            return;
++        }
++
++        // Keep the accepted draft positions [pos, pos+n_accepted), drop the rest.
++        // The target verifier may already have truncated its own KV, but the draft
++        // context keeps the whole block until this rollback.
++        const llama_pos rm_from = pos + (llama_pos) n_accepted;
++        if (!llama_memory_seq_rm(llama_get_memory(params.ctx_dft), seq_id, rm_from, -1)) {
++            LOG_WRN("%s: failed to rollback draft KV seq=%d from pos=%d\n",
++                    __func__, (int) seq_id, (int) rm_from);
++        }
+     }
+ };
+ 
+@@ -1520,6 +1541,8 @@ public:
+                 continue;
+             }
+ 
++            // Keep the anchor at n; rollback only the positions after it.
++            last_draft_pos[seq_id] = n + 1;
+             i_block_beg[seq_id] = batch.size();
+             n_block    [seq_id] = n_block_tokens;
+             for (int32_t i = 0; i < n_block_tokens; ++i) {
+@@ -1594,13 +1617,18 @@ public:
+                 continue;
+             }
+ 
+-            // DSpark: read from the first draft slot, truncate below the confidence threshold
++            // DSpark: read from the first draft slot, truncate below the confidence threshold.
++            // Strata-style cumulative survival: a_j = c_0 * c_1 * ... * c_j.
+             const float * conf = params.p_min > 0.0f ? llama_get_embeddings_nextn(ctx_dft) : nullptr;
++            float cum_conf = 1.0f;
+             for (int32_t i = i_draft_beg; i < n_block_tokens; ++i) {
+                 const int32_t idx = beg + i;
+ 
+-                if (conf && conf[(size_t) idx * n_embd_dec] < params.p_min) {
+-                    break;
++                if (conf) {
++                    cum_conf *= conf[(size_t) idx * n_embd_dec];
++                    if (cum_conf < params.p_min) {
++                        break;
++                    }
+                 }
+ 
+                 common_sampler_sample(smpl, ctx_dft, idx, true);

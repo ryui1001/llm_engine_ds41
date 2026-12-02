@@ -1,0 +1,85 @@
+0.00.626.447 I srv  llama_server: initializing ...
+0.00.626.464 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.628.665 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.636.687 I srv    load_model: loading model 'models/UD-IQ1_M/DeepSeek-V4.1-Flash-1017-UD-IQ1_M-00001-of-00005.gguf'
+0.00.636.876 W common_fit_params: failed to fit params to free device memory: llama_params_fit is not implemented for SPLIT_MODE_TENSOR, abort
+0.01.194.051 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.01.194.254 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.08.574.754 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+[DS41-HYBRID-MOE] Initialized: layers=40, gpu_experts=256/384, threads=32, mailbox=0x7e0582600000
+[DS41-RAM-GUARD] CPU MoE plan: n_cpu=128/layer, qtype=iq1_s, estimated=32.96 GiB (limit=95.00 GiB)
+[DS41-HYBRID-MOE] Prefaulting 41.04 GiB (15360 chunks) of CPU MoE weights into RAM...
+[DS41-HYBRID-MOE] Prefault complete: 41.04 GiB in 19.21s (2.29 GB/s). All SSD page faults eliminated.
+1.04.051.276 W NCCL not compiled in; falling back to internal AllReduce.  Recompile with -DGGML_CUDA_NCCL=ON for best multi-GPU performance.
+1.04.323.522 I cmn          init: llama threadpool init, n_threads = 8
+[CPU-WORKER-RECV] s=0 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=1 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=2 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=3 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=4 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=5 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=6 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=7 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=8 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=9 req=1 done=0 n_tokens=2
+[CUDA-TIMEOUT] il=0 waiting for cpu_done_seq >= 1, got 0
+[CUDA-TIMEOUT] il=0 waiting for cpu_done_seq >= 1, got 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2236.26 gpu_wait_ms=2220.13 cpu_experts=111
+[DS41_PROFILE] splits=2 total_ms=2528.48 gpu_ms=2524.91 cpu_non_moe_ms=1.67 cpu_moe_exps_ms=0.00 engram_ms=0.58 sync_copy_ms=1.30
+[DS41-HYBRID-CPU] tok=1 cpu_ms=28.33 gpu_wait_ms=11.33 cpu_experts=99
+[DS41_PROFILE] splits=2 total_ms=98.62 gpu_ms=97.66 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.28 sync_copy_ms=0.67
+1.07.081.791 I srv    load_model: initializing, n_slots = 2, n_ctx_slot = 16384, kv_unified = 'false'
+1.07.123.012 W srv          init: chat template supports preserving reasoning, it is enabled by default (may use more tokens, disable via --no-reasoning-preserve)
+1.07.123.261 I srv  server_run_i: model loaded
+1.07.123.501 I srv  server_on_li: listening on http://127.0.0.1:8091
+1.08.201.671 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+1.08.201.724 I slot launch_slot_: id  0 | task 0 | processing task, is_child = 0
+[DS41_PROFILE] splits=2 total_ms=1333.81 gpu_ms=1321.63 cpu_non_moe_ms=5.83 cpu_moe_exps_ms=0.00 engram_ms=4.76 sync_copy_ms=1.58
+[DS41-HYBRID-CPU] tok=1 cpu_ms=75.18 gpu_wait_ms=56.78 cpu_experts=217
+[DS41_PROFILE] splits=2 total_ms=139.44 gpu_ms=135.81 cpu_non_moe_ms=1.31 cpu_moe_exps_ms=0.00 engram_ms=1.35 sync_copy_ms=0.96
+[DS41-HYBRID-CPU] tok=1 cpu_ms=38.87 gpu_wait_ms=26.82 cpu_experts=110
+[DS41_PROFILE] splits=2 total_ms=99.95 gpu_ms=97.59 cpu_non_moe_ms=0.65 cpu_moe_exps_ms=0.00 engram_ms=0.77 sync_copy_ms=0.93
+[DS41-CUSTOM] 40-layer TP=2 custom forward engine initialized (skip_cpu=0, output_split=1, mailbox=0x7e0582600000, hc_fn_type=f32, gate_type=iq1_s, down_type=iq1_s)
+[DS41-KV-OFFS step=1] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=13.94 gpu_wait_ms=16.84 cpu_experts=34
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=0 caches=1 h2d=0.21ms run=91.89ms
+[DS41-STEP] nt=1 mask1=0.02ms mask2=0.00ms eng=3.13ms fwd=92.46ms tot=95.62ms
+[DS41-KV-OFFS step=2] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=16.17 gpu_wait_ms=17.02 cpu_experts=39
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=1 h2d=0.17ms run=34.93ms
+[DS41-STEP] nt=1 mask1=0.03ms mask2=0.00ms eng=0.99ms fwd=35.21ms tot=36.22ms
+[DS41-KV-OFFS step=3] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=10.39 gpu_wait_ms=12.41 cpu_experts=27
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=1 h2d=0.18ms run=26.73ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.69ms fwd=27.01ms tot=27.72ms
+[DS41-KV-OFFS step=4] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=10.75 gpu_wait_ms=13.03 cpu_experts=28
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=1 h2d=0.17ms run=29.27ms
+[DS41-STEP] nt=1 mask1=0.02ms mask2=0.00ms eng=0.84ms fwd=29.55ms tot=30.41ms
+[DS41-KV-OFFS step=5] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=11.54 gpu_wait_ms=12.06 cpu_experts=31
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=1 h2d=0.17ms run=28.67ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.73ms fwd=28.94ms tot=29.68ms
+[DS41-KV-OFFS step=6] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=12.66 gpu_wait_ms=13.99 cpu_experts=31
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=1 h2d=0.17ms run=30.24ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.70ms fwd=30.50ms tot=31.22ms
+[DS41-KV-OFFS step=7] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=11.80 gpu_wait_ms=14.99 cpu_experts=31
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=1 h2d=0.18ms run=31.33ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.84ms fwd=31.61ms tot=32.47ms
+[DS41-KV-OFFS step=8] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=14.39 gpu_wait_ms=17.59 cpu_experts=38
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=1 h2d=0.17ms run=33.93ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.77ms fwd=34.19ms tot=34.98ms
+[DS41-KV-OFFS step=9] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=11.19 gpu_wait_ms=12.43 cpu_experts=32
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=1 h2d=0.18ms run=28.89ms
+[DS41-STEP] nt=1 mask1=0.02ms mask2=0.00ms eng=0.69ms fwd=29.16ms tot=29.88ms
+1.10.284.048 I slot print_timing: id  0 | task 0 | prompt eval time =    1710.07 ms /    38 tokens (   45.00 ms per token,    22.22 tokens per second)
+1.10.284.053 I slot print_timing: id  0 | task 0 |        eval time =     372.08 ms /    10 tokens (   41.34 ms per token,    24.19 tokens per second)
+1.10.284.055 I slot print_timing: id  0 | task 0 |       total time =    2082.15 ms /    48 tokens
+1.10.284.062 I slot print_timing: id  0 | task 0 |    graphs reused =          1
+1.10.284.062 I slot print_timing: id  0 | task 0 |   graph reallocs =          2    /     0        (same size) / (changed size)
+1.10.284.854 I slot      release: id  0 | task 0 | stop processing: n_tokens = 47, truncated = 0
+1.10.287.663 I srv    operator(): operator(): cleaning up before exit...

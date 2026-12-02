@@ -1,0 +1,37 @@
+0.00.663.635 I srv  llama_server: initializing ...
+0.00.663.651 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.665.847 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.673.544 I srv    load_model: loading model 'models/UD-IQ1_M/DeepSeek-V4.1-Flash-1017-UD-IQ1_M-00001-of-00005.gguf'
+0.00.673.731 W common_fit_params: failed to fit params to free device memory: llama_params_fit is not implemented for SPLIT_MODE_TENSOR, abort
+0.01.223.163 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.01.223.328 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.09.943.363 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+[DS41-HYBRID-MOE] Initialized: layers=40, gpu_experts=224/384, threads=32, mailbox=0x7269d6600000
+[DS41-RAM-GUARD] CPU MoE plan: n_cpu=160/layer, qtype=iq1_s, estimated=41.20 GiB (limit=95.00 GiB)
+[DS41-HYBRID-MOE] Prefaulting 51.31 GiB (19200 chunks) of CPU MoE weights into RAM...
+[DS41-HYBRID-MOE] Prefault complete: 51.31 GiB in 24.54s (2.25 GB/s). All SSD page faults eliminated.
+1.13.395.613 W NCCL not compiled in; falling back to internal AllReduce.  Recompile with -DGGML_CUDA_NCCL=ON for best multi-GPU performance.
+1.14.015.569 I cmn          init: llama threadpool init, n_threads = 8
+[CPU-WORKER-RECV] s=0 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=1 req=1 done=0 n_tokens=2
+[CUDA-TIMEOUT] il=0 waiting for cpu_done_seq >= 1, got 0
+[CUDA-TIMEOUT] il=0 waiting for cpu_done_seq >= 1, got 0
+[CPU-WORKER-RECV] s=2 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=3 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=4 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=5 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=6 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=7 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=8 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=9 req=1 done=0 n_tokens=2
+[CUDA-TIMEOUT] il=0 waiting for cpu_done_seq >= 1, got 0
+[CUDA-TIMEOUT] il=0 waiting for cpu_done_seq >= 1, got 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4427.99 gpu_wait_ms=4405.71 cpu_experts=149
+[DS41_PROFILE] splits=2 total_ms=4712.06 gpu_ms=4709.03 cpu_non_moe_ms=1.42 cpu_moe_exps_ms=0.00 engram_ms=0.45 sync_copy_ms=1.16
+[DS41-HYBRID-CPU] tok=1 cpu_ms=39.54 gpu_wait_ms=17.95 cpu_experts=144
+[DS41_PROFILE] splits=2 total_ms=103.63 gpu_ms=102.47 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=0.28 sync_copy_ms=0.86
+1.18.971.900 I srv    load_model: initializing, n_slots = 2, n_ctx_slot = 153600, kv_unified = 'false'
+1.19.015.321 W srv          init: chat template supports preserving reasoning, it is enabled by default (may use more tokens, disable via --no-reasoning-preserve)
+1.19.015.546 I srv  server_run_i: model loaded
+1.19.015.875 I srv  server_on_li: listening on http://127.0.0.1:8093
+1.19.131.976 I srv    operator(): operator(): cleaning up before exit...

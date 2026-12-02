@@ -1,0 +1,168 @@
+0.00.638.724 I srv  llama_server: initializing ...
+0.00.638.743 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.640.916 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.648.689 I srv    load_model: loading model 'models/UD-IQ1_M/DeepSeek-V4.1-Flash-1017-UD-IQ1_M-00001-of-00005.gguf'
+0.00.648.876 W common_fit_params: failed to fit params to free device memory: llama_params_fit is not implemented for SPLIT_MODE_TENSOR, abort
+0.01.182.506 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.01.182.585 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.02.435.612 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+[DS41-HYBRID-MOE] Initialized: layers=40, gpu_experts=248/384, threads=32, mailbox=0x76863e600000
+[DS41-RAM-GUARD] CPU MoE plan: n_cpu=136/layer, qtype=iq1_s, estimated=35.02 GiB (limit=95.00 GiB)
+0.17.485.934 W NCCL not compiled in; falling back to internal AllReduce.  Recompile with -DGGML_CUDA_NCCL=ON for best multi-GPU performance.
+0.17.659.925 I cmn          init: llama threadpool init, n_threads = 8
+[DS41-CUSTOM] 40-layer TP=2 custom forward engine initialized (skip_cpu=0, output_split=1, mailbox=0x76863e600000)
+[DS41-PROF] nt=2 kv=(256,256,256) cw=(1,2) hw=(2,1) ghit=0 caches=1 h2d=0.14ms run=256.19ms
+[DS41-STEP] nt=2 mask1=0.02ms mask2=0.01ms eng=2.18ms fwd=256.48ms tot=258.69ms
+0.17.932.523 I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 4096, kv_unified = 'false'
+0.17.943.352 W srv          init: chat template supports preserving reasoning, it is enabled by default (may use more tokens, disable via --no-reasoning-preserve)
+0.17.943.465 I srv  server_run_i: model loaded
+0.17.943.716 I srv  server_on_li: listening on http://127.0.0.1:8083
+0.18.241.142 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+0.18.241.218 I slot launch_slot_: id  0 | task 0 | processing task, is_child = 0
+[DS41_PROFILE] splits=2 total_ms=954.40 gpu_ms=946.27 cpu_non_moe_ms=0.46 cpu_moe_exps_ms=0.00 engram_ms=6.75 sync_copy_ms=0.92
+[DS41-PROF] nt=4 kv=(256,256,256) cw=(2,2) hw=(4,1) ghit=0 caches=2 h2d=0.26ms run=127.77ms
+[DS41-STEP] nt=4 mask1=0.01ms mask2=0.01ms eng=2.20ms fwd=128.12ms tot=130.35ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=0 caches=3 h2d=0.15ms run=85.09ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=1.06ms fwd=85.35ms tot=86.42ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.17ms run=25.51ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.69ms fwd=25.78ms tot=26.48ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.17ms run=26.13ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.73ms fwd=26.39ms tot=27.13ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=34.68ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.55ms fwd=34.94ms tot=35.50ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=26.00ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.47ms fwd=26.25ms tot=26.73ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.17ms run=24.44ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.49ms fwd=24.71ms tot=25.21ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=25.47ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.23ms fwd=25.74ms tot=25.98ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=24.19ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.22ms fwd=24.45ms tot=24.68ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=21.68ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=1.30ms fwd=21.90ms tot=23.21ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.15ms run=22.68ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=1.64ms fwd=22.94ms tot=24.59ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.17ms run=20.84ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.47ms fwd=21.08ms tot=21.57ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=22.94ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.55ms fwd=23.17ms tot=23.73ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=20.75ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=2.06ms fwd=20.97ms tot=23.04ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=22.32ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.61ms fwd=22.56ms tot=23.17ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.15ms run=22.41ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.94ms fwd=22.65ms tot=23.59ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.17ms run=22.82ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.60ms fwd=23.07ms tot=23.68ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=23.74ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=1.16ms fwd=23.97ms tot=25.13ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.14ms run=22.82ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.57ms fwd=23.04ms tot=23.62ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.15ms run=23.34ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.60ms fwd=23.58ms tot=24.20ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=21.95ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.55ms fwd=22.17ms tot=22.73ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.14ms run=21.93ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.52ms fwd=22.15ms tot=22.67ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.15ms run=23.33ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.42ms fwd=23.56ms tot=23.99ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=26.97ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.43ms fwd=27.21ms tot=27.65ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.15ms run=20.13ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.26ms fwd=20.35ms tot=20.62ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=22.26ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.40ms fwd=22.50ms tot=22.90ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.15ms run=21.44ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.22ms fwd=21.66ms tot=21.88ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=19.49ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.24ms fwd=19.69ms tot=19.94ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.13ms run=23.71ms
+[DS41-STEP] nt=1 mask1=0.00ms mask2=0.00ms eng=0.19ms fwd=23.92ms tot=24.12ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=21.01ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.20ms fwd=21.23ms tot=21.44ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.15ms run=22.34ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.47ms fwd=22.56ms tot=23.04ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.15ms run=21.98ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.48ms fwd=22.21ms tot=22.70ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.15ms run=22.95ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.44ms fwd=23.21ms tot=23.66ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=24.70ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.52ms fwd=24.95ms tot=25.47ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=20.63ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.52ms fwd=20.86ms tot=21.39ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.15ms run=23.68ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.46ms fwd=23.92ms tot=24.39ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.15ms run=24.74ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.50ms fwd=24.98ms tot=25.49ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.15ms run=20.11ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.41ms fwd=20.32ms tot=20.73ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.14ms run=20.44ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.34ms fwd=20.65ms tot=21.00ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.15ms run=22.22ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.20ms fwd=22.46ms tot=22.66ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=27.18ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.51ms fwd=27.44ms tot=27.96ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=23.10ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.52ms fwd=23.34ms tot=23.87ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=20.03ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.53ms fwd=20.24ms tot=20.78ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.14ms run=20.13ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.49ms fwd=20.32ms tot=20.82ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.14ms run=20.45ms
+[DS41-STEP] nt=1 mask1=0.00ms mask2=0.00ms eng=0.35ms fwd=20.64ms tot=21.00ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.14ms run=21.29ms
+[DS41-STEP] nt=1 mask1=0.00ms mask2=0.00ms eng=0.49ms fwd=21.49ms tot=21.99ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.15ms run=35.93ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.48ms fwd=36.18ms tot=36.67ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=23.94ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.78ms fwd=24.21ms tot=25.00ms
+[DS41-HYBRID-CPU] tok=50 cpu_ms=7.80 gpu_wait_ms=6.25 cpu_experts=26
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.17ms run=22.92ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.48ms fwd=23.20ms tot=23.69ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.15ms run=23.88ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.98ms fwd=24.14ms tot=25.13ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.17ms run=21.04ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.53ms fwd=21.28ms tot=21.82ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=36.20ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.45ms fwd=36.46ms tot=36.92ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.15ms run=26.85ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.43ms fwd=27.09ms tot=27.52ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.15ms run=24.46ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.44ms fwd=24.70ms tot=25.15ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=22.47ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.70ms fwd=22.72ms tot=23.43ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.15ms run=21.29ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.73ms fwd=21.51ms tot=22.25ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.15ms run=45.54ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=1.00ms fwd=45.81ms tot=46.82ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=59.79ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.78ms fwd=60.05ms tot=60.84ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=39.14ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=2.29ms fwd=39.40ms tot=41.70ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=28.40ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=1.17ms fwd=28.66ms tot=29.84ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=22.12ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.79ms fwd=22.38ms tot=23.18ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=31.08ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=1.89ms fwd=31.34ms tot=33.24ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=40.90ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=2.12ms fwd=41.15ms tot=43.28ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=24.67ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=1.34ms fwd=24.93ms tot=26.28ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.15ms run=29.78ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=1.03ms fwd=30.04ms tot=31.08ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=42.38ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.93ms fwd=42.63ms tot=43.58ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=33.05ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.82ms fwd=33.30ms tot=34.14ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=33.53ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=1.19ms fwd=33.79ms tot=34.99ms
+[DS41-PROF] nt=1 kv=(256,256,256) cw=(1,1) hw=(1,1) ghit=1 caches=3 h2d=0.16ms run=30.97ms
+[DS41-STEP] nt=1 mask1=0.01ms mask2=0.00ms eng=0.93ms fwd=31.22ms tot=32.16ms
+0.21.319.847 I slot print_timing: id  0 | task 0 | prompt eval time =    1162.52 ms /    41 tokens (   28.35 ms per token,    35.27 tokens per second)
+0.21.319.854 I slot print_timing: id  0 | task 0 |        eval time =    1916.05 ms /    69 tokens (   28.18 ms per token,    35.49 tokens per second)
+0.21.319.855 I slot print_timing: id  0 | task 0 |       total time =    3078.57 ms /   110 tokens
+0.21.319.862 I slot print_timing: id  0 | task 0 |    graphs reused =          0
+0.21.319.862 I slot print_timing: id  0 | task 0 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.21.319.917 I slot      release: id  0 | task 0 | stop processing: n_tokens = 109, truncated = 0
+0.21.331.632 I srv    operator(): operator(): cleaning up before exit...

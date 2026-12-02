@@ -1,0 +1,1192 @@
+0.00.219.511 I srv  llama_server: initializing ...
+0.00.219.529 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.222.263 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.231.649 I srv    load_model: loading model 'models/UD-IQ1_M/DeepSeek-V4.1-Flash-1017-UD-IQ1_M-00001-of-00005.gguf'
+0.01.020.304 W common_fit_params: failed to fit params to free device memory: n_gpu_layers already set by user to 99, abort
+0.01.224.223 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.01.224.295 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.03.953.238 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.06.306.301 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.07.983.542 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+[DS41-HYBRID-MOE] Initialized: layers=40, gpu_experts=312/384, threads=32, mailbox=0x731390a00000
+3.20.308.665 W resolve_fused_ops: layer 17 is assigned to device CUDA1 but fused DeepSeek V4 HC pre is assigned to device CUDA0 (usually due to missing support)
+3.20.308.673 W resolve_fused_ops: fused DeepSeek V4 HC pre not supported, set to disabled
+3.20.458.243 I cmn          init: llama threadpool init, n_threads = 8
+3.20.918.480 I srv    load_model: initializing, n_slots = 4, n_ctx_slot = 20480, kv_unified = 'true'
+3.20.985.331 W srv          init: chat template supports preserving reasoning, it is enabled by default (may use more tokens, disable via --no-reasoning-preserve)
+3.20.985.829 I srv  server_run_i: model loaded
+3.20.987.471 I srv  server_on_li: listening on http://127.0.0.1:8082
+3.21.150.439 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+3.21.150.496 I slot launch_slot_: id  0 | task 0 | processing task, is_child = 0
+3.21.834.197 I slot print_timing: id  0 | task 0 | prompt eval time =     679.58 ms /    18 tokens (   37.75 ms per token,    26.49 tokens per second)
+3.21.834.206 I slot print_timing: id  0 | task 0 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.21.834.207 I slot print_timing: id  0 | task 0 |       total time =     679.58 ms /    19 tokens
+3.21.834.211 I slot print_timing: id  0 | task 0 |    graphs reused =          1
+3.21.834.212 I slot print_timing: id  0 | task 0 |   graph reallocs =          2    /     0        (same size) / (changed size)
+3.21.834.506 I slot      release: id  0 | task 0 | stop processing: n_tokens = 18, truncated = 0
+3.21.851.465 I slot       select: id  1 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+3.21.851.495 I slot launch_slot_: id  1 | task 3 | processing task, is_child = 0
+3.22.307.574 I slot print_timing: id  1 | task 3 | prompt eval time =     451.29 ms /    19 tokens (   23.75 ms per token,    42.10 tokens per second)
+3.22.307.582 I slot print_timing: id  1 | task 3 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.22.307.583 I slot print_timing: id  1 | task 3 |       total time =     451.29 ms /    20 tokens
+3.22.307.584 I slot print_timing: id  1 | task 3 |    graphs reused =          1
+3.22.307.585 I slot print_timing: id  1 | task 3 |   graph reallocs =          4    /     0        (same size) / (changed size)
+3.22.307.980 I slot      release: id  1 | task 3 | stop processing: n_tokens = 19, truncated = 0
+3.22.321.919 I slot       select: id  2 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+3.22.321.946 I slot launch_slot_: id  2 | task 6 | processing task, is_child = 0
+3.23.034.003 I slot print_timing: id  2 | task 6 | prompt eval time =     706.14 ms /    39 tokens (   18.11 ms per token,    55.23 tokens per second)
+3.23.034.010 I slot print_timing: id  2 | task 6 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.23.034.011 I slot print_timing: id  2 | task 6 |       total time =     706.14 ms /    40 tokens
+3.23.034.013 I slot print_timing: id  2 | task 6 |    graphs reused =          1
+3.23.034.014 I slot print_timing: id  2 | task 6 |   graph reallocs =          4    /     0        (same size) / (changed size)
+3.23.035.321 I slot      release: id  2 | task 6 | stop processing: n_tokens = 39, truncated = 0
+3.23.042.495 I slot       select: id  3 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+3.23.042.523 I slot launch_slot_: id  3 | task 9 | processing task, is_child = 0
+3.23.341.803 I slot print_timing: id  3 | task 9 | prompt eval time =     293.97 ms /    25 tokens (   11.76 ms per token,    85.04 tokens per second)
+3.23.341.812 I slot print_timing: id  3 | task 9 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.23.341.813 I slot print_timing: id  3 | task 9 |       total time =     293.97 ms /    26 tokens
+3.23.341.815 I slot print_timing: id  3 | task 9 |    graphs reused =          1
+3.23.341.816 I slot print_timing: id  3 | task 9 |   graph reallocs =          6    /     0        (same size) / (changed size)
+3.23.342.303 I slot      release: id  3 | task 9 | stop processing: n_tokens = 25, truncated = 0
+3.23.360.961 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 189040709603
+3.23.361.010 I slot launch_slot_: id  0 | task 12 | processing task, is_child = 0
+3.23.733.849 I slot print_timing: id  0 | task 12 | prompt eval time =     367.67 ms /    13 tokens (   28.28 ms per token,    35.36 tokens per second)
+3.23.733.857 I slot print_timing: id  0 | task 12 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.23.733.858 I slot print_timing: id  0 | task 12 |       total time =     367.67 ms /    14 tokens
+3.23.733.860 I slot print_timing: id  0 | task 12 |    graphs reused =          1
+3.23.733.861 I slot print_timing: id  0 | task 12 |   graph reallocs =          8    /     0        (same size) / (changed size)
+3.23.734.058 I slot      release: id  0 | task 12 | stop processing: n_tokens = 13, truncated = 0
+3.23.740.279 I slot       select: id  1 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 189041183078
+3.23.740.405 I slot launch_slot_: id  1 | task 15 | processing task, is_child = 0
+3.24.058.996 I slot print_timing: id  1 | task 15 | prompt eval time =     313.64 ms /     8 tokens (   39.21 ms per token,    25.51 tokens per second)
+3.24.059.003 I slot print_timing: id  1 | task 15 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.24.059.004 I slot print_timing: id  1 | task 15 |       total time =     313.65 ms /     9 tokens
+3.24.059.005 I slot print_timing: id  1 | task 15 |    graphs reused =          1
+3.24.059.006 I slot print_timing: id  1 | task 15 |   graph reallocs =          8    /     0        (same size) / (changed size)
+3.24.059.113 I slot      release: id  1 | task 15 | stop processing: n_tokens = 8, truncated = 0
+3.24.067.321 I slot       select: id  2 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 189041910418
+3.24.067.351 I slot launch_slot_: id  2 | task 18 | processing task, is_child = 0
+3.24.440.476 I slot print_timing: id  2 | task 18 | prompt eval time =     368.64 ms /    20 tokens (   18.43 ms per token,    54.25 tokens per second)
+3.24.440.482 I slot print_timing: id  2 | task 18 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.24.440.483 I slot print_timing: id  2 | task 18 |       total time =     368.64 ms /    21 tokens
+3.24.440.485 I slot print_timing: id  2 | task 18 |    graphs reused =          1
+3.24.440.486 I slot print_timing: id  2 | task 18 |   graph reallocs =         10    /     0        (same size) / (changed size)
+3.24.440.799 I slot      release: id  2 | task 18 | stop processing: n_tokens = 20, truncated = 0
+3.24.449.450 I slot       select: id  3 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 189042217400
+3.24.449.484 I slot launch_slot_: id  3 | task 21 | processing task, is_child = 0
+3.24.855.985 I slot print_timing: id  3 | task 21 | prompt eval time =     402.02 ms /    22 tokens (   18.27 ms per token,    54.72 tokens per second)
+3.24.855.991 I slot print_timing: id  3 | task 21 |        eval time =       0.00 ms /     1 tokens (    0.00 ms per token,     0.00 tokens per second)
+3.24.855.992 I slot print_timing: id  3 | task 21 |       total time =     402.02 ms /    23 tokens
+3.24.855.994 I slot print_timing: id  3 | task 21 |    graphs reused =          1
+3.24.856.130 I slot print_timing: id  3 | task 21 |   graph reallocs =         12    /     0        (same size) / (changed size)
+3.24.856.604 I slot      release: id  3 | task 21 | stop processing: n_tokens = 22, truncated = 0
+3.24.874.708 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 189042609155
+3.24.874.786 I slot launch_slot_: id  0 | task 24 | processing task, is_child = 0
+3.28.685.023 I slot print_timing: id  0 | task 24 | n_gen =    100, tg =  31.07 t/s, tg_3s =  31.38 t/s
+3.29.640.151 I slot print_timing: id  0 | task 24 | prompt eval time =     621.71 ms /    43 tokens (   14.46 ms per token,    69.16 tokens per second)
+3.29.640.157 I slot print_timing: id  0 | task 24 |        eval time =    4141.44 ms /   128 tokens (   32.61 ms per token,    30.67 tokens per second)
+3.29.640.158 I slot print_timing: id  0 | task 24 |       total time =    4763.15 ms /   171 tokens
+3.29.640.160 I slot print_timing: id  0 | task 24 |    graphs reused =        127
+3.29.640.161 I slot print_timing: id  0 | task 24 |   graph reallocs =         14    /     0        (same size) / (changed size)
+3.29.640.344 I slot      release: id  0 | task 24 | stop processing: n_tokens = 170, truncated = 0
+3.29.867.696 I slot       select: id  1 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 189042934211
+3.29.867.768 I slot launch_slot_: id  1 | task 155 | processing task, is_child = 0
+3.34.418.927 I slot print_timing: id  1 | task 155 | prompt processing, n_tokens =   2088, progress = 0.15, t =   4.54 s / 459.77 tokens per second
+3.38.502.458 I slot print_timing: id  1 | task 155 | prompt processing, n_tokens =   4136, progress = 0.29, t =   8.62 s / 479.54 tokens per second
+3.42.877.021 I slot print_timing: id  1 | task 155 | prompt processing, n_tokens =   6184, progress = 0.44, t =  13.00 s / 475.71 tokens per second
+3.47.572.760 I slot print_timing: id  1 | task 155 | prompt processing, n_tokens =   8232, progress = 0.58, t =  17.70 s / 465.21 tokens per second
+3.51.978.484 I slot print_timing: id  1 | task 155 | prompt processing, n_tokens =  10280, progress = 0.73, t =  22.10 s / 465.14 tokens per second
+3.56.338.602 I slot print_timing: id  1 | task 155 | prompt processing, n_tokens =  12328, progress = 0.88, t =  26.46 s / 465.89 tokens per second
+3.59.175.830 I slot print_timing: id  1 | task 155 | prompt processing, n_tokens =  13567, progress = 0.96, t =  29.30 s / 463.06 tokens per second
+4.00.381.006 I slot print_timing: id  1 | task 155 | prompt processing, n_tokens =  14079, progress = 1.00, t =  30.50 s / 461.55 tokens per second
+4.03.475.039 I slot print_timing: id  1 | task 155 | n_gen =    102, tg =  33.44 t/s, tg_3s =  33.77 t/s
+4.04.221.403 I slot print_timing: id  1 | task 155 | prompt eval time =   30577.08 ms / 14083 tokens (    2.17 ms per token,   460.57 tokens per second)
+4.04.221.410 I slot print_timing: id  1 | task 155 |        eval time =    3766.82 ms /   128 tokens (   29.66 ms per token,    33.72 tokens per second)
+4.04.221.411 I slot print_timing: id  1 | task 155 |       total time =   34343.91 ms / 14211 tokens
+4.04.221.721 I slot print_timing: id  1 | task 155 |    graphs reused =        253
+4.04.221.724 I slot print_timing: id  1 | task 155 |   graph reallocs =         41    /     0        (same size) / (changed size)
+4.04.224.445 I slot      release: id  1 | task 155 | stop processing: n_tokens = 14210, truncated = 0
+4.04.319.364 I slot       select: id  2 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 189043315896
+4.04.319.459 I slot launch_slot_: id  2 | task 293 | processing task, is_child = 0
+4.08.582.969 I slot print_timing: id  2 | task 293 | prompt processing, n_tokens =   2088, progress = 0.15, t =   4.21 s / 496.34 tokens per second
+4.12.622.284 I slot print_timing: id  2 | task 293 | prompt processing, n_tokens =   4136, progress = 0.29, t =   8.25 s / 501.57 tokens per second
+4.17.031.800 I slot print_timing: id  2 | task 293 | prompt processing, n_tokens =   6184, progress = 0.44, t =  12.66 s / 488.64 tokens per second
+4.21.756.076 I slot print_timing: id  2 | task 293 | prompt processing, n_tokens =   8232, progress = 0.58, t =  17.38 s / 473.65 tokens per second
+4.26.199.585 I slot print_timing: id  2 | task 293 | prompt processing, n_tokens =  10280, progress = 0.73, t =  21.82 s / 471.05 tokens per second
+4.30.581.971 I slot print_timing: id  2 | task 293 | prompt processing, n_tokens =  12328, progress = 0.87, t =  26.21 s / 470.43 tokens per second
+4.33.508.265 I slot print_timing: id  2 | task 293 | prompt processing, n_tokens =  13596, progress = 0.96, t =  29.13 s / 466.70 tokens per second
+4.34.669.124 I slot print_timing: id  2 | task 293 | prompt processing, n_tokens =  14108, progress = 1.00, t =  30.29 s / 465.72 tokens per second
+[DS41-HYBRID-CPU] tok=50 cpu_ms=8.23 cpu_experts=15
+[DS41-HYBRID-CPU] tok=51 cpu_ms=10.47 cpu_experts=20
+[DS41-HYBRID-CPU] tok=52 cpu_ms=10.59 cpu_experts=22
+[DS41-HYBRID-CPU] tok=53 cpu_ms=26.70 cpu_experts=52
+[DS41-HYBRID-CPU] tok=54 cpu_ms=32.35 cpu_experts=64
+[DS41-HYBRID-CPU] tok=55 cpu_ms=12.16 cpu_experts=24
+[DS41-HYBRID-CPU] tok=56 cpu_ms=37.87 cpu_experts=75
+4.37.762.244 I slot print_timing: id  2 | task 293 | n_gen =    104, tg =  34.06 t/s, tg_3s =  34.39 t/s
+[DS41-HYBRID-CPU] tok=57 cpu_ms=36.02 cpu_experts=71
+[DS41-HYBRID-CPU] tok=58 cpu_ms=53.98 cpu_experts=58
+[DS41-HYBRID-CPU] tok=59 cpu_ms=26.58 cpu_experts=49
+[DS41-HYBRID-CPU] tok=60 cpu_ms=11.53 cpu_experts=21
+[DS41-HYBRID-CPU] tok=61 cpu_ms=6.21 cpu_experts=13
+4.38.518.116 I slot print_timing: id  2 | task 293 | prompt eval time =   30361.65 ms / 14112 tokens (    2.15 ms per token,   464.80 tokens per second)
+4.38.518.123 I slot print_timing: id  2 | task 293 |        eval time =    3780.14 ms /   128 tokens (   29.76 ms per token,    33.60 tokens per second)
+4.38.518.124 I slot print_timing: id  2 | task 293 |       total time =   34141.80 ms / 14240 tokens
+4.38.518.125 I slot print_timing: id  2 | task 293 |    graphs reused =        379
+4.38.518.126 I slot print_timing: id  2 | task 293 |   graph reallocs =         69    /     0        (same size) / (changed size)
+4.38.519.237 I slot      release: id  2 | task 293 | stop processing: n_tokens = 14239, truncated = 0
+4.38.606.055 I slot       select: id  3 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 189043731701
+4.38.648.448 I slot launch_slot_: id  3 | task 431 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=62 cpu_ms=9.78 cpu_experts=21
+[DS41-HYBRID-CPU] tok=63 cpu_ms=25.03 cpu_experts=53
+[DS41-HYBRID-CPU] tok=64 cpu_ms=15.99 cpu_experts=26
+[DS41-HYBRID-CPU] tok=65 cpu_ms=11.34 cpu_experts=24
+[DS41-HYBRID-CPU] tok=66 cpu_ms=30.01 cpu_experts=63
+[DS41-HYBRID-CPU] tok=67 cpu_ms=15.96 cpu_experts=36
+[DS41-HYBRID-CPU] tok=68 cpu_ms=7.02 cpu_experts=14
+[DS41-HYBRID-CPU] tok=69 cpu_ms=7.51 cpu_experts=15
+[DS41-HYBRID-CPU] tok=70 cpu_ms=23.34 cpu_experts=51
+[DS41-HYBRID-CPU] tok=71 cpu_ms=12.61 cpu_experts=25
+[DS41-HYBRID-CPU] tok=72 cpu_ms=15.70 cpu_experts=33
+[DS41-HYBRID-CPU] tok=73 cpu_ms=92.52 cpu_experts=185
+[DS41-HYBRID-CPU] tok=74 cpu_ms=16.62 cpu_experts=34
+[DS41-HYBRID-CPU] tok=75 cpu_ms=4.76 cpu_experts=9
+[DS41-HYBRID-CPU] tok=76 cpu_ms=20.87 cpu_experts=40
+[DS41-HYBRID-CPU] tok=77 cpu_ms=32.72 cpu_experts=67
+[DS41-HYBRID-CPU] tok=78 cpu_ms=6.95 cpu_experts=13
+[DS41-HYBRID-CPU] tok=79 cpu_ms=1.89 cpu_experts=4
+[DS41-HYBRID-CPU] tok=80 cpu_ms=4.83 cpu_experts=8
+[DS41-HYBRID-CPU] tok=81 cpu_ms=5.74 cpu_experts=11
+[DS41-HYBRID-CPU] tok=82 cpu_ms=2.55 cpu_experts=5
+[DS41-HYBRID-CPU] tok=83 cpu_ms=4.65 cpu_experts=10
+[DS41-HYBRID-CPU] tok=84 cpu_ms=7.35 cpu_experts=15
+[DS41-HYBRID-CPU] tok=85 cpu_ms=3.37 cpu_experts=8
+4.42.176.569 I slot print_timing: id  3 | task 431 | n_gen =    101, tg =  33.20 t/s, tg_3s =  33.53 t/s
+[DS41-HYBRID-CPU] tok=86 cpu_ms=9.51 cpu_experts=20
+[DS41-HYBRID-CPU] tok=87 cpu_ms=8.91 cpu_experts=20
+[DS41-HYBRID-CPU] tok=88 cpu_ms=5.53 cpu_experts=12
+[DS41-HYBRID-CPU] tok=89 cpu_ms=5.97 cpu_experts=12
+[DS41-HYBRID-CPU] tok=90 cpu_ms=1.59 cpu_experts=3
+[DS41-HYBRID-CPU] tok=91 cpu_ms=11.88 cpu_experts=24
+[DS41-HYBRID-CPU] tok=92 cpu_ms=4.31 cpu_experts=9
+[DS41-HYBRID-CPU] tok=93 cpu_ms=3.77 cpu_experts=8
+[DS41-HYBRID-CPU] tok=94 cpu_ms=3.65 cpu_experts=7
+[DS41-HYBRID-CPU] tok=95 cpu_ms=2.13 cpu_experts=5
+[DS41-HYBRID-CPU] tok=96 cpu_ms=28.35 cpu_experts=23
+[DS41-HYBRID-CPU] tok=97 cpu_ms=12.17 cpu_experts=25
+[DS41-HYBRID-CPU] tok=98 cpu_ms=14.04 cpu_experts=25
+[DS41-HYBRID-CPU] tok=99 cpu_ms=23.88 cpu_experts=46
+[DS41-HYBRID-CPU] tok=100 cpu_ms=21.91 cpu_experts=44
+4.43.025.244 I slot print_timing: id  3 | task 431 | prompt eval time =     455.14 ms /    38 tokens (   11.98 ms per token,    83.49 tokens per second)
+4.43.025.250 I slot print_timing: id  3 | task 431 |        eval time =    3860.70 ms /   128 tokens (   30.40 ms per token,    32.90 tokens per second)
+4.43.025.251 I slot print_timing: id  3 | task 431 |       total time =    4315.84 ms /   166 tokens
+4.43.025.253 I slot print_timing: id  3 | task 431 |    graphs reused =        504
+4.43.025.253 I slot print_timing: id  3 | task 431 |   graph reallocs =         72    /     0        (same size) / (changed size)
+4.43.026.045 I slot      release: id  3 | task 431 | stop processing: n_tokens = 14244, truncated = 0
+4.43.099.863 I slot       select: id  3 | task -1 | selected slot by LCP similarity, f_sim_best = 0.994 (> 0.100 thold), f_keep = 0.248
+4.43.153.503 I slot launch_slot_: id  3 | task 562 | processing task, is_child = 0
+4.47.023.394 I slot print_timing: id  3 | task 562 | prompt processing, n_tokens =   2048, progress = 0.59, t =   3.87 s / 529.34 tokens per second
+4.48.861.987 I slot print_timing: id  3 | task 562 | prompt processing, n_tokens =   2991, progress = 0.85, t =   5.71 s / 524.04 tokens per second
+4.49.902.306 I slot print_timing: id  3 | task 562 | prompt processing, n_tokens =   3503, progress = 1.00, t =   6.75 s / 519.12 tokens per second
+[DS41-HYBRID-CPU] tok=101 cpu_ms=9.41 cpu_experts=21
+[DS41-HYBRID-CPU] tok=102 cpu_ms=52.06 cpu_experts=109
+[DS41-HYBRID-CPU] tok=103 cpu_ms=5.08 cpu_experts=10
+[DS41-HYBRID-CPU] tok=104 cpu_ms=10.30 cpu_experts=22
+[DS41-HYBRID-CPU] tok=105 cpu_ms=23.18 cpu_experts=47
+[DS41-HYBRID-CPU] tok=106 cpu_ms=9.34 cpu_experts=18
+[DS41-HYBRID-CPU] tok=107 cpu_ms=9.62 cpu_experts=19
+[DS41-HYBRID-CPU] tok=108 cpu_ms=2.78 cpu_experts=6
+[DS41-HYBRID-CPU] tok=109 cpu_ms=43.40 cpu_experts=87
+[DS41-HYBRID-CPU] tok=110 cpu_ms=46.48 cpu_experts=89
+[DS41-HYBRID-CPU] tok=111 cpu_ms=17.88 cpu_experts=33
+[DS41-HYBRID-CPU] tok=112 cpu_ms=8.14 cpu_experts=17
+[DS41-HYBRID-CPU] tok=113 cpu_ms=3.18 cpu_experts=6
+[DS41-HYBRID-CPU] tok=114 cpu_ms=6.33 cpu_experts=13
+[DS41-HYBRID-CPU] tok=115 cpu_ms=4.42 cpu_experts=9
+[DS41-HYBRID-CPU] tok=116 cpu_ms=1.61 cpu_experts=3
+[DS41-HYBRID-CPU] tok=117 cpu_ms=64.79 cpu_experts=90
+[DS41-HYBRID-CPU] tok=118 cpu_ms=8.27 cpu_experts=16
+[DS41-HYBRID-CPU] tok=119 cpu_ms=26.51 cpu_experts=53
+[DS41-HYBRID-CPU] tok=120 cpu_ms=15.58 cpu_experts=33
+[DS41-HYBRID-CPU] tok=121 cpu_ms=6.52 cpu_experts=13
+4.52.979.511 I slot print_timing: id  3 | task 562 | n_gen =    101, tg =  33.21 t/s, tg_3s =  33.54 t/s
+[DS41-HYBRID-CPU] tok=122 cpu_ms=57.57 cpu_experts=112
+[DS41-HYBRID-CPU] tok=123 cpu_ms=29.42 cpu_experts=62
+[DS41-HYBRID-CPU] tok=124 cpu_ms=39.67 cpu_experts=78
+[DS41-HYBRID-CPU] tok=125 cpu_ms=5.68 cpu_experts=12
+[DS41-HYBRID-CPU] tok=126 cpu_ms=5.21 cpu_experts=10
+4.53.791.856 I slot print_timing: id  3 | task 562 | prompt eval time =    6814.04 ms /  3507 tokens (    1.94 ms per token,   514.67 tokens per second)
+4.53.791.861 I slot print_timing: id  3 | task 562 |        eval time =    3823.43 ms /   128 tokens (   30.11 ms per token,    33.22 tokens per second)
+4.53.791.862 I slot print_timing: id  3 | task 562 |       total time =   10637.46 ms /  3635 tokens
+4.53.791.864 I slot print_timing: id  3 | task 562 |    graphs reused =        628
+4.53.791.865 I slot print_timing: id  3 | task 562 |   graph reallocs =         80    /     0        (same size) / (changed size)
+4.53.792.050 I slot      release: id  3 | task 562 | stop processing: n_tokens = 3674, truncated = 0
+4.53.812.618 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 189048515441
+4.53.812.676 I slot launch_slot_: id  0 | task 694 | processing task, is_child = 0
+4.57.987.963 I slot print_timing: id  0 | task 694 | prompt processing, n_tokens =   2088, progress = 0.58, t =   4.15 s / 503.19 tokens per second
+4.59.884.725 I slot print_timing: id  0 | task 694 | prompt processing, n_tokens =   3059, progress = 0.86, t =   6.05 s / 505.93 tokens per second
+5.00.923.206 I slot print_timing: id  0 | task 694 | prompt processing, n_tokens =   3571, progress = 1.00, t =   7.08 s / 504.04 tokens per second
+[DS41-HYBRID-CPU] tok=127 cpu_ms=11.39 cpu_experts=25
+[DS41-HYBRID-CPU] tok=128 cpu_ms=20.04 cpu_experts=45
+[DS41-HYBRID-CPU] tok=129 cpu_ms=19.69 cpu_experts=39
+[DS41-HYBRID-CPU] tok=130 cpu_ms=12.19 cpu_experts=26
+[DS41-HYBRID-CPU] tok=131 cpu_ms=7.94 cpu_experts=12
+[DS41-HYBRID-CPU] tok=132 cpu_ms=14.11 cpu_experts=29
+[DS41-HYBRID-CPU] tok=133 cpu_ms=3.59 cpu_experts=7
+[DS41-HYBRID-CPU] tok=134 cpu_ms=4.28 cpu_experts=9
+[DS41-HYBRID-CPU] tok=135 cpu_ms=4.98 cpu_experts=11
+[DS41-HYBRID-CPU] tok=136 cpu_ms=5.63 cpu_experts=13
+[DS41-HYBRID-CPU] tok=137 cpu_ms=3.52 cpu_experts=7
+[DS41-HYBRID-CPU] tok=138 cpu_ms=9.04 cpu_experts=20
+[DS41-HYBRID-CPU] tok=139 cpu_ms=5.82 cpu_experts=13
+[DS41-HYBRID-CPU] tok=140 cpu_ms=15.28 cpu_experts=28
+[DS41-HYBRID-CPU] tok=141 cpu_ms=24.34 cpu_experts=46
+[DS41-HYBRID-CPU] tok=142 cpu_ms=41.96 cpu_experts=83
+[DS41-HYBRID-CPU] tok=143 cpu_ms=18.16 cpu_experts=35
+[DS41-HYBRID-CPU] tok=144 cpu_ms=27.49 cpu_experts=24
+[DS41-HYBRID-CPU] tok=145 cpu_ms=10.98 cpu_experts=20
+[DS41-HYBRID-CPU] tok=146 cpu_ms=2.28 cpu_experts=5
+[DS41-HYBRID-CPU] tok=147 cpu_ms=1.03 cpu_experts=2
+[DS41-HYBRID-CPU] tok=148 cpu_ms=3.36 cpu_experts=7
+[DS41-HYBRID-CPU] tok=149 cpu_ms=3.27 cpu_experts=6
+[DS41-HYBRID-CPU] tok=150 cpu_ms=2.42 cpu_experts=5
+[DS41-HYBRID-CPU] tok=151 cpu_ms=0.77 cpu_experts=2
+5.03.995.724 I slot print_timing: id  0 | task 694 | n_gen =    103, tg =  33.98 t/s, tg_3s =  34.32 t/s
+5.04.675.723 I slot print_timing: id  0 | task 694 | prompt eval time =    7155.93 ms /  3575 tokens (    2.00 ms per token,   499.59 tokens per second)
+5.04.675.730 I slot print_timing: id  0 | task 694 |        eval time =    3681.43 ms /   128 tokens (   28.99 ms per token,    34.50 tokens per second)
+5.04.675.731 I slot print_timing: id  0 | task 694 |       total time =   10837.36 ms /  3703 tokens
+5.04.675.733 I slot print_timing: id  0 | task 694 |    graphs reused =        752
+5.04.675.733 I slot print_timing: id  0 | task 694 |   graph reallocs =         89    /     0        (same size) / (changed size)
+5.04.676.236 I slot      release: id  0 | task 694 | stop processing: n_tokens = 3702, truncated = 0
+5.04.696.056 I slot       select: id  1 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 189083099542
+5.04.714.985 I slot launch_slot_: id  1 | task 827 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=152 cpu_ms=101.99 cpu_experts=187
+[DS41-HYBRID-CPU] tok=153 cpu_ms=25.42 cpu_experts=55
+[DS41-HYBRID-CPU] tok=154 cpu_ms=14.10 cpu_experts=28
+[DS41-HYBRID-CPU] tok=155 cpu_ms=8.94 cpu_experts=18
+[DS41-HYBRID-CPU] tok=156 cpu_ms=32.97 cpu_experts=68
+[DS41-HYBRID-CPU] tok=157 cpu_ms=16.41 cpu_experts=33
+[DS41-HYBRID-CPU] tok=158 cpu_ms=5.47 cpu_experts=11
+[DS41-HYBRID-CPU] tok=159 cpu_ms=7.35 cpu_experts=15
+[DS41-HYBRID-CPU] tok=160 cpu_ms=24.30 cpu_experts=52
+[DS41-HYBRID-CPU] tok=161 cpu_ms=12.69 cpu_experts=24
+[DS41-HYBRID-CPU] tok=162 cpu_ms=16.64 cpu_experts=34
+[DS41-HYBRID-CPU] tok=163 cpu_ms=73.96 cpu_experts=142
+[DS41-HYBRID-CPU] tok=164 cpu_ms=23.50 cpu_experts=36
+[DS41-HYBRID-CPU] tok=165 cpu_ms=21.03 cpu_experts=40
+[DS41-HYBRID-CPU] tok=166 cpu_ms=24.76 cpu_experts=47
+[DS41-HYBRID-CPU] tok=167 cpu_ms=18.15 cpu_experts=38
+[DS41-HYBRID-CPU] tok=168 cpu_ms=5.14 cpu_experts=10
+[DS41-HYBRID-CPU] tok=169 cpu_ms=8.19 cpu_experts=14
+[DS41-HYBRID-CPU] tok=170 cpu_ms=7.38 cpu_experts=13
+[DS41-HYBRID-CPU] tok=171 cpu_ms=3.96 cpu_experts=7
+[DS41-HYBRID-CPU] tok=172 cpu_ms=4.62 cpu_experts=9
+5.08.100.829 I slot print_timing: id  1 | task 827 | n_gen =    100, tg =  32.97 t/s, tg_3s =  33.30 t/s
+[DS41-HYBRID-CPU] tok=173 cpu_ms=88.67 cpu_experts=130
+[DS41-HYBRID-CPU] tok=174 cpu_ms=21.25 cpu_experts=40
+[DS41-HYBRID-CPU] tok=175 cpu_ms=3.15 cpu_experts=6
+[DS41-HYBRID-CPU] tok=176 cpu_ms=14.36 cpu_experts=25
+[DS41-HYBRID-CPU] tok=177 cpu_ms=8.44 cpu_experts=15
+[DS41-HYBRID-CPU] tok=178 cpu_ms=12.44 cpu_experts=21
+[DS41-HYBRID-CPU] tok=179 cpu_ms=5.16 cpu_experts=11
+[DS41-HYBRID-CPU] tok=180 cpu_ms=50.44 cpu_experts=98
+5.08.976.125 I slot print_timing: id  1 | task 827 | prompt eval time =     361.48 ms /    38 tokens (    9.51 ms per token,   105.12 tokens per second)
+5.08.976.132 I slot print_timing: id  1 | task 827 |        eval time =    3877.92 ms /   128 tokens (   30.53 ms per token,    32.75 tokens per second)
+5.08.976.133 I slot print_timing: id  1 | task 827 |       total time =    4239.40 ms /   166 tokens
+5.08.976.134 I slot print_timing: id  1 | task 827 |    graphs reused =        875
+5.08.976.435 I slot print_timing: id  1 | task 827 |   graph reallocs =         94    /     0        (same size) / (changed size)
+5.08.976.609 I slot      release: id  1 | task 827 | stop processing: n_tokens = 3708, truncated = 0
+5.09.028.846 I slot       select: id  2 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 189117394335
+5.09.028.943 I slot launch_slot_: id  2 | task 958 | processing task, is_child = 0
+5.09.051.617 I slot       select: id  3 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 189132667147
+5.09.051.707 I slot launch_slot_: id  3 | task 959 | processing task, is_child = 0
+5.13.376.616 I slot print_timing: id  2 | task 958 | prompt processing, n_tokens =   2088, progress = 0.58, t =   4.32 s / 482.85 tokens per second
+5.17.651.932 I slot print_timing: id  2 | task 958 | prompt processing, n_tokens =   3059, progress = 0.86, t =   8.60 s / 355.71 tokens per second
+5.17.657.295 I slot print_timing: id  3 | task 959 | prompt processing, n_tokens =   1117, progress = 0.31, t =   8.60 s / 129.89 tokens per second
+5.21.593.810 I slot print_timing: id  2 | task 958 | prompt processing, n_tokens =   3571, progress = 1.00, t =  12.54 s / 284.73 tokens per second
+5.21.599.436 I slot print_timing: id  3 | task 959 | prompt processing, n_tokens =   2653, progress = 0.74, t =  12.54 s / 211.54 tokens per second
+5.22.606.158 I slot print_timing: id  3 | task 959 | prompt processing, n_tokens =   3062, progress = 0.86, t =  13.55 s / 225.94 tokens per second
+5.23.687.642 I slot print_timing: id  3 | task 959 | prompt processing, n_tokens =   3574, progress = 1.00, t =  14.63 s / 244.21 tokens per second
+5.27.749.643 I slot print_timing: id  2 | task 958 | n_gen =    100, tg =  19.25 t/s, tg_3s =  19.44 t/s
+5.27.823.322 I slot print_timing: id  3 | task 959 | n_gen =    100, tg =  24.65 t/s, tg_3s =  24.90 t/s
+5.28.936.085 I slot print_timing: id  2 | task 958 | prompt eval time =   13553.86 ms /  3575 tokens (    3.79 ms per token,   263.76 tokens per second)
+5.28.936.091 I slot print_timing: id  2 | task 958 |        eval time =    6329.56 ms /   128 tokens (   49.84 ms per token,    20.06 tokens per second)
+5.28.936.092 I slot print_timing: id  2 | task 958 |       total time =   19883.43 ms /  3703 tokens
+5.28.936.093 I slot print_timing: id  2 | task 958 |    graphs reused =        997
+5.28.936.094 I slot print_timing: id  2 | task 958 |   graph reallocs =        107    /     0        (same size) / (changed size)
+5.28.936.388 I slot      release: id  2 | task 958 | stop processing: n_tokens = 3702, truncated = 0
+[DS41-HYBRID-CPU] tok=181 cpu_ms=8.32 cpu_experts=17
+5.29.006.307 I slot print_timing: id  3 | task 959 | prompt eval time =   14754.05 ms /  3578 tokens (    4.12 ms per token,   242.51 tokens per second)
+5.29.006.312 I slot print_timing: id  3 | task 959 |        eval time =    5199.73 ms /   128 tokens (   40.94 ms per token,    24.42 tokens per second)
+5.29.006.313 I slot print_timing: id  3 | task 959 |       total time =   19953.78 ms /  3706 tokens
+5.29.006.315 I slot print_timing: id  3 | task 959 |    graphs reused =        998
+5.29.006.316 I slot print_timing: id  3 | task 959 |   graph reallocs =        107    /     0        (same size) / (changed size)
+5.29.006.654 I slot      release: id  3 | task 959 | stop processing: n_tokens = 3705, truncated = 0
+5.29.089.842 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.323 (> 0.100 thold), f_keep = 0.011
+5.29.111.740 I slot launch_slot_: id  2 | task 1094 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=182 cpu_ms=6.68 cpu_experts=14
+[DS41-HYBRID-CPU] tok=183 cpu_ms=75.06 cpu_experts=152
+[DS41-HYBRID-CPU] tok=184 cpu_ms=1.59 cpu_experts=4
+[DS41-HYBRID-CPU] tok=185 cpu_ms=19.38 cpu_experts=40
+[DS41-HYBRID-CPU] tok=186 cpu_ms=19.57 cpu_experts=38
+[DS41-HYBRID-CPU] tok=187 cpu_ms=2.11 cpu_experts=5
+[DS41-HYBRID-CPU] tok=188 cpu_ms=24.96 cpu_experts=48
+[DS41-HYBRID-CPU] tok=189 cpu_ms=45.24 cpu_experts=86
+[DS41-HYBRID-CPU] tok=190 cpu_ms=20.25 cpu_experts=42
+[DS41-HYBRID-CPU] tok=191 cpu_ms=54.10 cpu_experts=103
+5.32.559.438 I slot print_timing: id  2 | task 1094 | n_gen =    107, tg =  35.16 t/s, tg_3s =  35.49 t/s
+[DS41-HYBRID-CPU] tok=192 cpu_ms=54.33 cpu_experts=107
+5.33.164.698 I slot print_timing: id  2 | task 1094 | prompt eval time =     408.60 ms /    87 tokens (    4.70 ms per token,   212.92 tokens per second)
+5.33.164.705 I slot print_timing: id  2 | task 1094 |        eval time =    3619.95 ms /   128 tokens (   28.50 ms per token,    35.08 tokens per second)
+5.33.164.706 I slot print_timing: id  2 | task 1094 |       total time =    4028.55 ms /   215 tokens
+5.33.164.707 I slot print_timing: id  2 | task 1094 |    graphs reused =       1124
+5.33.164.708 I slot print_timing: id  2 | task 1094 |   graph reallocs =        107    /     0        (same size) / (changed size)
+5.33.164.746 I slot      release: id  2 | task 1094 | stop processing: n_tokens = 254, truncated = 0
+5.33.224.454 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.266 (> 0.100 thold), f_keep = 0.161
+5.33.233.293 I slot launch_slot_: id  2 | task 1224 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=193 cpu_ms=17.15 cpu_experts=33
+[DS41-HYBRID-CPU] tok=194 cpu_ms=13.02 cpu_experts=29
+[DS41-HYBRID-CPU] tok=195 cpu_ms=1.07 cpu_experts=2
+[DS41-HYBRID-CPU] tok=196 cpu_ms=37.28 cpu_experts=80
+[DS41-HYBRID-CPU] tok=197 cpu_ms=1.83 cpu_experts=4
+[DS41-HYBRID-CPU] tok=198 cpu_ms=3.08 cpu_experts=6
+[DS41-HYBRID-CPU] tok=199 cpu_ms=10.42 cpu_experts=20
+[DS41-HYBRID-CPU] tok=200 cpu_ms=12.47 cpu_experts=27
+[DS41-HYBRID-CPU] tok=201 cpu_ms=47.18 cpu_experts=95
+[DS41-HYBRID-CPU] tok=202 cpu_ms=11.85 cpu_experts=26
+[DS41-HYBRID-CPU] tok=203 cpu_ms=3.91 cpu_experts=8
+[DS41-HYBRID-CPU] tok=204 cpu_ms=10.52 cpu_experts=21
+[DS41-HYBRID-CPU] tok=205 cpu_ms=13.58 cpu_experts=27
+[DS41-HYBRID-CPU] tok=206 cpu_ms=73.12 cpu_experts=142
+5.36.744.083 I slot print_timing: id  2 | task 1224 | n_gen =    108, tg =  35.54 t/s, tg_3s =  35.87 t/s
+5.37.330.539 I slot print_timing: id  2 | task 1224 | prompt eval time =     498.91 ms /   114 tokens (    4.38 ms per token,   228.50 tokens per second)
+5.37.330.545 I slot print_timing: id  2 | task 1224 |        eval time =    3597.41 ms /   128 tokens (   28.33 ms per token,    35.30 tokens per second)
+5.37.330.546 I slot print_timing: id  2 | task 1224 |       total time =    4096.32 ms /   242 tokens
+5.37.330.547 I slot print_timing: id  2 | task 1224 |    graphs reused =       1249
+5.37.330.548 I slot print_timing: id  2 | task 1224 |   graph reallocs =        108    /     0        (same size) / (changed size)
+5.37.331.163 I slot      release: id  2 | task 1224 | stop processing: n_tokens = 281, truncated = 0
+5.37.405.255 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.255 (> 0.100 thold), f_keep = 0.146
+5.37.420.101 I slot launch_slot_: id  2 | task 1354 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=207 cpu_ms=85.18 cpu_experts=170
+[DS41-HYBRID-CPU] tok=208 cpu_ms=19.97 cpu_experts=40
+[DS41-HYBRID-CPU] tok=209 cpu_ms=25.47 cpu_experts=50
+[DS41-HYBRID-CPU] tok=210 cpu_ms=9.74 cpu_experts=19
+[DS41-HYBRID-CPU] tok=211 cpu_ms=28.15 cpu_experts=53
+[DS41-HYBRID-CPU] tok=212 cpu_ms=17.82 cpu_experts=32
+[DS41-HYBRID-CPU] tok=213 cpu_ms=5.50 cpu_experts=10
+[DS41-HYBRID-CPU] tok=214 cpu_ms=9.83 cpu_experts=19
+[DS41-HYBRID-CPU] tok=215 cpu_ms=16.73 cpu_experts=32
+[DS41-HYBRID-CPU] tok=216 cpu_ms=32.41 cpu_experts=62
+[DS41-HYBRID-CPU] tok=217 cpu_ms=6.17 cpu_experts=13
+[DS41-HYBRID-CPU] tok=218 cpu_ms=4.61 cpu_experts=9
+[DS41-HYBRID-CPU] tok=219 cpu_ms=6.26 cpu_experts=12
+[DS41-HYBRID-CPU] tok=220 cpu_ms=15.43 cpu_experts=31
+[DS41-HYBRID-CPU] tok=221 cpu_ms=33.88 cpu_experts=68
+[DS41-HYBRID-CPU] tok=222 cpu_ms=9.54 cpu_experts=19
+[DS41-HYBRID-CPU] tok=223 cpu_ms=19.70 cpu_experts=39
+[DS41-HYBRID-CPU] tok=224 cpu_ms=59.92 cpu_experts=108
+[DS41-HYBRID-CPU] tok=225 cpu_ms=15.23 cpu_experts=31
+[DS41-HYBRID-CPU] tok=226 cpu_ms=18.73 cpu_experts=35
+[DS41-HYBRID-CPU] tok=227 cpu_ms=33.36 cpu_experts=67
+[DS41-HYBRID-CPU] tok=228 cpu_ms=6.38 cpu_experts=12
+[DS41-HYBRID-CPU] tok=229 cpu_ms=8.77 cpu_experts=16
+[DS41-HYBRID-CPU] tok=230 cpu_ms=62.67 cpu_experts=120
+[DS41-HYBRID-CPU] tok=231 cpu_ms=17.92 cpu_experts=33
+[DS41-HYBRID-CPU] tok=232 cpu_ms=3.15 cpu_experts=6
+[DS41-HYBRID-CPU] tok=233 cpu_ms=13.80 cpu_experts=27
+[DS41-HYBRID-CPU] tok=234 cpu_ms=4.79 cpu_experts=9
+[DS41-HYBRID-CPU] tok=235 cpu_ms=4.84 cpu_experts=9
+[DS41-HYBRID-CPU] tok=236 cpu_ms=6.51 cpu_experts=7
+[DS41-HYBRID-CPU] tok=237 cpu_ms=14.32 cpu_experts=28
+[DS41-HYBRID-CPU] tok=238 cpu_ms=44.76 cpu_experts=42
+[DS41-HYBRID-CPU] tok=239 cpu_ms=14.74 cpu_experts=27
+[DS41-HYBRID-CPU] tok=240 cpu_ms=8.65 cpu_experts=18
+[DS41-HYBRID-CPU] tok=241 cpu_ms=12.77 cpu_experts=21
+[DS41-HYBRID-CPU] tok=242 cpu_ms=3.40 cpu_experts=7
+[DS41-HYBRID-CPU] tok=243 cpu_ms=8.67 cpu_experts=17
+[DS41-HYBRID-CPU] tok=244 cpu_ms=5.34 cpu_experts=10
+[DS41-HYBRID-CPU] tok=245 cpu_ms=19.19 cpu_experts=36
+[DS41-HYBRID-CPU] tok=246 cpu_ms=9.78 cpu_experts=18
+[DS41-HYBRID-CPU] tok=247 cpu_ms=4.83 cpu_experts=10
+[DS41-HYBRID-CPU] tok=248 cpu_ms=7.88 cpu_experts=17
+5.40.994.962 I slot print_timing: id  2 | task 1354 | n_gen =    100, tg =  30.86 t/s, tg_3s =  31.18 t/s
+[DS41-HYBRID-CPU] tok=249 cpu_ms=19.58 cpu_experts=38
+[DS41-HYBRID-CPU] tok=250 cpu_ms=7.49 cpu_experts=14
+[DS41-HYBRID-CPU] tok=251 cpu_ms=13.77 cpu_experts=26
+[DS41-HYBRID-CPU] tok=252 cpu_ms=10.51 cpu_experts=21
+[DS41-HYBRID-CPU] tok=253 cpu_ms=11.45 cpu_experts=21
+[DS41-HYBRID-CPU] tok=254 cpu_ms=13.75 cpu_experts=28
+[DS41-HYBRID-CPU] tok=255 cpu_ms=9.95 cpu_experts=18
+[DS41-HYBRID-CPU] tok=256 cpu_ms=8.41 cpu_experts=17
+[DS41-HYBRID-CPU] tok=257 cpu_ms=8.02 cpu_experts=17
+[DS41-HYBRID-CPU] tok=258 cpu_ms=14.90 cpu_experts=30
+[DS41-HYBRID-CPU] tok=259 cpu_ms=14.84 cpu_experts=30
+[DS41-HYBRID-CPU] tok=260 cpu_ms=3.84 cpu_experts=7
+[DS41-HYBRID-CPU] tok=261 cpu_ms=20.46 cpu_experts=39
+[DS41-HYBRID-CPU] tok=262 cpu_ms=7.01 cpu_experts=13
+[DS41-HYBRID-CPU] tok=263 cpu_ms=18.36 cpu_experts=33
+[DS41-HYBRID-CPU] tok=264 cpu_ms=12.91 cpu_experts=25
+[DS41-HYBRID-CPU] tok=265 cpu_ms=7.14 cpu_experts=14
+5.41.918.991 I slot print_timing: id  2 | task 1354 | prompt eval time =     366.19 ms /    38 tokens (    9.64 ms per token,   103.77 tokens per second)
+5.41.918.996 I slot print_timing: id  2 | task 1354 |        eval time =    4131.67 ms /   128 tokens (   32.53 ms per token,    30.74 tokens per second)
+5.41.918.997 I slot print_timing: id  2 | task 1354 |       total time =    4497.86 ms /   166 tokens
+5.41.918.998 I slot print_timing: id  2 | task 1354 |    graphs reused =       1374
+5.41.918.999 I slot print_timing: id  2 | task 1354 |   graph reallocs =        111    /     0        (same size) / (changed size)
+5.41.919.036 I slot      release: id  2 | task 1354 | stop processing: n_tokens = 288, truncated = 0
+5.41.964.407 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.259 (> 0.100 thold), f_keep = 0.142
+5.41.973.402 I slot launch_slot_: id  2 | task 1485 | processing task, is_child = 0
+5.41.974.554 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 189143551334
+5.41.974.592 I slot launch_slot_: id  0 | task 1486 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=266 cpu_ms=17.79 cpu_experts=32
+[DS41-HYBRID-CPU] tok=267 cpu_ms=4.17 cpu_experts=8
+[DS41-HYBRID-CPU] tok=268 cpu_ms=26.17 cpu_experts=53
+[DS41-HYBRID-CPU] tok=269 cpu_ms=1.30 cpu_experts=3
+[DS41-HYBRID-CPU] tok=270 cpu_ms=1.13 cpu_experts=2
+[DS41-HYBRID-CPU] tok=271 cpu_ms=0.67 cpu_experts=2
+[DS41-HYBRID-CPU] tok=272 cpu_ms=69.71 cpu_experts=141
+[DS41-HYBRID-CPU] tok=273 cpu_ms=2.81 cpu_experts=6
+[DS41-HYBRID-CPU] tok=274 cpu_ms=3.35 cpu_experts=7
+[DS41-HYBRID-CPU] tok=275 cpu_ms=3.15 cpu_experts=7
+[DS41-HYBRID-CPU] tok=276 cpu_ms=22.93 cpu_experts=46
+[DS41-HYBRID-CPU] tok=277 cpu_ms=0.87 cpu_experts=2
+[DS41-HYBRID-CPU] tok=278 cpu_ms=25.05 cpu_experts=49
+[DS41-HYBRID-CPU] tok=279 cpu_ms=137.86 cpu_experts=267
+[DS41-HYBRID-CPU] tok=280 cpu_ms=23.37 cpu_experts=43
+[DS41-HYBRID-CPU] tok=281 cpu_ms=8.13 cpu_experts=14
+[DS41-HYBRID-CPU] tok=282 cpu_ms=58.31 cpu_experts=115
+5.49.697.369 I slot print_timing: id  2 | task 1485 | n_gen =    100, tg =  15.25 t/s, tg_3s =  15.41 t/s
+5.49.764.105 I slot print_timing: id  0 | task 1486 | n_gen =    100, tg =  15.33 t/s, tg_3s =  15.48 t/s
+[DS41-HYBRID-CPU] tok=283 cpu_ms=90.74 cpu_experts=178
+[DS41-HYBRID-CPU] tok=284 cpu_ms=10.46 cpu_experts=19
+[DS41-HYBRID-CPU] tok=285 cpu_ms=26.40 cpu_experts=52
+[DS41-HYBRID-CPU] tok=286 cpu_ms=10.00 cpu_experts=19
+[DS41-HYBRID-CPU] tok=287 cpu_ms=24.48 cpu_experts=47
+[DS41-HYBRID-CPU] tok=288 cpu_ms=31.95 cpu_experts=58
+[DS41-HYBRID-CPU] tok=289 cpu_ms=8.99 cpu_experts=18
+5.51.622.995 I slot print_timing: id  2 | task 1485 | prompt eval time =    1231.74 ms /   118 tokens (   10.44 ms per token,    95.80 tokens per second)
+5.51.623.001 I slot print_timing: id  2 | task 1485 |        eval time =    8415.60 ms /   128 tokens (   66.26 ms per token,    15.09 tokens per second)
+5.51.623.002 I slot print_timing: id  2 | task 1485 |       total time =    9647.34 ms /   246 tokens
+5.51.623.004 I slot print_timing: id  2 | task 1485 |    graphs reused =       1374
+5.51.623.004 I slot print_timing: id  2 | task 1485 |   graph reallocs =        113    /     0        (same size) / (changed size)
+5.51.623.171 I slot      release: id  2 | task 1485 | stop processing: n_tokens = 285, truncated = 0
+5.51.657.302 I slot print_timing: id  0 | task 1486 | prompt eval time =    1329.23 ms /   155 tokens (    8.58 ms per token,   116.61 tokens per second)
+5.51.657.307 I slot print_timing: id  0 | task 1486 |        eval time =    8352.89 ms /   128 tokens (   65.77 ms per token,    15.20 tokens per second)
+5.51.657.308 I slot print_timing: id  0 | task 1486 |       total time =    9682.12 ms /   283 tokens
+5.51.657.309 I slot print_timing: id  0 | task 1486 |    graphs reused =       1374
+5.51.657.310 I slot print_timing: id  0 | task 1486 |   graph reallocs =        113    /     0        (same size) / (changed size)
+5.51.657.346 I slot      release: id  0 | task 1486 | stop processing: n_tokens = 282, truncated = 0
+5.51.681.744 W Wrong type supplied for parameter 'reasoning_effort', using default value: [json.exception.type_error.302] type must be string, but is number
+5.51.718.845 I slot       select: id  1 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 189147851712
+5.51.718.959 I slot launch_slot_: id  1 | task 1617 | processing task, is_child = 0
+5.55.772.991 I slot print_timing: id  1 | task 1617 | prompt processing, n_tokens =   2088, progress = 0.59, t =   4.03 s / 517.57 tokens per second
+5.57.593.657 I slot print_timing: id  1 | task 1617 | prompt processing, n_tokens =   3022, progress = 0.85, t =   5.86 s / 516.12 tokens per second
+5.58.600.103 I slot print_timing: id  1 | task 1617 | prompt processing, n_tokens =   3534, progress = 1.00, t =   6.86 s / 515.03 tokens per second
+[DS41-HYBRID-CPU] tok=290 cpu_ms=14.49 cpu_experts=27
+[DS41-HYBRID-CPU] tok=291 cpu_ms=13.21 cpu_experts=31
+[DS41-HYBRID-CPU] tok=292 cpu_ms=3.86 cpu_experts=8
+[DS41-HYBRID-CPU] tok=293 cpu_ms=21.34 cpu_experts=46
+[DS41-HYBRID-CPU] tok=294 cpu_ms=6.53 cpu_experts=10
+[DS41-HYBRID-CPU] tok=295 cpu_ms=2.28 cpu_experts=5
+[DS41-HYBRID-CPU] tok=296 cpu_ms=1.74 cpu_experts=4
+[DS41-HYBRID-CPU] tok=297 cpu_ms=6.58 cpu_experts=14
+[DS41-HYBRID-CPU] tok=298 cpu_ms=10.44 cpu_experts=22
+[DS41-HYBRID-CPU] tok=299 cpu_ms=1.97 cpu_experts=4
+[DS41-HYBRID-CPU] tok=300 cpu_ms=2.73 cpu_experts=5
+[DS41-HYBRID-CPU] tok=301 cpu_ms=6.90 cpu_experts=13
+[DS41-HYBRID-CPU] tok=302 cpu_ms=1.89 cpu_experts=3
+[DS41-HYBRID-CPU] tok=303 cpu_ms=3.30 cpu_experts=7
+[DS41-HYBRID-CPU] tok=304 cpu_ms=0.80 cpu_experts=2
+[DS41-HYBRID-CPU] tok=305 cpu_ms=3.69 cpu_experts=8
+[DS41-HYBRID-CPU] tok=306 cpu_ms=2.65 cpu_experts=5
+[DS41-HYBRID-CPU] tok=307 cpu_ms=7.75 cpu_experts=17
+[DS41-HYBRID-CPU] tok=308 cpu_ms=13.89 cpu_experts=27
+[DS41-HYBRID-CPU] tok=309 cpu_ms=18.86 cpu_experts=38
+[DS41-HYBRID-CPU] tok=310 cpu_ms=1.69 cpu_experts=4
+[DS41-HYBRID-CPU] tok=311 cpu_ms=1.98 cpu_experts=5
+[DS41-HYBRID-CPU] tok=312 cpu_ms=2.92 cpu_experts=6
+[DS41-HYBRID-CPU] tok=313 cpu_ms=32.85 cpu_experts=70
+[DS41-HYBRID-CPU] tok=314 cpu_ms=14.85 cpu_experts=30
+[DS41-HYBRID-CPU] tok=315 cpu_ms=2.64 cpu_experts=5
+[DS41-HYBRID-CPU] tok=316 cpu_ms=4.27 cpu_experts=9
+[DS41-HYBRID-CPU] tok=317 cpu_ms=4.55 cpu_experts=10
+[DS41-HYBRID-CPU] tok=318 cpu_ms=40.39 cpu_experts=85
+[DS41-HYBRID-CPU] tok=319 cpu_ms=12.71 cpu_experts=25
+6.01.666.829 I slot print_timing: id  1 | task 1617 | n_gen =    105, tg =  34.63 t/s, tg_3s =  34.96 t/s
+[DS41-HYBRID-CPU] tok=320 cpu_ms=9.16 cpu_experts=20
+[DS41-HYBRID-CPU] tok=321 cpu_ms=18.13 cpu_experts=39
+[DS41-HYBRID-CPU] tok=322 cpu_ms=11.74 cpu_experts=25
+[DS41-HYBRID-CPU] tok=323 cpu_ms=8.06 cpu_experts=17
+6.02.323.993 I slot print_timing: id  1 | task 1617 | prompt eval time =    6925.22 ms /  3538 tokens (    1.96 ms per token,   510.89 tokens per second)
+6.02.323.998 I slot print_timing: id  1 | task 1617 |        eval time =    3660.39 ms /   128 tokens (   28.82 ms per token,    34.70 tokens per second)
+6.02.323.999 I slot print_timing: id  1 | task 1617 |       total time =   10585.61 ms /  3666 tokens
+6.02.324.000 I slot print_timing: id  1 | task 1617 |    graphs reused =       1498
+6.02.324.002 I slot print_timing: id  1 | task 1617 |   graph reallocs =        122    /     0        (same size) / (changed size)
+6.02.325.675 I slot      release: id  1 | task 1617 | stop processing: n_tokens = 3665, truncated = 0
+6.02.389.867 W Wrong type supplied for parameter 'reasoning_effort', using default value: [json.exception.type_error.302] type must be string, but is number
+6.02.404.310 I slot       select: id  3 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 189167881751
+6.02.404.388 I slot launch_slot_: id  3 | task 1750 | processing task, is_child = 0
+6.06.396.379 I slot print_timing: id  3 | task 1750 | prompt processing, n_tokens =   2088, progress = 0.59, t =   3.97 s / 526.10 tokens per second
+6.08.177.970 I slot print_timing: id  3 | task 1750 | prompt processing, n_tokens =   3051, progress = 0.86, t =   5.75 s / 530.57 tokens per second
+6.09.177.986 I slot print_timing: id  3 | task 1750 | prompt processing, n_tokens =   3563, progress = 1.00, t =   6.75 s / 527.82 tokens per second
+[DS41-HYBRID-CPU] tok=324 cpu_ms=6.04 cpu_experts=13
+[DS41-HYBRID-CPU] tok=325 cpu_ms=8.69 cpu_experts=20
+[DS41-HYBRID-CPU] tok=326 cpu_ms=5.54 cpu_experts=13
+[DS41-HYBRID-CPU] tok=327 cpu_ms=4.95 cpu_experts=10
+[DS41-HYBRID-CPU] tok=328 cpu_ms=4.68 cpu_experts=10
+[DS41-HYBRID-CPU] tok=329 cpu_ms=1.26 cpu_experts=2
+[DS41-HYBRID-CPU] tok=330 cpu_ms=2.04 cpu_experts=4
+[DS41-HYBRID-CPU] tok=331 cpu_ms=3.19 cpu_experts=7
+[DS41-HYBRID-CPU] tok=332 cpu_ms=9.26 cpu_experts=20
+[DS41-HYBRID-CPU] tok=333 cpu_ms=0.47 cpu_experts=1
+[DS41-HYBRID-CPU] tok=334 cpu_ms=1.65 cpu_experts=4
+[DS41-HYBRID-CPU] tok=335 cpu_ms=3.19 cpu_experts=7
+[DS41-HYBRID-CPU] tok=336 cpu_ms=23.68 cpu_experts=49
+[DS41-HYBRID-CPU] tok=337 cpu_ms=3.67 cpu_experts=7
+[DS41-HYBRID-CPU] tok=338 cpu_ms=13.14 cpu_experts=27
+[DS41-HYBRID-CPU] tok=339 cpu_ms=1.72 cpu_experts=4
+[DS41-HYBRID-CPU] tok=340 cpu_ms=27.55 cpu_experts=53
+[DS41-HYBRID-CPU] tok=341 cpu_ms=1.85 cpu_experts=4
+[DS41-HYBRID-CPU] tok=342 cpu_ms=2.74 cpu_experts=6
+[DS41-HYBRID-CPU] tok=343 cpu_ms=2.11 cpu_experts=5
+[DS41-HYBRID-CPU] tok=344 cpu_ms=4.83 cpu_experts=8
+[DS41-HYBRID-CPU] tok=345 cpu_ms=5.41 cpu_experts=12
+[DS41-HYBRID-CPU] tok=346 cpu_ms=4.89 cpu_experts=11
+[DS41-HYBRID-CPU] tok=347 cpu_ms=1.36 cpu_experts=3
+[DS41-HYBRID-CPU] tok=348 cpu_ms=5.53 cpu_experts=12
+[DS41-HYBRID-CPU] tok=349 cpu_ms=7.26 cpu_experts=16
+[DS41-HYBRID-CPU] tok=350 cpu_ms=18.42 cpu_experts=37
+[DS41-HYBRID-CPU] tok=351 cpu_ms=18.04 cpu_experts=36
+[DS41-HYBRID-CPU] tok=352 cpu_ms=2.75 cpu_experts=6
+[DS41-HYBRID-CPU] tok=353 cpu_ms=5.42 cpu_experts=12
+[DS41-HYBRID-CPU] tok=354 cpu_ms=4.94 cpu_experts=10
+[DS41-HYBRID-CPU] tok=355 cpu_ms=7.86 cpu_experts=17
+[DS41-HYBRID-CPU] tok=356 cpu_ms=7.77 cpu_experts=16
+[DS41-HYBRID-CPU] tok=357 cpu_ms=11.46 cpu_experts=24
+[DS41-HYBRID-CPU] tok=358 cpu_ms=8.26 cpu_experts=17
+[DS41-HYBRID-CPU] tok=359 cpu_ms=11.48 cpu_experts=24
+[DS41-HYBRID-CPU] tok=360 cpu_ms=3.41 cpu_experts=8
+[DS41-HYBRID-CPU] tok=361 cpu_ms=3.56 cpu_experts=8
+[DS41-HYBRID-CPU] tok=362 cpu_ms=34.48 cpu_experts=20
+[DS41-HYBRID-CPU] tok=363 cpu_ms=10.02 cpu_experts=22
+6.12.268.727 I slot print_timing: id  3 | task 1750 | n_gen =    106, tg =  34.72 t/s, tg_3s =  35.05 t/s
+[DS41-HYBRID-CPU] tok=364 cpu_ms=15.08 cpu_experts=29
+[DS41-HYBRID-CPU] tok=365 cpu_ms=10.99 cpu_experts=23
+[DS41-HYBRID-CPU] tok=366 cpu_ms=13.68 cpu_experts=27
+[DS41-HYBRID-CPU] tok=367 cpu_ms=6.19 cpu_experts=13
+6.12.883.594 I slot print_timing: id  3 | task 1750 | prompt eval time =    6816.68 ms /  3567 tokens (    1.91 ms per token,   523.28 tokens per second)
+6.12.883.605 I slot print_timing: id  3 | task 1750 |        eval time =    3639.41 ms /   128 tokens (   28.66 ms per token,    34.90 tokens per second)
+6.12.883.606 I slot print_timing: id  3 | task 1750 |       total time =   10456.09 ms /  3695 tokens
+6.12.883.607 I slot print_timing: id  3 | task 1750 |    graphs reused =       1622
+6.12.883.608 I slot print_timing: id  3 | task 1750 |   graph reallocs =        131    /     0        (same size) / (changed size)
+6.12.883.904 I slot      release: id  3 | task 1750 | stop processing: n_tokens = 3694, truncated = 0
+6.12.980.200 W Wrong type supplied for parameter 'reasoning_effort', using default value: [json.exception.type_error.302] type must be string, but is number
+6.12.994.584 I slot       select: id  2 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 189190498267
+6.13.007.361 I slot launch_slot_: id  2 | task 1883 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=368 cpu_ms=14.85 cpu_experts=31
+[DS41-HYBRID-CPU] tok=369 cpu_ms=14.84 cpu_experts=34
+[DS41-HYBRID-CPU] tok=370 cpu_ms=4.51 cpu_experts=8
+[DS41-HYBRID-CPU] tok=371 cpu_ms=2.54 cpu_experts=5
+[DS41-HYBRID-CPU] tok=372 cpu_ms=3.66 cpu_experts=8
+[DS41-HYBRID-CPU] tok=373 cpu_ms=3.19 cpu_experts=6
+[DS41-HYBRID-CPU] tok=374 cpu_ms=3.08 cpu_experts=6
+[DS41-HYBRID-CPU] tok=375 cpu_ms=2.59 cpu_experts=5
+[DS41-HYBRID-CPU] tok=376 cpu_ms=4.38 cpu_experts=9
+[DS41-HYBRID-CPU] tok=377 cpu_ms=12.81 cpu_experts=26
+[DS41-HYBRID-CPU] tok=378 cpu_ms=27.24 cpu_experts=55
+[DS41-HYBRID-CPU] tok=379 cpu_ms=9.01 cpu_experts=18
+[DS41-HYBRID-CPU] tok=380 cpu_ms=5.73 cpu_experts=12
+[DS41-HYBRID-CPU] tok=381 cpu_ms=37.47 cpu_experts=78
+[DS41-HYBRID-CPU] tok=382 cpu_ms=30.04 cpu_experts=59
+[DS41-HYBRID-CPU] tok=383 cpu_ms=17.13 cpu_experts=33
+[DS41-HYBRID-CPU] tok=384 cpu_ms=16.45 cpu_experts=33
+[DS41-HYBRID-CPU] tok=385 cpu_ms=4.25 cpu_experts=9
+[DS41-HYBRID-CPU] tok=386 cpu_ms=20.71 cpu_experts=44
+[DS41-HYBRID-CPU] tok=387 cpu_ms=8.45 cpu_experts=18
+[DS41-HYBRID-CPU] tok=388 cpu_ms=39.05 cpu_experts=78
+[DS41-HYBRID-CPU] tok=389 cpu_ms=28.02 cpu_experts=53
+[DS41-HYBRID-CPU] tok=390 cpu_ms=6.14 cpu_experts=9
+6.16.437.565 I slot print_timing: id  2 | task 1883 | n_gen =    104, tg =  34.10 t/s, tg_3s =  34.43 t/s
+[DS41-HYBRID-CPU] tok=391 cpu_ms=3.39 cpu_experts=7
+[DS41-HYBRID-CPU] tok=392 cpu_ms=24.44 cpu_experts=49
+[DS41-HYBRID-CPU] tok=393 cpu_ms=3.84 cpu_experts=8
+[DS41-HYBRID-CPU] tok=394 cpu_ms=4.97 cpu_experts=10
+[DS41-HYBRID-CPU] tok=395 cpu_ms=2.97 cpu_experts=6
+[DS41-HYBRID-CPU] tok=396 cpu_ms=19.44 cpu_experts=42
+[DS41-HYBRID-CPU] tok=397 cpu_ms=7.05 cpu_experts=13
+[DS41-HYBRID-CPU] tok=398 cpu_ms=4.43 cpu_experts=8
+[DS41-HYBRID-CPU] tok=399 cpu_ms=7.85 cpu_experts=16
+[DS41-HYBRID-CPU] tok=400 cpu_ms=7.37 cpu_experts=15
+6.17.154.166 I slot print_timing: id  2 | task 1883 | prompt eval time =     388.25 ms /    39 tokens (    9.96 ms per token,   100.45 tokens per second)
+6.17.154.171 I slot print_timing: id  2 | task 1883 |        eval time =    3736.80 ms /   128 tokens (   29.42 ms per token,    33.99 tokens per second)
+6.17.154.172 I slot print_timing: id  2 | task 1883 |       total time =    4125.04 ms /   167 tokens
+6.17.154.174 I slot print_timing: id  2 | task 1883 |    graphs reused =       1745
+6.17.154.175 I slot print_timing: id  2 | task 1883 |   graph reallocs =        136    /     0        (same size) / (changed size)
+6.17.154.337 I slot      release: id  2 | task 1883 | stop processing: n_tokens = 3700, truncated = 0
+6.17.181.374 W Wrong type supplied for parameter 'reasoning_effort', using default value: [json.exception.type_error.302] type must be string, but is number
+6.17.181.491 W Wrong type supplied for parameter 'reasoning_effort', using default value: [json.exception.type_error.302] type must be string, but is number
+6.17.193.733 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 189190532441
+6.17.193.808 I slot launch_slot_: id  0 | task 2014 | processing task, is_child = 0
+6.17.216.674 I slot       select: id  1 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 189201200771
+6.17.216.770 I slot launch_slot_: id  1 | task 2015 | processing task, is_child = 0
+6.21.367.692 I slot print_timing: id  0 | task 2014 | prompt processing, n_tokens =   2088, progress = 0.59, t =   4.15 s / 503.09 tokens per second
+6.25.563.124 I slot print_timing: id  0 | task 2014 | prompt processing, n_tokens =   3052, progress = 0.86, t =   8.35 s / 365.69 tokens per second
+6.25.568.352 I slot print_timing: id  1 | task 2015 | prompt processing, n_tokens =   1124, progress = 0.32, t =   8.35 s / 134.68 tokens per second
+6.29.291.946 I slot print_timing: id  0 | task 2014 | prompt processing, n_tokens =   3564, progress = 1.00, t =  12.07 s / 295.17 tokens per second
+6.29.297.922 I slot print_timing: id  1 | task 2015 | prompt processing, n_tokens =   2660, progress = 0.75, t =  12.07 s / 220.30 tokens per second
+6.30.236.138 I slot print_timing: id  1 | task 2015 | prompt processing, n_tokens =   3049, progress = 0.86, t =  13.02 s / 234.21 tokens per second
+6.31.278.482 I slot print_timing: id  1 | task 2015 | prompt processing, n_tokens =   3561, progress = 1.00, t =  14.06 s / 253.28 tokens per second
+6.35.039.473 I slot print_timing: id  0 | task 2014 | n_gen =    100, tg =  20.61 t/s, tg_3s =  20.82 t/s
+6.35.114.710 I slot print_timing: id  1 | task 2015 | n_gen =    100, tg =  26.53 t/s, tg_3s =  26.80 t/s
+6.36.092.899 I slot print_timing: id  0 | task 2014 | prompt eval time =   13018.77 ms /  3568 tokens (    3.65 ms per token,   274.07 tokens per second)
+6.36.092.915 I slot print_timing: id  0 | task 2014 |        eval time =    5856.78 ms /   128 tokens (   46.12 ms per token,    21.68 tokens per second)
+6.36.092.916 I slot print_timing: id  0 | task 2014 |       total time =   18875.55 ms /  3696 tokens
+6.36.092.917 I slot print_timing: id  0 | task 2014 |    graphs reused =       1867
+6.36.092.918 I slot print_timing: id  0 | task 2014 |   graph reallocs =        149    /     0        (same size) / (changed size)
+6.36.093.081 I slot      release: id  0 | task 2014 | stop processing: n_tokens = 3695, truncated = 0
+6.36.158.079 I slot print_timing: id  1 | task 2015 | prompt eval time =   14165.86 ms /  3565 tokens (    3.97 ms per token,   251.66 tokens per second)
+6.36.158.084 I slot print_timing: id  1 | task 2015 |        eval time =    4774.60 ms /   128 tokens (   37.60 ms per token,    26.60 tokens per second)
+6.36.158.085 I slot print_timing: id  1 | task 2015 |       total time =   18940.46 ms /  3693 tokens
+6.36.158.086 I slot print_timing: id  1 | task 2015 |    graphs reused =       1868
+6.36.158.087 I slot print_timing: id  1 | task 2015 |   graph reallocs =        149    /     0        (same size) / (changed size)
+6.36.158.361 I slot      release: id  1 | task 2015 | stop processing: n_tokens = 3692, truncated = 0
+6.36.228.300 W Wrong type supplied for parameter 'reasoning_effort', using default value: [json.exception.type_error.302] type must be string, but is number
+6.36.232.183 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.311 (> 0.100 thold), f_keep = 0.011
+6.36.254.160 I slot launch_slot_: id  0 | task 2150 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=401 cpu_ms=8.38 cpu_experts=17
+[DS41-HYBRID-CPU] tok=402 cpu_ms=16.66 cpu_experts=37
+[DS41-HYBRID-CPU] tok=403 cpu_ms=15.06 cpu_experts=32
+[DS41-HYBRID-CPU] tok=404 cpu_ms=2.60 cpu_experts=5
+[DS41-HYBRID-CPU] tok=405 cpu_ms=1.26 cpu_experts=3
+[DS41-HYBRID-CPU] tok=406 cpu_ms=7.11 cpu_experts=14
+[DS41-HYBRID-CPU] tok=407 cpu_ms=4.28 cpu_experts=9
+[DS41-HYBRID-CPU] tok=408 cpu_ms=26.89 cpu_experts=56
+[DS41-HYBRID-CPU] tok=409 cpu_ms=8.81 cpu_experts=18
+[DS41-HYBRID-CPU] tok=410 cpu_ms=6.85 cpu_experts=14
+[DS41-HYBRID-CPU] tok=411 cpu_ms=20.01 cpu_experts=41
+[DS41-HYBRID-CPU] tok=412 cpu_ms=3.37 cpu_experts=7
+[DS41-HYBRID-CPU] tok=413 cpu_ms=11.99 cpu_experts=25
+[DS41-HYBRID-CPU] tok=414 cpu_ms=3.70 cpu_experts=8
+[DS41-HYBRID-CPU] tok=415 cpu_ms=35.12 cpu_experts=70
+[DS41-HYBRID-CPU] tok=416 cpu_ms=6.53 cpu_experts=14
+[DS41-HYBRID-CPU] tok=417 cpu_ms=1.61 cpu_experts=3
+[DS41-HYBRID-CPU] tok=418 cpu_ms=8.70 cpu_experts=18
+[DS41-HYBRID-CPU] tok=419 cpu_ms=12.75 cpu_experts=27
+[DS41-HYBRID-CPU] tok=420 cpu_ms=25.91 cpu_experts=49
+6.39.710.273 I slot print_timing: id  0 | task 2150 | n_gen =    110, tg =  36.22 t/s, tg_3s =  36.55 t/s
+[DS41-HYBRID-CPU] tok=421 cpu_ms=21.02 cpu_experts=43
+[DS41-HYBRID-CPU] tok=422 cpu_ms=10.35 cpu_experts=21
+[DS41-HYBRID-CPU] tok=423 cpu_ms=3.61 cpu_experts=8
+[DS41-HYBRID-CPU] tok=424 cpu_ms=3.80 cpu_experts=7
+6.40.215.230 I slot print_timing: id  0 | task 2150 | prompt eval time =     421.73 ms /    92 tokens (    4.58 ms per token,   218.15 tokens per second)
+6.40.215.236 I slot print_timing: id  0 | task 2150 |        eval time =    3514.60 ms /   128 tokens (   27.67 ms per token,    36.13 tokens per second)
+6.40.215.237 I slot print_timing: id  0 | task 2150 |       total time =    3936.33 ms /   220 tokens
+6.40.215.239 I slot print_timing: id  0 | task 2150 |    graphs reused =       1993
+6.40.215.240 I slot print_timing: id  0 | task 2150 |   graph reallocs =        150    /     0        (same size) / (changed size)
+6.40.215.273 I slot      release: id  0 | task 2150 | stop processing: n_tokens = 259, truncated = 0
+6.40.247.678 W Wrong type supplied for parameter 'reasoning_effort', using default value: [json.exception.type_error.302] type must be string, but is number
+6.40.252.699 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.253 (> 0.100 thold), f_keep = 0.158
+6.40.262.022 I slot launch_slot_: id  0 | task 2280 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=425 cpu_ms=17.10 cpu_experts=35
+[DS41-HYBRID-CPU] tok=426 cpu_ms=19.09 cpu_experts=40
+[DS41-HYBRID-CPU] tok=427 cpu_ms=17.40 cpu_experts=36
+[DS41-HYBRID-CPU] tok=428 cpu_ms=3.68 cpu_experts=6
+[DS41-HYBRID-CPU] tok=429 cpu_ms=1.15 cpu_experts=3
+[DS41-HYBRID-CPU] tok=430 cpu_ms=6.22 cpu_experts=12
+[DS41-HYBRID-CPU] tok=431 cpu_ms=4.25 cpu_experts=9
+[DS41-HYBRID-CPU] tok=432 cpu_ms=29.32 cpu_experts=60
+[DS41-HYBRID-CPU] tok=433 cpu_ms=9.27 cpu_experts=19
+[DS41-HYBRID-CPU] tok=434 cpu_ms=6.65 cpu_experts=14
+[DS41-HYBRID-CPU] tok=435 cpu_ms=20.57 cpu_experts=41
+[DS41-HYBRID-CPU] tok=436 cpu_ms=3.40 cpu_experts=7
+[DS41-HYBRID-CPU] tok=437 cpu_ms=11.77 cpu_experts=24
+[DS41-HYBRID-CPU] tok=438 cpu_ms=3.87 cpu_experts=8
+[DS41-HYBRID-CPU] tok=439 cpu_ms=32.37 cpu_experts=66
+[DS41-HYBRID-CPU] tok=440 cpu_ms=6.92 cpu_experts=14
+[DS41-HYBRID-CPU] tok=441 cpu_ms=1.53 cpu_experts=3
+[DS41-HYBRID-CPU] tok=442 cpu_ms=5.28 cpu_experts=10
+[DS41-HYBRID-CPU] tok=443 cpu_ms=15.89 cpu_experts=33
+[DS41-HYBRID-CPU] tok=444 cpu_ms=26.85 cpu_experts=54
+[DS41-HYBRID-CPU] tok=445 cpu_ms=20.14 cpu_experts=42
+6.43.853.164 I slot print_timing: id  0 | task 2280 | n_gen =    110, tg =  36.03 t/s, tg_3s =  36.36 t/s
+[DS41-HYBRID-CPU] tok=446 cpu_ms=6.12 cpu_experts=13
+[DS41-HYBRID-CPU] tok=447 cpu_ms=4.76 cpu_experts=10
+6.44.359.842 I slot print_timing: id  0 | task 2280 | prompt eval time =     564.56 ms /   122 tokens (    4.63 ms per token,   216.10 tokens per second)
+6.44.359.937 I slot print_timing: id  0 | task 2280 |        eval time =    3532.32 ms /   128 tokens (   27.81 ms per token,    35.95 tokens per second)
+6.44.359.942 I slot print_timing: id  0 | task 2280 |       total time =    4096.88 ms /   250 tokens
+6.44.359.943 I slot print_timing: id  0 | task 2280 |    graphs reused =       2118
+6.44.359.944 I slot print_timing: id  0 | task 2280 |   graph reallocs =        151    /     0        (same size) / (changed size)
+6.44.360.155 I slot      release: id  0 | task 2280 | stop processing: n_tokens = 289, truncated = 0
+6.44.455.840 W Wrong type supplied for parameter 'reasoning_effort', using default value: [json.exception.type_error.302] type must be string, but is number
+6.44.460.653 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.246 (> 0.100 thold), f_keep = 0.142
+6.44.475.747 I slot launch_slot_: id  0 | task 2410 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=448 cpu_ms=20.06 cpu_experts=41
+[DS41-HYBRID-CPU] tok=449 cpu_ms=17.69 cpu_experts=39
+[DS41-HYBRID-CPU] tok=450 cpu_ms=4.62 cpu_experts=9
+[DS41-HYBRID-CPU] tok=451 cpu_ms=4.43 cpu_experts=10
+[DS41-HYBRID-CPU] tok=452 cpu_ms=3.96 cpu_experts=8
+[DS41-HYBRID-CPU] tok=453 cpu_ms=4.88 cpu_experts=10
+[DS41-HYBRID-CPU] tok=454 cpu_ms=1.96 cpu_experts=4
+[DS41-HYBRID-CPU] tok=455 cpu_ms=3.34 cpu_experts=7
+[DS41-HYBRID-CPU] tok=456 cpu_ms=2.62 cpu_experts=6
+[DS41-HYBRID-CPU] tok=457 cpu_ms=17.51 cpu_experts=36
+[DS41-HYBRID-CPU] tok=458 cpu_ms=5.02 cpu_experts=10
+[DS41-HYBRID-CPU] tok=459 cpu_ms=16.00 cpu_experts=34
+[DS41-HYBRID-CPU] tok=460 cpu_ms=11.99 cpu_experts=24
+[DS41-HYBRID-CPU] tok=461 cpu_ms=11.14 cpu_experts=21
+[DS41-HYBRID-CPU] tok=462 cpu_ms=6.27 cpu_experts=13
+[DS41-HYBRID-CPU] tok=463 cpu_ms=6.92 cpu_experts=14
+[DS41-HYBRID-CPU] tok=464 cpu_ms=9.74 cpu_experts=21
+[DS41-HYBRID-CPU] tok=465 cpu_ms=14.51 cpu_experts=29
+[DS41-HYBRID-CPU] tok=466 cpu_ms=2.43 cpu_experts=5
+[DS41-HYBRID-CPU] tok=467 cpu_ms=17.90 cpu_experts=37
+[DS41-HYBRID-CPU] tok=468 cpu_ms=5.20 cpu_experts=8
+[DS41-HYBRID-CPU] tok=469 cpu_ms=19.79 cpu_experts=42
+[DS41-HYBRID-CPU] tok=470 cpu_ms=7.68 cpu_experts=15
+[DS41-HYBRID-CPU] tok=471 cpu_ms=4.90 cpu_experts=11
+[DS41-HYBRID-CPU] tok=472 cpu_ms=5.87 cpu_experts=12
+[DS41-HYBRID-CPU] tok=473 cpu_ms=8.28 cpu_experts=14
+[DS41-HYBRID-CPU] tok=474 cpu_ms=5.10 cpu_experts=11
+[DS41-HYBRID-CPU] tok=475 cpu_ms=1.66 cpu_experts=3
+[DS41-HYBRID-CPU] tok=476 cpu_ms=5.55 cpu_experts=13
+[DS41-HYBRID-CPU] tok=477 cpu_ms=5.32 cpu_experts=10
+[DS41-HYBRID-CPU] tok=478 cpu_ms=5.32 cpu_experts=11
+[DS41-HYBRID-CPU] tok=479 cpu_ms=3.43 cpu_experts=7
+[DS41-HYBRID-CPU] tok=480 cpu_ms=3.78 cpu_experts=8
+[DS41-HYBRID-CPU] tok=481 cpu_ms=23.22 cpu_experts=46
+[DS41-HYBRID-CPU] tok=482 cpu_ms=1.96 cpu_experts=4
+[DS41-HYBRID-CPU] tok=483 cpu_ms=2.71 cpu_experts=5
+[DS41-HYBRID-CPU] tok=484 cpu_ms=7.40 cpu_experts=15
+[DS41-HYBRID-CPU] tok=485 cpu_ms=10.14 cpu_experts=21
+[DS41-HYBRID-CPU] tok=486 cpu_ms=25.85 cpu_experts=52
+[DS41-HYBRID-CPU] tok=487 cpu_ms=4.50 cpu_experts=8
+[DS41-HYBRID-CPU] tok=488 cpu_ms=8.04 cpu_experts=17
+[DS41-HYBRID-CPU] tok=489 cpu_ms=1.19 cpu_experts=2
+[DS41-HYBRID-CPU] tok=490 cpu_ms=0.75 cpu_experts=2
+[DS41-HYBRID-CPU] tok=491 cpu_ms=3.76 cpu_experts=9
+6.47.892.083 I slot print_timing: id  0 | task 2410 | n_gen =    104, tg =  34.23 t/s, tg_3s =  34.56 t/s
+[DS41-HYBRID-CPU] tok=492 cpu_ms=14.37 cpu_experts=28
+[DS41-HYBRID-CPU] tok=493 cpu_ms=14.41 cpu_experts=29
+6.48.561.531 I slot print_timing: id  0 | task 2410 | prompt eval time =     406.43 ms /    39 tokens (   10.42 ms per token,    95.96 tokens per second)
+6.48.561.608 I slot print_timing: id  0 | task 2410 |        eval time =    3678.56 ms /   128 tokens (   28.97 ms per token,    34.52 tokens per second)
+6.48.561.636 I slot print_timing: id  0 | task 2410 |       total time =    4084.99 ms /   167 tokens
+6.48.561.663 I slot print_timing: id  0 | task 2410 |    graphs reused =       2243
+6.48.561.690 I slot print_timing: id  0 | task 2410 |   graph reallocs =        154    /     0        (same size) / (changed size)
+6.48.561.758 I slot      release: id  0 | task 2410 | stop processing: n_tokens = 294, truncated = 0
+6.48.577.063 W Wrong type supplied for parameter 'reasoning_effort', using default value: [json.exception.type_error.302] type must be string, but is number
+6.48.577.838 W Wrong type supplied for parameter 'reasoning_effort', using default value: [json.exception.type_error.302] type must be string, but is number
+6.48.581.517 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 0.250 (> 0.100 thold), f_keep = 0.139
+6.48.590.736 I slot launch_slot_: id  0 | task 2541 | processing task, is_child = 0
+6.48.591.686 I slot       select: id  3 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 189211759011
+6.48.591.761 I slot launch_slot_: id  3 | task 2542 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=494 cpu_ms=29.91 cpu_experts=57
+[DS41-HYBRID-CPU] tok=495 cpu_ms=8.49 cpu_experts=18
+[DS41-HYBRID-CPU] tok=496 cpu_ms=26.56 cpu_experts=55
+[DS41-HYBRID-CPU] tok=497 cpu_ms=8.48 cpu_experts=17
+[DS41-HYBRID-CPU] tok=498 cpu_ms=23.92 cpu_experts=47
+[DS41-HYBRID-CPU] tok=499 cpu_ms=8.21 cpu_experts=16
+[DS41-HYBRID-CPU] tok=500 cpu_ms=3.35 cpu_experts=8
+[DS41-HYBRID-CPU] tok=501 cpu_ms=5.02 cpu_experts=10
+[DS41-HYBRID-CPU] tok=502 cpu_ms=4.51 cpu_experts=9
+[DS41-HYBRID-CPU] tok=503 cpu_ms=3.25 cpu_experts=6
+[DS41-HYBRID-CPU] tok=504 cpu_ms=5.59 cpu_experts=12
+[DS41-HYBRID-CPU] tok=505 cpu_ms=3.52 cpu_experts=7
+[DS41-HYBRID-CPU] tok=506 cpu_ms=36.16 cpu_experts=76
+[DS41-HYBRID-CPU] tok=507 cpu_ms=15.05 cpu_experts=30
+[DS41-HYBRID-CPU] tok=508 cpu_ms=13.28 cpu_experts=26
+[DS41-HYBRID-CPU] tok=509 cpu_ms=5.00 cpu_experts=10
+[DS41-HYBRID-CPU] tok=510 cpu_ms=14.06 cpu_experts=27
+[DS41-HYBRID-CPU] tok=511 cpu_ms=1.31 cpu_experts=3
+[DS41-HYBRID-CPU] tok=512 cpu_ms=5.81 cpu_experts=11
+[DS41-HYBRID-CPU] tok=513 cpu_ms=14.23 cpu_experts=26
+[DS41-HYBRID-CPU] tok=514 cpu_ms=14.91 cpu_experts=29
+[DS41-HYBRID-CPU] tok=515 cpu_ms=5.55 cpu_experts=11
+[DS41-HYBRID-CPU] tok=516 cpu_ms=27.93 cpu_experts=53
+[DS41-HYBRID-CPU] tok=517 cpu_ms=5.01 cpu_experts=10
+[DS41-HYBRID-CPU] tok=518 cpu_ms=5.66 cpu_experts=11
+[DS41-HYBRID-CPU] tok=519 cpu_ms=55.46 cpu_experts=106
+[DS41-HYBRID-CPU] tok=520 cpu_ms=7.40 cpu_experts=15
+[DS41-HYBRID-CPU] tok=521 cpu_ms=14.05 cpu_experts=27
+[DS41-HYBRID-CPU] tok=522 cpu_ms=6.99 cpu_experts=13
+[DS41-HYBRID-CPU] tok=523 cpu_ms=1.97 cpu_experts=4
+[DS41-HYBRID-CPU] tok=524 cpu_ms=10.13 cpu_experts=20
+[DS41-HYBRID-CPU] tok=525 cpu_ms=4.12 cpu_experts=8
+[DS41-HYBRID-CPU] tok=526 cpu_ms=24.58 cpu_experts=48
+[DS41-HYBRID-CPU] tok=527 cpu_ms=10.54 cpu_experts=21
+[DS41-HYBRID-CPU] tok=528 cpu_ms=11.32 cpu_experts=22
+[DS41-HYBRID-CPU] tok=529 cpu_ms=26.14 cpu_experts=49
+6.56.449.953 I slot print_timing: id  0 | task 2541 | n_gen =    100, tg =  15.13 t/s, tg_3s =  15.28 t/s
+6.56.512.414 I slot print_timing: id  3 | task 2542 | n_gen =    100, tg =  15.22 t/s, tg_3s =  15.37 t/s
+[DS41-HYBRID-CPU] tok=530 cpu_ms=20.81 cpu_experts=41
+[DS41-HYBRID-CPU] tok=531 cpu_ms=32.49 cpu_experts=66
+[DS41-HYBRID-CPU] tok=532 cpu_ms=4.27 cpu_experts=9
+[DS41-HYBRID-CPU] tok=533 cpu_ms=5.79 cpu_experts=11
+[DS41-HYBRID-CPU] tok=534 cpu_ms=6.61 cpu_experts=14
+[DS41-HYBRID-CPU] tok=535 cpu_ms=6.69 cpu_experts=13
+6.58.197.375 I slot print_timing: id  0 | task 2541 | prompt eval time =    1314.08 ms /   124 tokens (   10.60 ms per token,    94.36 tokens per second)
+6.58.197.383 I slot print_timing: id  0 | task 2541 |        eval time =    8290.97 ms /   128 tokens (   65.28 ms per token,    15.32 tokens per second)
+6.58.197.384 I slot print_timing: id  0 | task 2541 |       total time =    9605.05 ms /   252 tokens
+6.58.197.385 I slot print_timing: id  0 | task 2541 |    graphs reused =       2243
+6.58.197.386 I slot print_timing: id  0 | task 2541 |   graph reallocs =        155    /     0        (same size) / (changed size)
+6.58.197.427 I slot      release: id  0 | task 2541 | stop processing: n_tokens = 291, truncated = 0
+6.58.225.404 I slot print_timing: id  3 | task 2542 | prompt eval time =    1413.50 ms /   161 tokens (    8.78 ms per token,   113.90 tokens per second)
+6.58.225.584 I slot print_timing: id  3 | task 2542 |        eval time =    8217.07 ms /   128 tokens (   64.70 ms per token,    15.46 tokens per second)
+6.58.225.586 I slot print_timing: id  3 | task 2542 |       total time =    9630.56 ms /   289 tokens
+6.58.225.588 I slot print_timing: id  3 | task 2542 |    graphs reused =       2244
+6.58.225.588 I slot print_timing: id  3 | task 2542 |   graph reallocs =        155    /     0        (same size) / (changed size)
+6.58.225.723 I slot      release: id  3 | task 2542 | stop processing: n_tokens = 288, truncated = 0
+6.58.359.415 I slot       select: id  2 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 189216029439
+6.58.359.505 I slot launch_slot_: id  2 | task 2673 | processing task, is_child = 0
+7.02.718.645 I slot print_timing: id  2 | task 2673 | prompt processing, n_tokens =   2095, progress = 0.23, t =   4.34 s / 482.72 tokens per second
+7.06.666.222 I slot print_timing: id  2 | task 2673 | prompt processing, n_tokens =   4143, progress = 0.46, t =   8.29 s / 499.91 tokens per second
+7.10.895.363 I slot print_timing: id  2 | task 2673 | prompt processing, n_tokens =   6191, progress = 0.68, t =  12.52 s / 494.62 tokens per second
+7.15.514.227 I slot print_timing: id  2 | task 2673 | prompt processing, n_tokens =   8239, progress = 0.91, t =  17.14 s / 480.81 tokens per second
+7.16.368.960 I slot print_timing: id  2 | task 2673 | prompt processing, n_tokens =   8536, progress = 0.94, t =  17.99 s / 474.48 tokens per second
+7.17.602.980 I slot print_timing: id  2 | task 2673 | prompt processing, n_tokens =   9048, progress = 1.00, t =  19.22 s / 470.65 tokens per second
+[DS41-HYBRID-CPU] tok=536 cpu_ms=35.52 cpu_experts=69
+[DS41-HYBRID-CPU] tok=537 cpu_ms=31.44 cpu_experts=58
+[DS41-HYBRID-CPU] tok=538 cpu_ms=11.33 cpu_experts=22
+[DS41-HYBRID-CPU] tok=539 cpu_ms=4.53 cpu_experts=9
+[DS41-HYBRID-CPU] tok=540 cpu_ms=4.39 cpu_experts=9
+[DS41-HYBRID-CPU] tok=541 cpu_ms=15.94 cpu_experts=31
+[DS41-HYBRID-CPU] tok=542 cpu_ms=17.43 cpu_experts=33
+[DS41-HYBRID-CPU] tok=543 cpu_ms=4.79 cpu_experts=9
+[DS41-HYBRID-CPU] tok=544 cpu_ms=5.56 cpu_experts=11
+[DS41-HYBRID-CPU] tok=545 cpu_ms=13.98 cpu_experts=27
+[DS41-HYBRID-CPU] tok=546 cpu_ms=5.78 cpu_experts=10
+[DS41-HYBRID-CPU] tok=547 cpu_ms=14.02 cpu_experts=27
+[DS41-HYBRID-CPU] tok=548 cpu_ms=30.11 cpu_experts=57
+[DS41-HYBRID-CPU] tok=549 cpu_ms=6.36 cpu_experts=12
+[DS41-HYBRID-CPU] tok=550 cpu_ms=5.33 cpu_experts=9
+[DS41-HYBRID-CPU] tok=551 cpu_ms=36.02 cpu_experts=67
+[DS41-HYBRID-CPU] tok=552 cpu_ms=8.68 cpu_experts=17
+[DS41-HYBRID-CPU] tok=553 cpu_ms=29.25 cpu_experts=57
+[DS41-HYBRID-CPU] tok=554 cpu_ms=28.48 cpu_experts=51
+[DS41-HYBRID-CPU] tok=555 cpu_ms=17.92 cpu_experts=36
+[DS41-HYBRID-CPU] tok=556 cpu_ms=60.19 cpu_experts=115
+[DS41-HYBRID-CPU] tok=557 cpu_ms=7.21 cpu_experts=15
+[DS41-HYBRID-CPU] tok=558 cpu_ms=12.05 cpu_experts=20
+[DS41-HYBRID-CPU] tok=559 cpu_ms=5.01 cpu_experts=9
+[DS41-HYBRID-CPU] tok=560 cpu_ms=23.01 cpu_experts=45
+7.20.669.825 I slot print_timing: id  2 | task 2673 | n_gen =    100, tg =  32.97 t/s, tg_3s =  33.30 t/s
+[DS41-HYBRID-CPU] tok=561 cpu_ms=30.05 cpu_experts=60
+[DS41-HYBRID-CPU] tok=562 cpu_ms=5.39 cpu_experts=9
+[DS41-HYBRID-CPU] tok=563 cpu_ms=10.05 cpu_experts=21
+[DS41-HYBRID-CPU] tok=564 cpu_ms=11.48 cpu_experts=23
+[DS41-HYBRID-CPU] tok=565 cpu_ms=7.21 cpu_experts=13
+[DS41-HYBRID-CPU] tok=566 cpu_ms=6.17 cpu_experts=11
+[DS41-HYBRID-CPU] tok=567 cpu_ms=7.47 cpu_experts=14
+[DS41-HYBRID-CPU] tok=568 cpu_ms=30.52 cpu_experts=55
+[DS41-HYBRID-CPU] tok=569 cpu_ms=2.07 cpu_experts=3
+[DS41-HYBRID-CPU] tok=570 cpu_ms=5.44 cpu_experts=10
+7.21.540.853 I slot print_timing: id  2 | task 2673 | prompt eval time =   19288.57 ms /  9052 tokens (    2.13 ms per token,   469.29 tokens per second)
+7.21.541.055 I slot print_timing: id  2 | task 2673 |        eval time =    3873.64 ms /   128 tokens (   30.50 ms per token,    32.79 tokens per second)
+7.21.541.059 I slot print_timing: id  2 | task 2673 |       total time =   23162.21 ms /  9180 tokens
+7.21.541.061 I slot print_timing: id  2 | task 2673 |    graphs reused =       2370
+7.21.541.062 I slot print_timing: id  2 | task 2673 |   graph reallocs =        173    /     0        (same size) / (changed size)
+7.21.546.013 I slot      release: id  2 | task 2673 | stop processing: n_tokens = 9179, truncated = 0
+7.21.666.938 I slot       select: id  1 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 189235033458
+7.21.667.051 I slot launch_slot_: id  1 | task 2809 | processing task, is_child = 0
+7.25.861.042 I slot print_timing: id  1 | task 2809 | prompt processing, n_tokens =   2095, progress = 0.23, t =   4.15 s / 504.48 tokens per second
+7.29.748.896 I slot print_timing: id  1 | task 2809 | prompt processing, n_tokens =   4143, progress = 0.46, t =   8.04 s / 515.26 tokens per second
+7.33.969.010 I slot print_timing: id  1 | task 2809 | prompt processing, n_tokens =   6191, progress = 0.68, t =  12.26 s / 504.94 tokens per second
+7.38.570.539 I slot print_timing: id  1 | task 2809 | prompt processing, n_tokens =   8239, progress = 0.91, t =  16.86 s / 488.61 tokens per second
+7.39.456.364 I slot print_timing: id  1 | task 2809 | prompt processing, n_tokens =   8566, progress = 0.94, t =  17.75 s / 482.64 tokens per second
+7.40.673.024 I slot print_timing: id  1 | task 2809 | prompt processing, n_tokens =   9078, progress = 1.00, t =  18.96 s / 478.68 tokens per second
+[DS41-HYBRID-CPU] tok=571 cpu_ms=15.67 cpu_experts=30
+[DS41-HYBRID-CPU] tok=572 cpu_ms=24.39 cpu_experts=55
+[DS41-HYBRID-CPU] tok=573 cpu_ms=1.78 cpu_experts=4
+[DS41-HYBRID-CPU] tok=574 cpu_ms=3.69 cpu_experts=8
+[DS41-HYBRID-CPU] tok=575 cpu_ms=3.26 cpu_experts=7
+[DS41-HYBRID-CPU] tok=576 cpu_ms=5.99 cpu_experts=13
+[DS41-HYBRID-CPU] tok=577 cpu_ms=7.24 cpu_experts=16
+[DS41-HYBRID-CPU] tok=578 cpu_ms=17.03 cpu_experts=35
+[DS41-HYBRID-CPU] tok=579 cpu_ms=6.33 cpu_experts=8
+[DS41-HYBRID-CPU] tok=580 cpu_ms=4.62 cpu_experts=10
+[DS41-HYBRID-CPU] tok=581 cpu_ms=15.98 cpu_experts=32
+[DS41-HYBRID-CPU] tok=582 cpu_ms=5.26 cpu_experts=10
+[DS41-HYBRID-CPU] tok=583 cpu_ms=12.44 cpu_experts=25
+[DS41-HYBRID-CPU] tok=584 cpu_ms=27.73 cpu_experts=56
+[DS41-HYBRID-CPU] tok=585 cpu_ms=5.84 cpu_experts=11
+[DS41-HYBRID-CPU] tok=586 cpu_ms=6.32 cpu_experts=11
+[DS41-HYBRID-CPU] tok=587 cpu_ms=32.99 cpu_experts=68
+[DS41-HYBRID-CPU] tok=588 cpu_ms=8.58 cpu_experts=18
+[DS41-HYBRID-CPU] tok=589 cpu_ms=26.20 cpu_experts=55
+[DS41-HYBRID-CPU] tok=590 cpu_ms=27.01 cpu_experts=53
+[DS41-HYBRID-CPU] tok=591 cpu_ms=26.91 cpu_experts=60
+[DS41-HYBRID-CPU] tok=592 cpu_ms=13.39 cpu_experts=26
+[DS41-HYBRID-CPU] tok=593 cpu_ms=7.03 cpu_experts=15
+[DS41-HYBRID-CPU] tok=594 cpu_ms=19.02 cpu_experts=39
+[DS41-HYBRID-CPU] tok=595 cpu_ms=10.60 cpu_experts=21
+[DS41-HYBRID-CPU] tok=596 cpu_ms=17.12 cpu_experts=35
+7.43.770.069 I slot print_timing: id  1 | task 2809 | n_gen =    104, tg =  33.96 t/s, tg_3s =  34.29 t/s
+[DS41-HYBRID-CPU] tok=597 cpu_ms=27.80 cpu_experts=59
+[DS41-HYBRID-CPU] tok=598 cpu_ms=5.23 cpu_experts=12
+[DS41-HYBRID-CPU] tok=599 cpu_ms=4.45 cpu_experts=9
+[DS41-HYBRID-CPU] tok=600 cpu_ms=6.36 cpu_experts=14
+[DS41-HYBRID-CPU] tok=601 cpu_ms=6.48 cpu_experts=15
+[DS41-HYBRID-CPU] tok=602 cpu_ms=40.60 cpu_experts=80
+[DS41-HYBRID-CPU] tok=603 cpu_ms=14.27 cpu_experts=28
+7.44.507.242 I slot print_timing: id  1 | task 2809 | prompt eval time =   19029.27 ms /  9082 tokens (    2.10 ms per token,   477.26 tokens per second)
+7.44.507.248 I slot print_timing: id  1 | task 2809 |        eval time =    3769.74 ms /   128 tokens (   29.68 ms per token,    33.69 tokens per second)
+7.44.507.250 I slot print_timing: id  1 | task 2809 |       total time =   22799.01 ms /  9210 tokens
+7.44.507.252 I slot print_timing: id  1 | task 2809 |    graphs reused =       2496
+7.44.507.253 I slot print_timing: id  1 | task 2809 |   graph reallocs =        191    /     0        (same size) / (changed size)
+7.44.507.619 I slot      release: id  1 | task 2809 | stop processing: n_tokens = 9209, truncated = 0
+7.44.580.587 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 189257072522
+7.44.611.417 I slot launch_slot_: id  0 | task 2945 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=604 cpu_ms=25.89 cpu_experts=55
+[DS41-HYBRID-CPU] tok=605 cpu_ms=14.62 cpu_experts=33
+[DS41-HYBRID-CPU] tok=606 cpu_ms=8.49 cpu_experts=20
+[DS41-HYBRID-CPU] tok=607 cpu_ms=11.28 cpu_experts=25
+[DS41-HYBRID-CPU] tok=608 cpu_ms=2.61 cpu_experts=6
+[DS41-HYBRID-CPU] tok=609 cpu_ms=9.02 cpu_experts=20
+[DS41-HYBRID-CPU] tok=610 cpu_ms=30.18 cpu_experts=60
+[DS41-HYBRID-CPU] tok=611 cpu_ms=13.22 cpu_experts=29
+[DS41-HYBRID-CPU] tok=612 cpu_ms=24.32 cpu_experts=47
+[DS41-HYBRID-CPU] tok=613 cpu_ms=27.15 cpu_experts=50
+[DS41-HYBRID-CPU] tok=614 cpu_ms=36.88 cpu_experts=72
+[DS41-HYBRID-CPU] tok=615 cpu_ms=9.93 cpu_experts=22
+[DS41-HYBRID-CPU] tok=616 cpu_ms=10.36 cpu_experts=21
+[DS41-HYBRID-CPU] tok=617 cpu_ms=1.66 cpu_experts=4
+[DS41-HYBRID-CPU] tok=618 cpu_ms=6.82 cpu_experts=15
+[DS41-HYBRID-CPU] tok=619 cpu_ms=14.18 cpu_experts=26
+[DS41-HYBRID-CPU] tok=620 cpu_ms=8.19 cpu_experts=18
+[DS41-HYBRID-CPU] tok=621 cpu_ms=3.18 cpu_experts=7
+[DS41-HYBRID-CPU] tok=622 cpu_ms=13.01 cpu_experts=27
+[DS41-HYBRID-CPU] tok=623 cpu_ms=13.49 cpu_experts=28
+[DS41-HYBRID-CPU] tok=624 cpu_ms=34.04 cpu_experts=71
+[DS41-HYBRID-CPU] tok=625 cpu_ms=7.54 cpu_experts=18
+[DS41-HYBRID-CPU] tok=626 cpu_ms=7.04 cpu_experts=13
+[DS41-HYBRID-CPU] tok=627 cpu_ms=8.53 cpu_experts=16
+[DS41-HYBRID-CPU] tok=628 cpu_ms=7.91 cpu_experts=14
+[DS41-HYBRID-CPU] tok=629 cpu_ms=4.79 cpu_experts=10
+[DS41-HYBRID-CPU] tok=630 cpu_ms=6.78 cpu_experts=13
+[DS41-HYBRID-CPU] tok=631 cpu_ms=16.11 cpu_experts=34
+[DS41-HYBRID-CPU] tok=632 cpu_ms=6.55 cpu_experts=12
+[DS41-HYBRID-CPU] tok=633 cpu_ms=6.79 cpu_experts=13
+[DS41-HYBRID-CPU] tok=634 cpu_ms=30.58 cpu_experts=62
+[DS41-HYBRID-CPU] tok=635 cpu_ms=3.48 cpu_experts=8
+7.48.084.191 I slot print_timing: id  0 | task 2945 | n_gen =    101, tg =  33.25 t/s, tg_3s =  33.59 t/s
+[DS41-HYBRID-CPU] tok=636 cpu_ms=19.14 cpu_experts=37
+[DS41-HYBRID-CPU] tok=637 cpu_ms=10.24 cpu_experts=21
+[DS41-HYBRID-CPU] tok=638 cpu_ms=36.81 cpu_experts=68
+[DS41-HYBRID-CPU] tok=639 cpu_ms=15.00 cpu_experts=31
+[DS41-HYBRID-CPU] tok=640 cpu_ms=7.00 cpu_experts=13
+[DS41-HYBRID-CPU] tok=641 cpu_ms=7.20 cpu_experts=16
+[DS41-HYBRID-CPU] tok=642 cpu_ms=3.75 cpu_experts=8
+[DS41-HYBRID-CPU] tok=643 cpu_ms=14.33 cpu_experts=22
+[DS41-HYBRID-CPU] tok=644 cpu_ms=10.12 cpu_experts=20
+[DS41-HYBRID-CPU] tok=645 cpu_ms=12.75 cpu_experts=25
+7.48.985.281 I slot print_timing: id  0 | task 2945 | prompt eval time =     424.31 ms /    57 tokens (    7.44 ms per token,   134.34 tokens per second)
+7.48.985.289 I slot print_timing: id  0 | task 2945 |        eval time =    3908.31 ms /   128 tokens (   30.77 ms per token,    32.49 tokens per second)
+7.48.985.290 I slot print_timing: id  0 | task 2945 |       total time =    4332.62 ms /   185 tokens
+7.48.985.291 I slot print_timing: id  0 | task 2945 |    graphs reused =       2618
+7.48.985.292 I slot print_timing: id  0 | task 2945 |   graph reallocs =        194    /     0        (same size) / (changed size)
+7.48.985.679 I slot      release: id  0 | task 2945 | stop processing: n_tokens = 9232, truncated = 0
+7.49.057.175 I slot       select: id  3 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 189257100819
+7.49.057.275 I slot launch_slot_: id  3 | task 3076 | processing task, is_child = 0
+7.49.100.632 I slot       select: id  2 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 189280421110
+7.49.100.746 I slot launch_slot_: id  2 | task 3077 | processing task, is_child = 0
+7.53.357.553 I slot print_timing: id  2 | task 3077 | prompt processing, n_tokens =   2095, progress = 0.23, t =   4.26 s / 492.22 tokens per second
+7.57.326.561 I slot print_timing: id  2 | task 3077 | prompt processing, n_tokens =   4143, progress = 0.46, t =   8.23 s / 503.69 tokens per second
+8.01.583.566 I slot print_timing: id  2 | task 3077 | prompt processing, n_tokens =   6191, progress = 0.68, t =  12.48 s / 495.98 tokens per second
+8.06.200.802 I slot print_timing: id  2 | task 3077 | prompt processing, n_tokens =   8239, progress = 0.91, t =  17.10 s / 481.83 tokens per second
+8.10.716.736 I slot print_timing: id  2 | task 3077 | prompt processing, n_tokens =   8565, progress = 0.94, t =  21.62 s / 396.24 tokens per second
+8.10.720.875 I slot print_timing: id  3 | task 3076 | prompt processing, n_tokens =   1769, progress = 0.19, t =  21.61 s / 81.84 tokens per second
+8.14.809.164 I slot print_timing: id  2 | task 3077 | prompt processing, n_tokens =   9077, progress = 1.00, t =  25.71 s / 353.08 tokens per second
+8.14.814.715 I slot print_timing: id  3 | task 3076 | prompt processing, n_tokens =   3305, progress = 0.36, t =  25.71 s / 128.56 tokens per second
+8.18.998.447 I slot print_timing: id  3 | task 3076 | prompt processing, n_tokens =   5349, progress = 0.59, t =  29.90 s / 178.92 tokens per second
+8.23.489.329 I slot print_timing: id  3 | task 3076 | prompt processing, n_tokens =   7396, progress = 0.81, t =  34.39 s / 215.08 tokens per second
+8.26.332.881 I slot print_timing: id  3 | task 3076 | prompt processing, n_tokens =   8564, progress = 0.94, t =  37.23 s / 230.02 tokens per second
+8.27.602.086 I slot print_timing: id  3 | task 3076 | prompt processing, n_tokens =   9076, progress = 1.00, t =  38.50 s / 235.74 tokens per second
+8.31.533.947 I slot print_timing: id  2 | task 3077 | n_gen =    100, tg =   7.90 t/s, tg_3s =   7.98 t/s
+8.31.710.676 I slot print_timing: id  3 | task 3076 | n_gen =    100, tg =  24.73 t/s, tg_3s =  24.98 t/s
+8.32.755.069 I slot print_timing: id  2 | task 3077 | prompt eval time =   29897.13 ms /  9081 tokens (    3.29 ms per token,   303.74 tokens per second)
+8.32.755.075 I slot print_timing: id  2 | task 3077 |        eval time =   13756.66 ms /   128 tokens (  108.32 ms per token,     9.23 tokens per second)
+8.32.755.076 I slot print_timing: id  2 | task 3077 |       total time =   43653.79 ms /  9209 tokens
+8.32.755.077 I slot print_timing: id  2 | task 3077 |    graphs reused =       2740
+8.32.755.078 I slot print_timing: id  2 | task 3077 |   graph reallocs =        223    /     0        (same size) / (changed size)
+8.32.755.464 I slot      release: id  2 | task 3077 | stop processing: n_tokens = 9208, truncated = 0
+[DS41-HYBRID-CPU] tok=646 cpu_ms=48.55 cpu_experts=81
+[DS41-HYBRID-CPU] tok=647 cpu_ms=8.13 cpu_experts=17
+[DS41-HYBRID-CPU] tok=648 cpu_ms=6.22 cpu_experts=10
+8.32.897.969 I slot print_timing: id  3 | task 3076 | prompt eval time =   38605.23 ms /  9080 tokens (    4.25 ms per token,   235.20 tokens per second)
+8.32.897.974 I slot print_timing: id  3 | task 3076 |        eval time =    5190.97 ms /   128 tokens (   40.87 ms per token,    24.47 tokens per second)
+8.32.897.975 I slot print_timing: id  3 | task 3076 |       total time =   43796.20 ms /  9208 tokens
+8.32.897.976 I slot print_timing: id  3 | task 3076 |    graphs reused =       2743
+8.32.897.977 I slot print_timing: id  3 | task 3076 |   graph reallocs =        223    /     0        (same size) / (changed size)
+8.32.898.527 I slot      release: id  3 | task 3076 | stop processing: n_tokens = 9207, truncated = 0
+8.32.918.332 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.118 (> 0.100 thold), f_keep = 0.005
+8.32.969.005 I slot launch_slot_: id  2 | task 3217 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=649 cpu_ms=9.27 cpu_experts=17
+[DS41-HYBRID-CPU] tok=650 cpu_ms=22.05 cpu_experts=49
+[DS41-HYBRID-CPU] tok=651 cpu_ms=2.99 cpu_experts=6
+[DS41-HYBRID-CPU] tok=652 cpu_ms=7.26 cpu_experts=15
+[DS41-HYBRID-CPU] tok=653 cpu_ms=5.93 cpu_experts=13
+[DS41-HYBRID-CPU] tok=654 cpu_ms=3.80 cpu_experts=7
+[DS41-HYBRID-CPU] tok=655 cpu_ms=16.84 cpu_experts=35
+[DS41-HYBRID-CPU] tok=656 cpu_ms=8.76 cpu_experts=18
+[DS41-HYBRID-CPU] tok=657 cpu_ms=3.48 cpu_experts=7
+[DS41-HYBRID-CPU] tok=658 cpu_ms=4.78 cpu_experts=10
+[DS41-HYBRID-CPU] tok=659 cpu_ms=7.10 cpu_experts=13
+[DS41-HYBRID-CPU] tok=660 cpu_ms=9.60 cpu_experts=18
+[DS41-HYBRID-CPU] tok=661 cpu_ms=10.90 cpu_experts=23
+[DS41-HYBRID-CPU] tok=662 cpu_ms=30.93 cpu_experts=63
+[DS41-HYBRID-CPU] tok=663 cpu_ms=7.28 cpu_experts=14
+[DS41-HYBRID-CPU] tok=664 cpu_ms=2.69 cpu_experts=5
+[DS41-HYBRID-CPU] tok=665 cpu_ms=2.18 cpu_experts=5
+[DS41-HYBRID-CPU] tok=666 cpu_ms=8.18 cpu_experts=17
+[DS41-HYBRID-CPU] tok=667 cpu_ms=3.84 cpu_experts=8
+[DS41-HYBRID-CPU] tok=668 cpu_ms=34.06 cpu_experts=72
+[DS41-HYBRID-CPU] tok=669 cpu_ms=6.46 cpu_experts=13
+[DS41-HYBRID-CPU] tok=670 cpu_ms=30.81 cpu_experts=61
+[DS41-HYBRID-CPU] tok=671 cpu_ms=3.77 cpu_experts=7
+[DS41-HYBRID-CPU] tok=672 cpu_ms=5.60 cpu_experts=11
+[DS41-HYBRID-CPU] tok=673 cpu_ms=9.41 cpu_experts=17
+[DS41-HYBRID-CPU] tok=674 cpu_ms=15.31 cpu_experts=29
+[DS41-HYBRID-CPU] tok=675 cpu_ms=5.25 cpu_experts=11
+[DS41-HYBRID-CPU] tok=676 cpu_ms=6.42 cpu_experts=12
+[DS41-HYBRID-CPU] tok=677 cpu_ms=3.29 cpu_experts=7
+8.36.937.855 I slot print_timing: id  2 | task 3217 | n_gen =    105, tg =  34.66 t/s, tg_3s =  35.00 t/s
+[DS41-HYBRID-CPU] tok=678 cpu_ms=16.80 cpu_experts=34
+[DS41-HYBRID-CPU] tok=679 cpu_ms=12.47 cpu_experts=26
+[DS41-HYBRID-CPU] tok=680 cpu_ms=4.13 cpu_experts=8
+[DS41-HYBRID-CPU] tok=681 cpu_ms=7.96 cpu_experts=17
+[DS41-HYBRID-CPU] tok=682 cpu_ms=8.84 cpu_experts=16
+[DS41-HYBRID-CPU] tok=683 cpu_ms=12.88 cpu_experts=27
+[DS41-HYBRID-CPU] tok=684 cpu_ms=5.62 cpu_experts=12
+[DS41-HYBRID-CPU] tok=685 cpu_ms=4.88 cpu_experts=10
+[DS41-HYBRID-CPU] tok=686 cpu_ms=6.55 cpu_experts=14
+[DS41-HYBRID-CPU] tok=687 cpu_ms=9.49 cpu_experts=21
+[DS41-HYBRID-CPU] tok=688 cpu_ms=8.80 cpu_experts=18
+[DS41-HYBRID-CPU] tok=689 cpu_ms=7.41 cpu_experts=17
+[DS41-HYBRID-CPU] tok=690 cpu_ms=12.45 cpu_experts=25
+8.37.647.054 I slot print_timing: id  2 | task 3217 | prompt eval time =     925.45 ms /   360 tokens (    2.57 ms per token,   389.00 tokens per second)
+8.37.647.060 I slot print_timing: id  2 | task 3217 |        eval time =    3709.73 ms /   128 tokens (   29.21 ms per token,    34.23 tokens per second)
+8.37.647.060 I slot print_timing: id  2 | task 3217 |       total time =    4635.18 ms /   488 tokens
+8.37.647.062 I slot print_timing: id  2 | task 3217 |    graphs reused =       2867
+8.37.647.063 I slot print_timing: id  2 | task 3217 |   graph reallocs =        225    /     0        (same size) / (changed size)
+8.37.647.142 I slot      release: id  2 | task 3217 | stop processing: n_tokens = 534, truncated = 0
+8.37.667.720 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.111 (> 0.100 thold), f_keep = 0.090
+8.37.678.247 I slot launch_slot_: id  2 | task 3347 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=691 cpu_ms=4.14 cpu_experts=9
+[DS41-HYBRID-CPU] tok=692 cpu_ms=20.92 cpu_experts=47
+[DS41-HYBRID-CPU] tok=693 cpu_ms=2.30 cpu_experts=5
+[DS41-HYBRID-CPU] tok=694 cpu_ms=16.89 cpu_experts=34
+[DS41-HYBRID-CPU] tok=695 cpu_ms=15.46 cpu_experts=31
+[DS41-HYBRID-CPU] tok=696 cpu_ms=4.40 cpu_experts=9
+[DS41-HYBRID-CPU] tok=697 cpu_ms=4.35 cpu_experts=7
+[DS41-HYBRID-CPU] tok=698 cpu_ms=10.81 cpu_experts=22
+[DS41-HYBRID-CPU] tok=699 cpu_ms=28.46 cpu_experts=58
+[DS41-HYBRID-CPU] tok=700 cpu_ms=5.88 cpu_experts=11
+[DS41-HYBRID-CPU] tok=701 cpu_ms=6.02 cpu_experts=10
+[DS41-HYBRID-CPU] tok=702 cpu_ms=1.87 cpu_experts=3
+[DS41-HYBRID-CPU] tok=703 cpu_ms=34.48 cpu_experts=70
+[DS41-HYBRID-CPU] tok=704 cpu_ms=44.20 cpu_experts=92
+[DS41-HYBRID-CPU] tok=705 cpu_ms=27.97 cpu_experts=62
+[DS41-HYBRID-CPU] tok=706 cpu_ms=11.88 cpu_experts=24
+[DS41-HYBRID-CPU] tok=707 cpu_ms=4.93 cpu_experts=10
+[DS41-HYBRID-CPU] tok=708 cpu_ms=3.07 cpu_experts=5
+[DS41-HYBRID-CPU] tok=709 cpu_ms=31.22 cpu_experts=60
+[DS41-HYBRID-CPU] tok=710 cpu_ms=7.65 cpu_experts=16
+[DS41-HYBRID-CPU] tok=711 cpu_ms=8.39 cpu_experts=19
+[DS41-HYBRID-CPU] tok=712 cpu_ms=4.62 cpu_experts=7
+[DS41-HYBRID-CPU] tok=713 cpu_ms=18.95 cpu_experts=40
+[DS41-HYBRID-CPU] tok=714 cpu_ms=9.90 cpu_experts=21
+[DS41-HYBRID-CPU] tok=715 cpu_ms=7.71 cpu_experts=16
+[DS41-HYBRID-CPU] tok=716 cpu_ms=9.52 cpu_experts=16
+[DS41-HYBRID-CPU] tok=717 cpu_ms=29.81 cpu_experts=57
+8.41.717.163 I slot print_timing: id  2 | task 3347 | n_gen =    104, tg =  34.07 t/s, tg_3s =  34.40 t/s
+[DS41-HYBRID-CPU] tok=718 cpu_ms=3.48 cpu_experts=8
+[DS41-HYBRID-CPU] tok=719 cpu_ms=2.67 cpu_experts=5
+[DS41-HYBRID-CPU] tok=720 cpu_ms=35.63 cpu_experts=74
+[DS41-HYBRID-CPU] tok=721 cpu_ms=3.28 cpu_experts=7
+[DS41-HYBRID-CPU] tok=722 cpu_ms=4.10 cpu_experts=7
+[DS41-HYBRID-CPU] tok=723 cpu_ms=9.91 cpu_experts=23
+[DS41-HYBRID-CPU] tok=724 cpu_ms=4.43 cpu_experts=9
+[DS41-HYBRID-CPU] tok=725 cpu_ms=3.28 cpu_experts=8
+[DS41-HYBRID-CPU] tok=726 cpu_ms=4.85 cpu_experts=10
+[DS41-HYBRID-CPU] tok=727 cpu_ms=4.22 cpu_experts=9
+[DS41-HYBRID-CPU] tok=728 cpu_ms=6.48 cpu_experts=13
+[DS41-HYBRID-CPU] tok=729 cpu_ms=2.46 cpu_experts=5
+8.42.464.501 I slot print_timing: id  2 | task 3347 | prompt eval time =    1014.42 ms /   385 tokens (    2.63 ms per token,   379.53 tokens per second)
+8.42.464.507 I slot print_timing: id  2 | task 3347 |        eval time =    3770.90 ms /   128 tokens (   29.69 ms per token,    33.68 tokens per second)
+8.42.464.508 I slot print_timing: id  2 | task 3347 |       total time =    4785.32 ms /   513 tokens
+8.42.464.509 I slot print_timing: id  2 | task 3347 |    graphs reused =       2991
+8.42.464.510 I slot print_timing: id  2 | task 3347 |   graph reallocs =        227    /     0        (same size) / (changed size)
+8.42.464.585 I slot      release: id  2 | task 3347 | stop processing: n_tokens = 559, truncated = 0
+8.42.508.442 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.104 (> 0.100 thold), f_keep = 0.086
+8.42.524.353 I slot launch_slot_: id  2 | task 3477 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=730 cpu_ms=29.25 cpu_experts=56
+[DS41-HYBRID-CPU] tok=731 cpu_ms=26.67 cpu_experts=58
+[DS41-HYBRID-CPU] tok=732 cpu_ms=1.73 cpu_experts=4
+[DS41-HYBRID-CPU] tok=733 cpu_ms=10.88 cpu_experts=22
+[DS41-HYBRID-CPU] tok=734 cpu_ms=11.97 cpu_experts=26
+[DS41-HYBRID-CPU] tok=735 cpu_ms=12.13 cpu_experts=26
+[DS41-HYBRID-CPU] tok=736 cpu_ms=4.05 cpu_experts=9
+[DS41-HYBRID-CPU] tok=737 cpu_ms=4.69 cpu_experts=10
+[DS41-HYBRID-CPU] tok=738 cpu_ms=6.43 cpu_experts=11
+[DS41-HYBRID-CPU] tok=739 cpu_ms=3.56 cpu_experts=7
+[DS41-HYBRID-CPU] tok=740 cpu_ms=5.18 cpu_experts=12
+[DS41-HYBRID-CPU] tok=741 cpu_ms=5.97 cpu_experts=12
+[DS41-HYBRID-CPU] tok=742 cpu_ms=33.85 cpu_experts=63
+[DS41-HYBRID-CPU] tok=743 cpu_ms=2.79 cpu_experts=6
+[DS41-HYBRID-CPU] tok=744 cpu_ms=4.63 cpu_experts=10
+[DS41-HYBRID-CPU] tok=745 cpu_ms=3.53 cpu_experts=8
+[DS41-HYBRID-CPU] tok=746 cpu_ms=3.57 cpu_experts=8
+[DS41-HYBRID-CPU] tok=747 cpu_ms=3.39 cpu_experts=6
+[DS41-HYBRID-CPU] tok=748 cpu_ms=27.78 cpu_experts=59
+[DS41-HYBRID-CPU] tok=749 cpu_ms=22.58 cpu_experts=46
+[DS41-HYBRID-CPU] tok=750 cpu_ms=25.45 cpu_experts=52
+[DS41-HYBRID-CPU] tok=751 cpu_ms=9.59 cpu_experts=19
+[DS41-HYBRID-CPU] tok=752 cpu_ms=4.30 cpu_experts=9
+[DS41-HYBRID-CPU] tok=753 cpu_ms=6.10 cpu_experts=12
+[DS41-HYBRID-CPU] tok=754 cpu_ms=9.33 cpu_experts=21
+[DS41-HYBRID-CPU] tok=755 cpu_ms=5.36 cpu_experts=11
+[DS41-HYBRID-CPU] tok=756 cpu_ms=7.84 cpu_experts=17
+[DS41-HYBRID-CPU] tok=757 cpu_ms=3.16 cpu_experts=7
+[DS41-HYBRID-CPU] tok=758 cpu_ms=5.19 cpu_experts=10
+[DS41-HYBRID-CPU] tok=759 cpu_ms=77.22 cpu_experts=134
+[DS41-HYBRID-CPU] tok=760 cpu_ms=32.19 cpu_experts=51
+[DS41-HYBRID-CPU] tok=761 cpu_ms=7.11 cpu_experts=12
+8.45.900.186 I slot print_timing: id  2 | task 3477 | n_gen =    100, tg =  32.91 t/s, tg_3s =  33.25 t/s
+[DS41-HYBRID-CPU] tok=762 cpu_ms=41.74 cpu_experts=75
+[DS41-HYBRID-CPU] tok=763 cpu_ms=14.23 cpu_experts=24
+[DS41-HYBRID-CPU] tok=764 cpu_ms=6.63 cpu_experts=11
+[DS41-HYBRID-CPU] tok=765 cpu_ms=5.47 cpu_experts=11
+[DS41-HYBRID-CPU] tok=766 cpu_ms=19.06 cpu_experts=34
+[DS41-HYBRID-CPU] tok=767 cpu_ms=3.99 cpu_experts=8
+[DS41-HYBRID-CPU] tok=768 cpu_ms=7.25 cpu_experts=13
+[DS41-HYBRID-CPU] tok=769 cpu_ms=4.03 cpu_experts=8
+[DS41-HYBRID-CPU] tok=770 cpu_ms=6.59 cpu_experts=16
+[DS41-HYBRID-CPU] tok=771 cpu_ms=6.80 cpu_experts=12
+[DS41-HYBRID-CPU] tok=772 cpu_ms=6.53 cpu_experts=10
+[DS41-HYBRID-CPU] tok=773 cpu_ms=18.47 cpu_experts=32
+[DS41-HYBRID-CPU] tok=774 cpu_ms=1.07 cpu_experts=2
+8.46.721.309 I slot print_timing: id  2 | task 3477 | prompt eval time =     367.15 ms /    57 tokens (    6.44 ms per token,   155.25 tokens per second)
+8.46.721.314 I slot print_timing: id  2 | task 3477 |        eval time =    3828.99 ms /   128 tokens (   30.15 ms per token,    33.17 tokens per second)
+8.46.721.315 I slot print_timing: id  2 | task 3477 |       total time =    4196.14 ms /   185 tokens
+8.46.721.316 I slot print_timing: id  2 | task 3477 |    graphs reused =       3114
+8.46.721.317 I slot print_timing: id  2 | task 3477 |   graph reallocs =        230    /     0        (same size) / (changed size)
+8.46.721.376 I slot      release: id  2 | task 3477 | stop processing: n_tokens = 587, truncated = 0
+8.46.777.483 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.110 (> 0.100 thold), f_keep = 0.082
+8.46.787.580 I slot launch_slot_: id  2 | task 3608 | processing task, is_child = 0
+8.46.788.500 I slot       select: id  1 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 189303382716
+8.46.788.537 I slot launch_slot_: id  1 | task 3609 | processing task, is_child = 0
+[DS41-HYBRID-CPU] tok=775 cpu_ms=3.34 cpu_experts=7
+8.52.979.482 I slot print_timing: id  2 | task 3608 | n_gen =    100, tg =  25.80 t/s, tg_3s =  26.06 t/s
+8.53.023.120 I slot print_timing: id  1 | task 3609 | n_gen =    100, tg =  26.17 t/s, tg_3s =  26.43 t/s
+8.54.129.592 I slot print_timing: id  2 | task 3608 | prompt eval time =    2353.34 ms /   390 tokens (    6.03 ms per token,   165.72 tokens per second)
+8.54.129.598 I slot print_timing: id  2 | task 3608 |        eval time =    4986.91 ms /   128 tokens (   39.27 ms per token,    25.47 tokens per second)
+8.54.129.599 I slot print_timing: id  2 | task 3608 |       total time =    7340.25 ms /   518 tokens
+8.54.129.600 I slot print_timing: id  2 | task 3608 |    graphs reused =       3237
+8.54.129.601 I slot print_timing: id  2 | task 3608 |   graph reallocs =        235    /     0        (same size) / (changed size)
+8.54.129.673 I slot      release: id  2 | task 3608 | stop processing: n_tokens = 564, truncated = 0
+[DS41-HYBRID-CPU] tok=776 cpu_ms=1.31 cpu_experts=3
+8.54.165.448 I slot print_timing: id  1 | task 3609 | prompt eval time =    2450.86 ms /   439 tokens (    5.58 ms per token,   179.12 tokens per second)
+8.54.165.454 I slot print_timing: id  1 | task 3609 |        eval time =    4925.50 ms /   128 tokens (   38.78 ms per token,    25.78 tokens per second)
+8.54.165.455 I slot print_timing: id  1 | task 3609 |       total time =    7376.37 ms /   567 tokens
+8.54.165.456 I slot print_timing: id  1 | task 3609 |    graphs reused =       3237
+8.54.165.457 I slot print_timing: id  1 | task 3609 |   graph reallocs =        235    /     0        (same size) / (changed size)
+8.54.165.532 I slot      release: id  1 | task 3609 | stop processing: n_tokens = 566, truncated = 0
+8.54.221.017 I srv    operator(): operator(): cleaning up before exit...

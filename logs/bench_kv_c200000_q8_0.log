@@ -1,0 +1,104 @@
+0.00.410.096 I srv  llama_server: initializing ...
+0.00.410.113 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.412.341 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.420.237 I srv    load_model: loading model 'models/UD-IQ1_M/DeepSeek-V4.1-Flash-1017-UD-IQ1_M-00001-of-00005.gguf'
+0.00.420.427 W common_fit_params: failed to fit params to free device memory: llama_params_fit is not implemented for SPLIT_MODE_TENSOR, abort
+/home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/ggml/src/ggml-backend-meta.cpp:1871: GGML_ASSERT(meta_buf_ctx->bufs[i]) failed
+0.00.956.561 E ggml_backend_cuda_buffer_type_alloc_buffer: allocating 55585.39 MiB on device 1: cudaMalloc failed: out of memory
+0.00.956.568 E ggml_backend_buft_alloc_buffer_n_default: failed to allocate CUDA1 buffer of size 58285509504
+⚠️ warning: The current terminal doesn't support styling.  Styled output might not appear as expected.
+[New LWP 1081691]
+[New LWP 1081690]
+[New LWP 1081689]
+[New LWP 1081688]
+[New LWP 1081687]
+[New LWP 1081685]
+[New LWP 1081684]
+[New LWP 1081683]
+[New LWP 1081682]
+[New LWP 1081681]
+[New LWP 1081680]
+[New LWP 1081679]
+[New LWP 1081678]
+[New LWP 1081677]
+[New LWP 1081676]
+[New LWP 1081675]
+[New LWP 1081674]
+[New LWP 1081673]
+[New LWP 1081672]
+[New LWP 1081671]
+[New LWP 1081670]
+[New LWP 1081669]
+[New LWP 1081668]
+[New LWP 1081667]
+[New LWP 1081666]
+[New LWP 1081665]
+[New LWP 1081664]
+[New LWP 1081663]
+[New LWP 1081662]
+[New LWP 1081661]
+[New LWP 1081660]
+[New LWP 1081659]
+[New LWP 1081658]
+[New LWP 1081657]
+[New LWP 1081656]
+[New LWP 1081655]
+[New LWP 1081654]
+[New LWP 1081653]
+[New LWP 1081652]
+[New LWP 1081651]
+[New LWP 1081650]
+[New LWP 1081649]
+[New LWP 1081648]
+[New LWP 1081647]
+[New LWP 1081646]
+[New LWP 1081645]
+[New LWP 1081644]
+[New LWP 1081643]
+[New LWP 1081642]
+[New LWP 1081641]
+[New LWP 1081640]
+[New LWP 1081639]
+[New LWP 1081638]
+[New LWP 1081628]
+[New LWP 1081627]
+[New LWP 1081626]
+
+This GDB supports auto-downloading debuginfo from the following URLs:
+  <https://debuginfod.ubuntu.com>
+Enable debuginfod for this session? (y or [n]) [answered N; input not from terminal]
+Debuginfod has been disabled.
+To make this setting permanent, add 'set debuginfod enabled off' to .gdbinit.
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/usr/lib/x86_64-linux-gnu/libthread_db.so.1".
+__syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+⚠️ warning: 56	../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S: そのようなファイルやディレクトリはありません
+#0  __syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+56	in ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S
+#1  0x000073aad38a035c in __internal_syscall_cancel (a1=<optimized out>, a2=<optimized out>, a3=<optimized out>, a4=<optimized out>, a5=0, a6=0, nr=61) at ./nptl/cancellation.c:49
+⚠️ warning: 49	./nptl/cancellation.c: そのようなファイルやディレクトリはありません
+#2  __syscall_cancel (a1=<optimized out>, a2=<optimized out>, a3=<optimized out>, a4=<optimized out>, a5=a5@entry=0, a6=a6@entry=0, nr=61) at ./nptl/cancellation.c:75
+75	in ./nptl/cancellation.c
+#3  0x000073aad391ca8f in __GI___wait4 (pid=<optimized out>, stat_loc=<optimized out>, options=<optimized out>, usage=<optimized out>) at ../sysdeps/unix/sysv/linux/wait4.c:30
+⚠️ warning: 30	../sysdeps/unix/sysv/linux/wait4.c: そのようなファイルやディレクトリはありません
+#4  0x000073aad3f346e3 in ggml_print_backtrace () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libggml-base.so.1
+#5  0x000073aad3f34896 in ggml_abort () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libggml-base.so.1
+#6  0x000073aad3f6edd4 in ggml_backend_meta_buffer_type_alloc_buffer_n(ggml_backend_buffer_type*, ggml_tensor**, int) () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libggml-base.so.1
+#7  0x000073aad3f4cfab in ggml_backend_alloc_ctx_tensors_from_buft () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libggml-base.so.1
+#8  0x000073aad2bc4443 in llama_model_base::load_tensors(llama_model_loader&) () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libllama.so.1
+#9  0x000073aad2a7393c in llama_model_load(gguf_context*, void (*)(ggml_tensor*, void*), void*, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >&, _IO_FILE*, llama_model_params&) () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libllama.so.1
+#10 0x000073aad2a74b05 in llama_model_load_from_file_impl(gguf_context*, void (*)(ggml_tensor*, void*), void*, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > >&, _IO_FILE*, llama_model_params) () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libllama.so.1
+#11 0x000073aad2a75899 in llama_model_load_from_file () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libllama.so.1
+#12 0x000073aad34c47c4 in common_model_load(std::vector<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >, std::allocator<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > > > const&, llama_model_params const&) () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libllama-common.so.1
+#13 0x000073aad34cc5a9 in common_init_result::common_init_result(common_params&, bool) () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libllama-common.so.1
+#14 0x000073aad34cf23e in common_init_from_params(common_params&, bool) () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libllama-common.so.1
+#15 0x000073aad4205676 in server_context_impl::load_model(common_params&) () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libllama-server-impl.so
+#16 0x000073aad4103eca in server_run_instance(common_params&, server_role&, common_models_handler&, server_run_opts const&) () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libllama-server-impl.so
+#17 0x000073aad410bde3 in server_run(common_params&, int, char**, server_role&, server_run_opts const&) () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libllama-server-impl.so
+#18 0x000073aad41102b7 in llama_server(int, char**) () from /home/inui/デスクトップ/interests/local_llm/local-engine_ds41/third_party/llama.cpp/build/bin/libllama-server-impl.so
+#19 0x000073aad382a601 in __libc_start_call_main (main=main@entry=0x5a921a0a9330 <main>, argc=argc@entry=33, argv=argv@entry=0x7fff73cc8a58) at ../sysdeps/nptl/libc_start_call_main.h:59
+⚠️ warning: 59	../sysdeps/nptl/libc_start_call_main.h: そのようなファイルやディレクトリはありません
+#20 0x000073aad382a718 in __libc_start_main_impl (main=0x5a921a0a9330 <main>, argc=33, argv=0x7fff73cc8a58, init=<optimized out>, fini=<optimized out>, rtld_fini=<optimized out>, stack_end=0x7fff73cc8a48) at ../csu/libc-start.c:360
+⚠️ warning: 360	../csu/libc-start.c: そのようなファイルやディレクトリはありません
+#21 0x00005a921a0a9365 in _start ()
+[Inferior 1 (process 1081623) detached]

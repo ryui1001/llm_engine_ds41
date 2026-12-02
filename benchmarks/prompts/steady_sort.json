@@ -1,0 +1,9 @@
+{
+ "name": "steady_sort",
+ "category": "coding",
+ "approx_tokens": 512,
+ "system_prompt": "",
+ "user_prompt": "Write a comprehensive Python script for sorting algorithms including quicksort, mergesort, and heapsort with benchmark comparisons.",
+ "followup_prompt": "Explain how you would extend this ring buffer to support multiple producers and multiple consumers (MPMC).",
+ "reasoning_effort": null
+}

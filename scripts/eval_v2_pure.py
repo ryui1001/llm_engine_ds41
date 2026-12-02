@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""Compare V2 native decode against the Pure TP=1 teacher-forced reference.
+
+Uses the same fixed texts and teacher-forced schedule as scripts/eval_step2_3.py.
+V2 logits are produced by `v2-test-decode --eval-seq`.
+"""
+
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+MODEL = ROOT / "models/UD-IQ1_M/DeepSeek-V4.1-Flash-1017-UD-IQ1_M-00001-of-00005.gguf"
+TOKENIZE = ROOT / "third_party/llama.cpp/build/bin/llama-tokenize"
+V2_BIN = ROOT / "build_v2/v2-test-decode"
+REF_JSON = ROOT / "benchmarks/results/ref_teacher_forced_64tok_pure.json"
+
+EVAL_TEXTS = [
+    (
+        "coding",
+        "def fibonacci(n: int) -> int:\n"
+        "    if n <= 1:\n"
+        "        return n\n"
+        "    a, b = 0, 1\n"
+        "    for _ in range(2, n + 1):\n"
+        "        a, b = b, a + b\n"
+        "    return b\n",
+    ),
+    (
+        "math",
+        "Let f(x) = x^3 - 3x + 1. The derivative f'(x) = 3x^2 - 3 vanishes at x = 1 and x = -1, "
+        "giving local extrema f(1) = -1 and f(-1) = 3.\n",
+    ),
+    (
+        "summary",
+        "Distributed systems must balance consistency, availability, and partition tolerance. "
+        "In practice, modern databases use consensus protocols such as Raft or Paxos to replicate state.\n",
+    ),
+]
+
+MAX_EVAL_TOKENS = 64
+PREFIX_LEN = 3
+
+
+def tokenize(text: str) -> list[int]:
+    path = Path("/tmp/eval_v2_pure_tokenize.txt")
+    path.write_text(text, encoding="utf-8")
+    proc = subprocess.run(
+        [str(TOKENIZE), "-m", str(MODEL), "-f", str(path)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    ids = []
+    for line in proc.stdout.splitlines():
+        match = re.match(r"\s*(\d+)\s*->", line)
+        if match:
+            ids.append(int(match.group(1)))
+    if not ids:
+        raise RuntimeError("llama-tokenize produced no tokens")
+    return ids
+
+
+def build_byte_decoder() -> dict:
+    bs = list(range(ord("!"), ord("~") + 1)) + \
+         list(range(ord("¡"), ord("¬") + 1)) + \
+         list(range(ord("®"), ord("ÿ") + 1))
+    cs = bs[:]
+    n = 0
+    for b in range(256):
+        if b not in bs:
+            bs.append(b)
+            cs.append(256 + n)
+            n += 1
+    return {chr(c): b for b, c in zip(bs, cs)}
+
+
+def bos_token_id() -> int:
+    sys.path.insert(0, str(ROOT / "third_party/llama.cpp/gguf-py"))
+    import gguf  # noqa: PLC0415
+
+    reader = gguf.GGUFReader(str(MODEL))
+    value = reader.fields["tokenizer.ggml.bos_token_id"].contents()
+    try:
+        return int(list(value)[0])
+    except TypeError:
+        return int(value)
+
+
+def load_vocab_strings() -> list[str]:
+    sys.path.insert(0, str(ROOT / "third_party/llama.cpp/gguf-py"))
+    import gguf  # noqa: PLC0415
+
+    reader = gguf.GGUFReader(str(MODEL))
+    tokens = list(reader.fields["tokenizer.ggml.tokens"].contents())
+    types = list(reader.fields["tokenizer.ggml.token_type"].contents())
+    decoder = build_byte_decoder()
+    out = []
+    for token, token_type in zip(tokens, types):
+        # llama-server detokenizes control tokens (type 3) to an empty string.
+        if int(token_type) == 3:
+            out.append("")
+            continue
+        raw = bytearray()
+        for ch in token:
+            raw.append(decoder.get(ch, ord(ch) & 0xFF))
+        out.append(raw.decode("utf-8", errors="replace"))
+    return out
+
+
+def calculate_kld(ref_probs: dict[str, float], cand_probs: dict[str, float]) -> float:
+    """Official compute_top_k_kld: KL over reference top-k with a tail floor."""
+    if not ref_probs or not cand_probs:
+        return 0.0
+    r_sum = sum(ref_probs.values()) or 1.0
+    c_sum = sum(cand_probs.values()) or 1.0
+    tail_q = min(min(cand_probs.values()), max(1.0 - c_sum, 1e-5))
+    kl = 0.0
+    for token, ref_prob in ref_probs.items():
+        p = ref_prob / r_sum
+        q = (cand_probs[token] / c_sum) if token in cand_probs else tail_q
+        kl += p * math.log(p / max(q, 1e-6))
+    return max(0.0, kl)
+
+
+def main() -> int:
+    add_bos = os.environ.get("EVAL_ADD_BOS") == "1"
+    bos = bos_token_id() if add_bos else None
+    suffix = ("_bos" if add_bos else "") + os.environ.get("EVAL_TAG", "")
+    ref = json.loads(REF_JSON.read_text())
+    ref_results = ref["tf_results"]
+    ref_ppl = float(ref["ppl"])
+
+    sequences = []
+    schedule = []  # (global index, sequence index, step index, target token)
+    total = 0
+    for domain, text in EVAL_TEXTS:
+        tokens = tokenize(text)
+        if bos is not None:
+            tokens = [bos] + tokens
+        if len(tokens) < 4:
+            continue
+        eval_end = min(len(tokens), PREFIX_LEN + max(1, MAX_EVAL_TOKENS // len(EVAL_TEXTS) + 2))
+        if total >= MAX_EVAL_TOKENS:
+            break
+        sequence = tokens[:eval_end]
+        seq_index = len(sequences)
+        sequences.append(sequence)
+        for k in range(PREFIX_LEN, eval_end):
+            if total >= MAX_EVAL_TOKENS:
+                break
+            schedule.append((total, seq_index, k - 1, tokens[k], domain))
+            total += 1
+
+    if total != len(ref_results):
+        print(f"warning: schedule {total} entries but reference has {len(ref_results)}")
+
+    input_path = Path(f"/tmp/v2_eval_seq{suffix}.txt")
+    input_path.write_text("\n".join(",".join(map(str, s)) for s in sequences) + "\n")
+    output_path = Path(f"/tmp/v2_eval_seq{suffix}.json")
+    subprocess.run([str(V2_BIN), "--eval-seq", str(input_path), str(output_path)], check=True)
+
+    cand = json.loads(output_path.read_text())
+    cand_sequences = cand["sequences"]
+    vocab = load_vocab_strings()
+
+    klds = []
+    logprobs = []
+    top1_matches = 0
+    for (index, seq_index, step, target, domain), ref_entry in zip(schedule, ref_results):
+        step_entry = cand_sequences[seq_index]["steps"][step]
+        probs20 = [(int(tid), float(p)) for tid, p in
+                   step_entry.get("top20", step_entry.get("top10", []))]
+        c_sum = sum(prob for _, prob in probs20)
+        tail_floor = max(
+            min((prob for _, prob in probs20), default=1e-6) * 0.5,
+            min(max(1.0 - c_sum, 1e-6) * 0.01, 1e-4),
+        )
+        target_prob = max(
+            next((prob for tid, prob in probs20 if tid == target), tail_floor), 1e-7)
+        logprobs.append(math.log(target_prob))
+        cand_top = {}
+        top1_text = ""
+        for rank, (token_id, prob) in enumerate(probs20[:10]):
+            text = vocab[int(token_id)] if int(token_id) < len(vocab) else ""
+            cand_top[text] = cand_top.get(text, 0.0) + float(prob)
+            if rank == 0:
+                top1_text = text
+        if top1_text == ref_entry.get("chosen", ""):
+            top1_matches += 1
+        ref_top = {str(k): float(v) for k, v in ref_entry.get("top_probs", {}).items()}
+        klds.append(calculate_kld(ref_top, cand_top))
+
+    avg_kld = sum(klds) / len(klds) if klds else 0.0
+    cand_ppl = math.exp(-sum(logprobs) / len(logprobs)) if logprobs else 0.0
+    ppl_deg = (cand_ppl - ref_ppl) / ref_ppl * 100.0
+    passed = avg_kld <= 0.02 and ppl_deg <= 0.5
+
+    result = {
+        "passed": passed,
+        "avg_top10_kld": avg_kld,
+        "top1_match": top1_matches / len(klds) if klds else 0.0,
+        "ref_ppl": ref_ppl,
+        "cand_ppl": cand_ppl,
+        "ppl_degradation_pct": ppl_deg,
+        "n_evaluated": len(klds),
+        "sequences": len(sequences),
+        "per_step_kld": klds,
+    }
+    print(json.dumps(result, indent=2))
+    (ROOT / f"benchmarks/results/v2_pure_eval{suffix}.json").write_text(json.dumps(result, indent=2))
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

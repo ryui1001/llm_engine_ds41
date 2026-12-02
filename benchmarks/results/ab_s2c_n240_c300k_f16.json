@@ -1,0 +1,61 @@
+{
+ "args": {
+  "custom": 1,
+  "profile": 1,
+  "skip_cpu": 0,
+  "gpu_exp": 240,
+  "ctx": 307200,
+  "np": 2,
+  "kv": "f16",
+  "ts": "40,48",
+  "prompts": "coding_512,math_512",
+  "n": 128,
+  "c2": true,
+  "port": 8099,
+  "tag": "s2c_n240_c300k_f16"
+ },
+ "runs": [
+  {
+   "prompt": "coding_512",
+   "mode": "C2",
+   "per_slot_tps": [
+    31.140212361536395,
+    31.14740669634908
+   ],
+   "sum_tps_timings": 62.28761905788548,
+   "agg_tps_wall": 36.60996488041978,
+   "prof": {
+    "n": 128,
+    "cpu_ms": 13.388359375,
+    "gpu_wait_ms": 12.2846875,
+    "cpu_experts": 53.765625
+   },
+   "vram_used_mib": [
+    47982,
+    47260,
+    28
+   ]
+  },
+  {
+   "prompt": "math_512",
+   "mode": "C2",
+   "per_slot_tps": [
+    30.245195657837765,
+    30.250634846492318
+   ],
+   "sum_tps_timings": 60.49583050433009,
+   "agg_tps_wall": 38.23515452514852,
+   "prof": {
+    "n": 128,
+    "cpu_ms": 14.33625,
+    "gpu_wait_ms": 13.234765625,
+    "cpu_experts": 58.6640625
+   },
+   "vram_used_mib": [
+    48002,
+    47282,
+    28
+   ]
+  }
+ ]
+}

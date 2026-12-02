@@ -3,10 +3,17 @@
 ## 0. コミュニケーションと安全ルール
 - 回答、実装計画（Implementation Plan）、タスクリスト、ベンチマーク記録はすべて **日本語** で記述すること。
 - ストレージは SSD 1 TB しかないため、50 GB を超えるモデルのダウンロードや大規模な中間ファイル生成を行う前に、必ず空き容量を確認し、破壊的な削除コマンドを実行する前はユーザーに確認すること。
+- **システム RAM 圧迫・OOM による PC クラッシュ／フリーズの絶対防止（最重要）**:
+  - 本環境の物理 RAM は **128 GB** である一方、ターゲットモデルは本体 139.8 GB＋Engram 110.6 GB（計 250.4 GB）と物理 RAM を大幅に上回るため、作業中は **常に RAM 消費量に細心の注意を払い、PC を落とさないこと**。
+  - **起動前の空きメモリ確認**: `llama-server` / `llama-cli` / モデルをロードするテストを実行する前は、必ず `free -h` や残留プロセス（`pgrep -a llama` 等）を確認し、不要なメモリ占有プロセスが残っていない状態で実行すること。**推論サーバーや重いテストを複数同時に多重起動してはならない。**
+  - **並列ビルド（`cmake --build -j`）のメモリ上限管理**: `nvcc` による CUDA カーネルの並列コンパイルは 1 ジョブあたり数 GB の RAM を消費する。モデルが RAM に常駐している状態や空き RAM に余裕がない状態では並列数を抑え（目安: 通常 `-j 8`〜`-j 16`、RAM 逼迫時は `-j 4` 以下）、無制限な `-j` 指定を行わないこと。
+  - **Engram / `mmap` / 再量子化の安全ガード厳守**: Engram（110.6 GB）は必ず `-lzm on`（`--lazy-mode on`）＋ `mmap` でオンデマンド参照し、`-lzm off` による全量ロードや OS スラッシングを起こさないこと。また、`DS41_RAM_GUARD`（`MemAvailable < 6 GiB` 停止や 95 GiB 上限）および GPU 転送後の `MADV_DONTNEED` 解放を絶対にバイパスしないこと。
+  - **異常検知時の即時停止**: スワップ多発や `MemAvailable` の急減（10 GiB 未満への低下など）が見られた場合は、即座に対象プロセスを停止し、原因を解消してから再開すること。
 - すべての最適化ステップは Git コミット単位で再現可能にし、計測結果を `benchmarks/log.md` に記録すること。
 
 ## 1. ミッション（汎用性皆無の極限特化）
-- 目的: 下記の **特定ハードウェア × 特定モデル1種のみ** で、既存の汎用エンジン（`llama.cpp` / `Strata`）を上回る推論速度（Prefill / Decode tok/s）を達成する専用推論エンジン（または `llama.cpp` ベースの最小特化パッチ系列）を構築・最適化する。
+- 目的: 下記の **特定ハードウェア × 特定モデル1種のみ** で、既存の汎用エンジンを上回る推論速度（Prefill / Decode tok/s）を達成する専用推論エンジンを構築・最適化する。
+- **V2 絶対ルール**: `third_party/llama.cpp` の `libllama` / `libggml` をリンク・呼び出し・インクルードしない。V1 で検証済みの数式・CUDA/AVX2 カーネルのコード片だけを `engine_v2/` へ自己完結形で移植する。
 - **汎用性は完全に捨ててよい**。他モデル・他GPU世代・他量子化形式の互換性を維持する必要はない。
 
 ## 2. ターゲット環境（ハードウェア仕様）
@@ -22,23 +29,25 @@
 - **モデル**: `unsloth/DeepSeek-V4.1-Flash-1017-GGUF` の **`UD-IQ1_M`**（Dynamic V3.1）
 - 構造: 552B MoE バックボーン（40層 × 384エキスパート = 15,360個、Causal Encoder-Decoder）＋ 196B Engram n-gram テーブル
 - サイズ内訳: 合計 250.4 GB ＝ **本体 139.8 GB** ＋ **Engram (`IQ4_NL`) 110.6 GB**
-- **投機的デコード**: 公式 **DSpark** ドラフター（`Q8_0` 約 8 GB または `BF16` 約 8.5 GB）を活用する。
+- **投機的デコード**: V2 では RTX 3090 専用の 3 層 CUDA ドラフターを自作する。`DFly2` を優先し、`DSpark` SPS を検討する。
 - **推奨サンプリング設定**: `temperature=1.0`, `top_p=1.0`, `top_k=0`, `min_p=0.0`（検証時の決定論チェックは `temp=0` を併用）。
 
-## 4. 目標アーキテクチャ（非対称4階層ハイブリッド実行）
-汎用エンジンの単純な層分割（PP）では A6000×2 の NVLink 帯域を遊ばせるため、以下を最終目標構成とする：
+## 4. 目標アーキテクチャ（V2 ネイティブ・3GPU 非対称構成）
+OpenAI 互換 API サーバー常駐運用（OpenCode ＋ Antigravity 同時接続）を前提とした以下を最終目標構成とする（詳細は `docs/roadmap_v2.md` を参照）：
 1. **Tier-1（RTX A6000 × 2 / NVLink 96 GB）**:
-   - Attention・KVキャッシュ・Dense層・Router・Shared Expert を **TP=2**（NVLink P2P AllReduce）で並列実行。
-   - 高頻度（ホット）な MoE Routed Expert（約 75〜80 GB 分）を **EP=2**（Expert Parallelism）で2枚に分散常駐させる。
+   - Attention・**200K 分の Unified KV キャッシュ（均等時 100K × 2、偏り時 140K＋60K）**・Dense層・Router・Shared Expert を **TP=2**（NVLink P2P FP32 決定的 AllReduce）で並列実行する。
+   - 高頻度な MoE Routed Expert を **非対称 EP** で配置する。GPU 0 / GPU 1 の実空きに応じて `N_gpu0 != N_gpu1` を許可し、`n_ff_exp = 2304` を分割しない。メタバッファは使用しない。
+   - V2-M1 は合計 256 個以上を目標とし、物理最大値が 248〜255 個ならその最大値を合格値として記録する。
 2. **Tier-2（RTX 3090 / PCIe 4.0 24 GB / 936 GB/s）**:
-   - **A6000 の TP グループには混ぜないこと**（PCIe 同期律速を防ぐため）。
-   - **DSpark（8 GB）を常駐**させ、高速にドラフト生成を行う。
-   - 残り約 14〜15 GB に準ホットな MoE Expert を配置し、A6000×2 の計算裏で **数KBの隠れベクトルのみ** を PCIe 転送して並列計算する。
+   - **A6000 の TP グループには混ぜないこと**。
+   - V2 では 3 層 CUDA ドラフターのみを常駐させ、単独（C=1）時に高速にドラフト生成する。`DFly2` を優先し、`DSpark` SPS を検討する。
+   - **RTX 3090 への MoE エキスパート配置は全面禁止**とする。空き **14 GiB 以上を常時死守**する。
 3. **Tier-3（EPYC 7402P + 128 GB RAM）**:
-   - VRAM から溢れたコールドな MoE Expert（約 35〜40 GB）をピン留め RAM に配置し、24コア CPU で GPU と非同期並列計算して合流する。
-   - 余剰 RAM（約 70〜75 GB）は SSD 上の Engram テーブルのホット行キャッシュに充てる。
+   - VRAM から溢れたコールドな MoE Expert は `mmap` ポインタを保持し、世代番号同期 Pinned CUDA Mailbox 経由で Zen 2 AVX2 カーネルと GPU を非同期並列実行する。
+   - 常駐アイドル時は condvar スリープとし、CPU 使用率 0% を目標にする。
+   - Engram テーブルは `mmap` のまま保持し、`MADV_HUGEPAGE` と `numactl --interleave=all` を活用する。`MemAvailable < 16 GiB` では停止する。
 4. **Tier-4（SSD 1 TB）**:
-   - Engram テーブル（110.6 GB）を `mmap` / `O_DIRECT` / `io_uring` でオンデマンド読み込みする。
+   - Engram テーブル（110.6 GB, `IQ4_NL`）を `mmap` でオンデマンド参照する。
 
 ## 5. 品質ゲートと禁止事項（最重要・絶対厳守）
 速度のためなら何でもしてよいわけではない。以下を破る最適化は即座に却下する：
@@ -48,17 +57,16 @@
   - 固定評価テキストでの **Perplexity 悪化が +0.5% 以内**、かつ **平均 KL Divergence がベースライン比 0.02 以内** であること
 - 品質テストをスキップして `tok/s` だけを報告してはならない。
 
-## 6. 開発フェーズ（必ず順番に進めること）
-1. **Phase 0（実機計測・環境診断）**:
-   - `nvidia-smi topo -m` で A6000 間の `NV4` 接続と GPU インデックスを確認。
-   - CUDA P2P 帯域テスト（片道 50 GB/s 以上出るか）、EPYC メモリ帯域、SSD ランダムリード、ディスク空き容量を計測し `docs/hardware_profile.md` に記録。
-2. **Phase 1（ベースライン構築 & 品質ハーネス作成）**:
-   - `llama.cpp`（DeepSeek-V4.1 + Engram SSD オフロード対応ビルド）で `UD-IQ1_M` を動かし、Prefill / Decode `tok/s`・VRAM/RAM 使用量・基準ロジット／出力を保存。
-   - 以降すべての候補を自動採点する検証スクリプト `scripts/eval_gate.py`（速度＋KLD/PPL＋Greedy一致率）を先に完成させる。
-3. **Phase 2（方針決定 & 最小プロトタイプ）**:
-   - Phase 0–1 のボトルネック分析をもとに、「`llama.cpp` への最小特化パッチ系列」か「C++/CUDA 独立エンジン（または `crit` 基盤）」かの実装計画を提示し、ユーザーの承認を得る。
-   - まず A6000×2（NVLink）での TP=2 / EP=2 動作と品質ゲート通過を達成する。
-4. **Phase 3（3GPU 非対称オフロード & DSpark 統合）**:
-   - RTX 3090 への DSpark 固定配置＋Tier-2 MoE 並列実行、EPYC での Tier-3 非同期実行、RAM 上の Engram キャッシュを順に組み込み、毎回 `eval_gate.py` を通す。
-5. **Phase 4（プロファイラ駆動のカーネル最適化）**:
-   - `nsys` / `ncu` のプロファイル結果に基づき、`sm_86` 特化 `IQ1_M` 展開＋融合カーネル、CUDA Graph 化、通信と計算のオーバーラップを反復改善する。
+## 6. 開発フェーズ・ロードマップ（必ず順番に進めること）
+詳細仕様と合格基準は [`docs/roadmap_v2.md`](docs/roadmap_v2.md) を参照。
+
+- **V2-M1（進行中）: 自前 GGUF `mmap` ローダーと非対称 EP**
+  - 5 シャードの高速パース、量子化ブロック計算、GPU 0 / GPU 1 の個別常駐数決定、CPU/Engram の `mmap` 保持、RAM 安全ガードを実装する。
+- **V2-M2: 自前 Decode**
+  - 40 層 CUDA Graph、NVLink P2P FP32 AllReduce、Zen 2 AVX2 1 / 2 / 4-token、動的 LRU エキスパートキャッシュを実装し、単独 80+ tok/s と品質ゲート PASS を達成する。
+- **V2-M3: CED 専用 Prefill と 200K DSV4 KV**
+  - 21〜39 層中間スキップ、FP32 P2P、Grouped GEMM、自前 200K KV を実装し、`KLD <= 0.02` を根治する。
+- **V2-M4: RTX 3090 専用ドラフター**
+  - 3 層 CUDA ドラフターを実装し、単独 100〜150+ tok/s を達成する。3090 空き 14 GiB 以上を死守する。
+- **V2-M5: OpenAI 互換常駐サーバー**
+  - condvar によるアイドル時 CPU 0%、RAM/VRAM 安全ガード、systemd 化、耐久検証を完了する。

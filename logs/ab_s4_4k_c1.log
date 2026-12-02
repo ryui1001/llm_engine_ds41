@@ -1,0 +1,433 @@
+0.00.550.778 I srv  llama_server: initializing ...
+0.00.550.795 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.553.044 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.560.844 I srv    load_model: loading model 'models/UD-IQ1_M/DeepSeek-V4.1-Flash-1017-UD-IQ1_M-00001-of-00005.gguf'
+0.00.561.030 W common_fit_params: failed to fit params to free device memory: llama_params_fit is not implemented for SPLIT_MODE_TENSOR, abort
+0.01.102.291 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.01.102.384 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+0.10.017.302 W [DS41-RAM-GUARD] ulimit -l is 8192 KB (< 30 GB). mlock(30GB) would fail; falling back to madvise (WILLNEED for CPU MoE + DONTNEED after GPU upload). To enable mlock, set '* soft/hard memlock unlimited' in /etc/security/limits.conf.
+[DS41-HYBRID-MOE] Initialized: layers=40, gpu_experts=256/384, threads=32, mailbox=0x7ba6b6600000
+[DS41-RAM-GUARD] CPU MoE plan: n_cpu=128/layer, qtype=iq1_s, estimated=32.96 GiB (limit=95.00 GiB)
+[DS41-HYBRID-MOE] Prefaulting 41.04 GiB (15360 chunks) of CPU MoE weights into RAM...
+[DS41-HYBRID-MOE] Prefault complete: 41.04 GiB in 25.24s (1.75 GB/s). All SSD page faults eliminated.
+1.21.540.050 W NCCL not compiled in; falling back to internal AllReduce.  Recompile with -DGGML_CUDA_NCCL=ON for best multi-GPU performance.
+1.21.785.916 I cmn          init: llama threadpool init, n_threads = 8
+[CPU-WORKER-RECV] s=0 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=1 req=1 done=0 n_tokens=2
+[CUDA-TIMEOUT] il=0 waiting for cpu_done_seq >= 1, got 0
+[CUDA-TIMEOUT] il=0 waiting for cpu_done_seq >= 1, got 0
+[CPU-WORKER-RECV] s=2 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=3 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=4 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=5 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=6 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=7 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=8 req=1 done=0 n_tokens=2
+[CPU-WORKER-RECV] s=9 req=1 done=0 n_tokens=2
+[CUDA-TIMEOUT] il=0 waiting for cpu_done_seq >= 1, got 0
+[CUDA-TIMEOUT] il=0 waiting for cpu_done_seq >= 1, got 0
+[CUDA-TIMEOUT] il=0 waiting for cpu_done_seq >= 1, got 0
+[CUDA-TIMEOUT] il=0 waiting for cpu_done_seq >= 1, got 0
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6548.66 gpu_wait_ms=6525.79 cpu_experts=111
+[DS41_PROFILE] splits=2 total_ms=6851.83 gpu_ms=6848.96 cpu_non_moe_ms=1.46 cpu_moe_exps_ms=0.00 engram_ms=0.40 sync_copy_ms=1.00
+[DS41-HYBRID-CPU] tok=1 cpu_ms=53.92 gpu_wait_ms=23.40 cpu_experts=99
+[DS41_PROFILE] splits=2 total_ms=146.37 gpu_ms=142.99 cpu_non_moe_ms=0.01 cpu_moe_exps_ms=0.00 engram_ms=2.62 sync_copy_ms=0.74
+1.28.896.645 I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 8192, kv_unified = 'false'
+1.28.947.413 W srv          init: chat template supports preserving reasoning, it is enabled by default (may use more tokens, disable via --no-reasoning-preserve)
+1.28.947.649 I srv  server_run_i: model loaded
+1.28.947.962 I srv  server_on_li: listening on http://127.0.0.1:8099
+1.29.417.334 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+1.29.417.389 I slot launch_slot_: id  0 | task 0 | processing task, is_child = 0
+[DS41_PROFILE] splits=2 total_ms=1463.97 gpu_ms=1407.83 cpu_non_moe_ms=50.46 cpu_moe_exps_ms=0.00 engram_ms=4.51 sync_copy_ms=1.16
+[DS41-HYBRID-CPU] tok=1 cpu_ms=139.47 gpu_wait_ms=128.16 cpu_experts=130
+[DS41_PROFILE] splits=2 total_ms=216.24 gpu_ms=213.59 cpu_non_moe_ms=0.77 cpu_moe_exps_ms=0.00 engram_ms=0.81 sync_copy_ms=1.07
+[DS41-HYBRID-CPU] tok=1 cpu_ms=72.05 gpu_wait_ms=63.84 cpu_experts=124
+[DS41_PROFILE] splits=2 total_ms=117.78 gpu_ms=115.35 cpu_non_moe_ms=0.84 cpu_moe_exps_ms=0.00 engram_ms=0.66 sync_copy_ms=0.93
+[DS41-CUSTOM] 40-layer TP=2 custom forward engine initialized (skip_cpu=0, output_split=1, mailbox=0x7ba6b6600000, hc_fn_type=f32, gate_type=iq1_s, down_type=iq1_s)
+[DS41-KV-OFFS step=1] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=33.46 gpu_wait_ms=29.90 cpu_experts=38
+[DS41-KV-OFFS step=2] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=24.85 gpu_wait_ms=22.91 cpu_experts=36
+[DS41-KV-OFFS step=3] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=17.64 gpu_wait_ms=15.65 cpu_experts=26
+[DS41-KV-OFFS step=4] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=11.45 gpu_wait_ms=10.23 cpu_experts=20
+[DS41-KV-OFFS step=5] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=35.39 gpu_wait_ms=32.82 cpu_experts=38
+[DS41-KV-OFFS step=6] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=22.01 gpu_wait_ms=20.50 cpu_experts=24
+[DS41-KV-OFFS step=7] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=18.97 gpu_wait_ms=16.05 cpu_experts=32
+[DS41-KV-OFFS step=8] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=14.87 gpu_wait_ms=12.32 cpu_experts=32
+[DS41-KV-OFFS step=9] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=21.91 gpu_wait_ms=19.40 cpu_experts=43
+[DS41-KV-OFFS step=10] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=31.05 gpu_wait_ms=27.99 cpu_experts=47
+[DS41-KV-OFFS step=11] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=19.93 gpu_wait_ms=17.20 cpu_experts=34
+[DS41-KV-OFFS step=12] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=16.33 gpu_wait_ms=15.08 cpu_experts=18
+[DS41-KV-OFFS step=13] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=35.89 gpu_wait_ms=33.01 cpu_experts=48
+[DS41-KV-OFFS step=14] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=15.92 gpu_wait_ms=12.87 cpu_experts=43
+[DS41-KV-OFFS step=15] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=28.65 gpu_wait_ms=26.18 cpu_experts=54
+1.31.987.777 I slot print_timing: id  0 | task 0 | prompt eval time =    1924.37 ms /    35 tokens (   54.98 ms per token,    18.19 tokens per second)
+1.31.987.783 I slot print_timing: id  0 | task 0 |        eval time =     645.98 ms /    16 tokens (   43.07 ms per token,    23.22 tokens per second)
+1.31.987.785 I slot print_timing: id  0 | task 0 |       total time =    2570.35 ms /    51 tokens
+1.31.987.790 I slot print_timing: id  0 | task 0 |    graphs reused =          1
+1.31.987.791 I slot print_timing: id  0 | task 0 |   graph reallocs =          2    /     0        (same size) / (changed size)
+1.31.988.654 I slot      release: id  0 | task 0 | stop processing: n_tokens = 50, truncated = 0
+1.32.000.100 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 1.000 (> 0.100 thold), f_keep = 0.700
+1.32.000.161 I slot launch_slot_: id  0 | task 19 | processing task, is_child = 0
+[CUDA-TIMEOUT] il=0 waiting for cpu_done_seq >= 20, got 19
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2190.19 gpu_wait_ms=2171.91 cpu_experts=124
+[DS41_PROFILE] splits=2 total_ms=2277.38 gpu_ms=2276.48 cpu_non_moe_ms=0.02 cpu_moe_exps_ms=0.00 engram_ms=0.17 sync_copy_ms=0.70
+[DS41-KV-OFFS step=16] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=24.94 gpu_wait_ms=21.95 cpu_experts=39
+[DS41-KV-OFFS step=17] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=27.46 gpu_wait_ms=24.84 cpu_experts=39
+[DS41-KV-OFFS step=18] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=7.19 gpu_wait_ms=5.31 cpu_experts=25
+[DS41-KV-OFFS step=19] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.47 gpu_wait_ms=7.05 cpu_experts=21
+[DS41-KV-OFFS step=20] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=12.08 gpu_wait_ms=9.88 cpu_experts=37
+[DS41-KV-OFFS step=21] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.37 gpu_wait_ms=7.42 cpu_experts=27
+[DS41-KV-OFFS step=22] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.72 gpu_wait_ms=6.21 cpu_experts=30
+[DS41-KV-OFFS step=23] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.76 gpu_wait_ms=6.57 cpu_experts=31
+[DS41-KV-OFFS step=24] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=13.95 gpu_wait_ms=11.54 cpu_experts=45
+[DS41-KV-OFFS step=25] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=14.20 gpu_wait_ms=11.41 cpu_experts=46
+[DS41-KV-OFFS step=26] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=12.13 gpu_wait_ms=9.59 cpu_experts=33
+[DS41-KV-OFFS step=27] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=10.38 gpu_wait_ms=8.88 cpu_experts=21
+[DS41-KV-OFFS step=28] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=13.76 gpu_wait_ms=10.94 cpu_experts=49
+[DS41-KV-OFFS step=29] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=10.84 gpu_wait_ms=8.20 cpu_experts=39
+[DS41-KV-OFFS step=30] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=256
+[DS41-HYBRID-CPU] tok=1 cpu_ms=14.82 gpu_wait_ms=12.52 cpu_experts=54
+1.34.694.710 I slot print_timing: id  0 | task 19 | prompt eval time =    2281.46 ms /     4 tokens (  570.36 ms per token,     1.75 tokens per second)
+1.34.694.719 I slot print_timing: id  0 | task 19 |        eval time =     413.06 ms /    16 tokens (   27.54 ms per token,    36.31 tokens per second)
+1.34.694.720 I slot print_timing: id  0 | task 19 |       total time =    2694.52 ms /    20 tokens
+1.34.694.722 I slot print_timing: id  0 | task 19 |    graphs reused =          2
+1.34.694.723 I slot print_timing: id  0 | task 19 |   graph reallocs =          2    /     0        (same size) / (changed size)
+1.34.694.747 I slot      release: id  0 | task 19 | stop processing: n_tokens = 50, truncated = 0
+1.36.117.408 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 50, t_last = 130194279392
+1.36.120.254 I slot launch_slot_: id  0 | task 36 | processing task, is_child = 0
+[DS41_PROFILE] splits=2 total_ms=366.58 gpu_ms=359.69 cpu_non_moe_ms=3.25 cpu_moe_exps_ms=0.00 engram_ms=2.53 sync_copy_ms=1.10
+[DS41_PROFILE] splits=2 total_ms=2575.08 gpu_ms=2543.11 cpu_non_moe_ms=14.42 cpu_moe_exps_ms=0.00 engram_ms=13.25 sync_copy_ms=4.29
+[DS41_PROFILE] splits=2 total_ms=1185.60 gpu_ms=1171.02 cpu_non_moe_ms=0.52 cpu_moe_exps_ms=0.00 engram_ms=6.04 sync_copy_ms=8.02
+[DS41_PROFILE] splits=2 total_ms=1313.87 gpu_ms=1306.01 cpu_non_moe_ms=0.40 cpu_moe_exps_ms=0.00 engram_ms=3.13 sync_copy_ms=4.33
+[DS41_PROFILE] splits=2 total_ms=1156.42 gpu_ms=1137.57 cpu_non_moe_ms=6.28 cpu_moe_exps_ms=0.00 engram_ms=8.09 sync_copy_ms=4.48
+1.43.075.706 I slot print_timing: id  0 | task 36 | prompt processing, n_tokens =   2061, progress = 0.59, t =   6.96 s / 296.32 tokens per second
+[DS41_PROFILE] splits=2 total_ms=1207.55 gpu_ms=1180.91 cpu_non_moe_ms=9.94 cpu_moe_exps_ms=0.00 engram_ms=12.05 sync_copy_ms=4.64
+[DS41_PROFILE] splits=2 total_ms=985.09 gpu_ms=945.14 cpu_non_moe_ms=9.87 cpu_moe_exps_ms=0.00 engram_ms=24.00 sync_copy_ms=6.08
+1.45.379.778 I slot print_timing: id  0 | task 36 | prompt processing, n_tokens =   3004, progress = 0.85, t =   9.26 s / 324.42 tokens per second
+[DS41_PROFILE] splits=2 total_ms=1414.08 gpu_ms=1384.48 cpu_non_moe_ms=17.85 cpu_moe_exps_ms=0.00 engram_ms=6.95 sync_copy_ms=4.79
+1.46.866.955 I slot print_timing: id  0 | task 36 | prompt processing, n_tokens =   3516, progress = 1.00, t =  10.75 s / 327.17 tokens per second
+[DS41-HYBRID-CPU] tok=1 cpu_ms=79.99 gpu_wait_ms=71.29 cpu_experts=83
+[DS41_PROFILE] splits=2 total_ms=140.66 gpu_ms=131.37 cpu_non_moe_ms=7.59 cpu_moe_exps_ms=0.00 engram_ms=0.66 sync_copy_ms=1.04
+[DS41-HYBRID-CPU] tok=1 cpu_ms=13.78 gpu_wait_ms=12.78 cpu_experts=40
+[DS41-HYBRID-CPU] tok=1 cpu_ms=23.06 gpu_wait_ms=23.17 cpu_experts=36
+[DS41-HYBRID-CPU] tok=1 cpu_ms=7.32 gpu_wait_ms=9.89 cpu_experts=25
+[DS41-HYBRID-CPU] tok=1 cpu_ms=7.72 gpu_wait_ms=6.99 cpu_experts=23
+[DS41-HYBRID-CPU] tok=1 cpu_ms=18.17 gpu_wait_ms=19.39 cpu_experts=37
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.53 gpu_wait_ms=11.03 cpu_experts=25
+[DS41-HYBRID-CPU] tok=1 cpu_ms=7.84 gpu_wait_ms=10.63 cpu_experts=15
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.24 gpu_wait_ms=5.69 cpu_experts=15
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.11 gpu_wait_ms=4.74 cpu_experts=17
+[DS41-KV-OFFS step=40] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=768
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.65 gpu_wait_ms=1.99 cpu_experts=9
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.72 gpu_wait_ms=3.11 cpu_experts=9
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.42 gpu_wait_ms=5.05 cpu_experts=13
+[DS41-HYBRID-CPU] tok=1 cpu_ms=13.89 gpu_wait_ms=15.61 cpu_experts=30
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.60 gpu_wait_ms=10.53 cpu_experts=17
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6.33 gpu_wait_ms=4.40 cpu_experts=18
+[DS41-HYBRID-CPU] tok=1 cpu_ms=15.77 gpu_wait_ms=15.88 cpu_experts=37
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6.71 gpu_wait_ms=7.52 cpu_experts=17
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.40 gpu_wait_ms=7.54 cpu_experts=14
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.11 gpu_wait_ms=6.91 cpu_experts=13
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6.80 gpu_wait_ms=7.95 cpu_experts=16
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.04 gpu_wait_ms=6.39 cpu_experts=13
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6.98 gpu_wait_ms=6.97 cpu_experts=18
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.33 gpu_wait_ms=4.20 cpu_experts=19
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6.80 gpu_wait_ms=9.01 cpu_experts=17
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.52 gpu_wait_ms=5.24 cpu_experts=9
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4.07 gpu_wait_ms=2.80 cpu_experts=14
+[DS41-HYBRID-CPU] tok=1 cpu_ms=10.28 gpu_wait_ms=12.08 cpu_experts=23
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.56 gpu_wait_ms=7.40 cpu_experts=23
+[DS41-HYBRID-CPU] tok=1 cpu_ms=11.09 gpu_wait_ms=12.50 cpu_experts=34
+[DS41-KV-OFFS step=60] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=768
+[DS41-HYBRID-CPU] tok=1 cpu_ms=13.42 gpu_wait_ms=14.98 cpu_experts=25
+[DS41-HYBRID-CPU] tok=1 cpu_ms=16.48 gpu_wait_ms=16.55 cpu_experts=34
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6.11 gpu_wait_ms=7.55 cpu_experts=14
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.02 gpu_wait_ms=1.62 cpu_experts=7
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4.34 gpu_wait_ms=5.44 cpu_experts=15
+[DS41-HYBRID-CPU] tok=1 cpu_ms=11.68 gpu_wait_ms=12.05 cpu_experts=37
+[DS41-HYBRID-CPU] tok=1 cpu_ms=3.87 gpu_wait_ms=3.38 cpu_experts=8
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4.60 gpu_wait_ms=5.16 cpu_experts=11
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.05 gpu_wait_ms=3.44 cpu_experts=17
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.74 gpu_wait_ms=8.06 cpu_experts=30
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.30 gpu_wait_ms=4.80 cpu_experts=13
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.68 gpu_wait_ms=1.79 cpu_experts=9
+[DS41-HYBRID-CPU] tok=1 cpu_ms=3.87 gpu_wait_ms=2.85 cpu_experts=13
+[DS41-HYBRID-CPU] tok=1 cpu_ms=7.58 gpu_wait_ms=6.57 cpu_experts=16
+[DS41-HYBRID-CPU] tok=1 cpu_ms=15.85 gpu_wait_ms=13.01 cpu_experts=38
+[DS41-HYBRID-CPU] tok=1 cpu_ms=3.83 gpu_wait_ms=3.19 cpu_experts=13
+[DS41-HYBRID-CPU] tok=1 cpu_ms=0.91 gpu_wait_ms=0.39 cpu_experts=3
+[DS41-HYBRID-CPU] tok=1 cpu_ms=3.60 gpu_wait_ms=2.96 cpu_experts=9
+[DS41-HYBRID-CPU] tok=1 cpu_ms=7.24 gpu_wait_ms=7.64 cpu_experts=14
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6.28 gpu_wait_ms=4.29 cpu_experts=21
+[DS41-KV-OFFS step=80] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=768
+[DS41-HYBRID-CPU] tok=1 cpu_ms=15.16 gpu_wait_ms=13.36 cpu_experts=32
+[DS41-HYBRID-CPU] tok=1 cpu_ms=10.94 gpu_wait_ms=8.92 cpu_experts=31
+[DS41-HYBRID-CPU] tok=1 cpu_ms=10.45 gpu_wait_ms=8.49 cpu_experts=31
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6.38 gpu_wait_ms=5.14 cpu_experts=22
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.14 gpu_wait_ms=6.36 cpu_experts=24
+[DS41-HYBRID-CPU] tok=1 cpu_ms=7.59 gpu_wait_ms=5.94 cpu_experts=21
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.22 gpu_wait_ms=7.74 cpu_experts=25
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.00 gpu_wait_ms=3.63 cpu_experts=17
+[DS41-HYBRID-CPU] tok=1 cpu_ms=7.51 gpu_wait_ms=5.73 cpu_experts=22
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.64 gpu_wait_ms=6.47 cpu_experts=26
+[DS41-HYBRID-CPU] tok=1 cpu_ms=10.88 gpu_wait_ms=8.62 cpu_experts=33
+[DS41-HYBRID-CPU] tok=1 cpu_ms=24.61 gpu_wait_ms=22.08 cpu_experts=42
+[DS41-HYBRID-CPU] tok=1 cpu_ms=12.71 gpu_wait_ms=10.89 cpu_experts=42
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.06 gpu_wait_ms=6.46 cpu_experts=23
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6.02 gpu_wait_ms=4.22 cpu_experts=21
+[DS41-HYBRID-CPU] tok=1 cpu_ms=16.39 gpu_wait_ms=14.33 cpu_experts=27
+[DS41-HYBRID-CPU] tok=1 cpu_ms=27.20 gpu_wait_ms=22.99 cpu_experts=66
+[DS41-HYBRID-CPU] tok=1 cpu_ms=13.38 gpu_wait_ms=12.30 cpu_experts=39
+[DS41-HYBRID-CPU] tok=1 cpu_ms=12.48 gpu_wait_ms=9.78 cpu_experts=34
+[DS41-HYBRID-CPU] tok=1 cpu_ms=7.24 gpu_wait_ms=5.46 cpu_experts=25
+[DS41-KV-OFFS step=100] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=768
+[DS41-HYBRID-CPU] tok=1 cpu_ms=10.71 gpu_wait_ms=8.55 cpu_experts=32
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.54 gpu_wait_ms=6.12 cpu_experts=29
+[DS41-HYBRID-CPU] tok=1 cpu_ms=10.05 gpu_wait_ms=8.91 cpu_experts=25
+[DS41-HYBRID-CPU] tok=1 cpu_ms=11.08 gpu_wait_ms=8.71 cpu_experts=33
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.94 gpu_wait_ms=3.99 cpu_experts=20
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.86 gpu_wait_ms=6.52 cpu_experts=31
+[DS41-HYBRID-CPU] tok=1 cpu_ms=13.10 gpu_wait_ms=10.49 cpu_experts=45
+[DS41-HYBRID-CPU] tok=1 cpu_ms=14.07 gpu_wait_ms=10.96 cpu_experts=50
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.27 gpu_wait_ms=7.20 cpu_experts=26
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6.16 gpu_wait_ms=4.34 cpu_experts=21
+[DS41-HYBRID-CPU] tok=1 cpu_ms=12.26 gpu_wait_ms=10.17 cpu_experts=29
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.46 gpu_wait_ms=9.33 cpu_experts=33
+[DS41-HYBRID-CPU] tok=1 cpu_ms=14.12 gpu_wait_ms=11.01 cpu_experts=50
+[DS41-HYBRID-CPU] tok=1 cpu_ms=12.58 gpu_wait_ms=10.36 cpu_experts=44
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.06 gpu_wait_ms=6.07 cpu_experts=28
+[DS41-HYBRID-CPU] tok=1 cpu_ms=11.84 gpu_wait_ms=9.17 cpu_experts=35
+[DS41-HYBRID-CPU] tok=1 cpu_ms=15.33 gpu_wait_ms=12.65 cpu_experts=45
+[DS41-HYBRID-CPU] tok=1 cpu_ms=12.25 gpu_wait_ms=9.91 cpu_experts=43
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6.36 gpu_wait_ms=4.64 cpu_experts=22
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.57 gpu_wait_ms=7.65 cpu_experts=31
+[DS41-KV-OFFS step=120] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=768
+[DS41-HYBRID-CPU] tok=1 cpu_ms=13.68 gpu_wait_ms=13.43 cpu_experts=43
+[DS41-HYBRID-CPU] tok=1 cpu_ms=18.17 gpu_wait_ms=18.95 cpu_experts=51
+[DS41-HYBRID-CPU] tok=1 cpu_ms=12.12 gpu_wait_ms=13.89 cpu_experts=33
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4.01 gpu_wait_ms=2.61 cpu_experts=14
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4.45 gpu_wait_ms=7.04 cpu_experts=15
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.25 gpu_wait_ms=6.07 cpu_experts=13
+[DS41-HYBRID-CPU] tok=1 cpu_ms=11.31 gpu_wait_ms=14.09 cpu_experts=31
+[DS41-HYBRID-CPU] tok=1 cpu_ms=11.61 gpu_wait_ms=15.92 cpu_experts=41
+[DS41-HYBRID-CPU] tok=1 cpu_ms=12.72 gpu_wait_ms=15.93 cpu_experts=43
+[DS41-HYBRID-CPU] tok=1 cpu_ms=10.17 gpu_wait_ms=11.91 cpu_experts=28
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.65 gpu_wait_ms=9.76 cpu_experts=30
+[DS41-HYBRID-CPU] tok=1 cpu_ms=3.72 gpu_wait_ms=5.34 cpu_experts=13
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.82 gpu_wait_ms=7.97 cpu_experts=32
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4.25 gpu_wait_ms=5.67 cpu_experts=10
+[DS41-HYBRID-CPU] tok=1 cpu_ms=3.19 gpu_wait_ms=2.16 cpu_experts=11
+[DS41-HYBRID-CPU] tok=1 cpu_ms=7.82 gpu_wait_ms=9.73 cpu_experts=22
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.72 gpu_wait_ms=3.54 cpu_experts=9
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.32 gpu_wait_ms=3.35 cpu_experts=8
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4.79 gpu_wait_ms=3.27 cpu_experts=17
+[DS41-HYBRID-CPU] tok=1 cpu_ms=16.27 gpu_wait_ms=14.76 cpu_experts=39
+[DS41-KV-OFFS step=140] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=768
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4.42 gpu_wait_ms=5.24 cpu_experts=15
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.07 gpu_wait_ms=2.44 cpu_experts=7
+1.50.052.339 I slot print_timing: id  0 | task 36 | n_gen =    112, tg =  36.97 t/s, tg_3s =  37.31 t/s
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.63 gpu_wait_ms=1.73 cpu_experts=9
+[DS41-HYBRID-CPU] tok=1 cpu_ms=7.38 gpu_wait_ms=11.23 cpu_experts=21
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.42 gpu_wait_ms=3.00 cpu_experts=8
+[DS41-HYBRID-CPU] tok=1 cpu_ms=0.90 gpu_wait_ms=0.57 cpu_experts=3
+[DS41-HYBRID-CPU] tok=1 cpu_ms=0.88 gpu_wait_ms=0.73 cpu_experts=3
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.95 gpu_wait_ms=5.29 cpu_experts=10
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.82 gpu_wait_ms=2.35 cpu_experts=10
+[DS41-HYBRID-CPU] tok=1 cpu_ms=7.84 gpu_wait_ms=9.68 cpu_experts=28
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6.06 gpu_wait_ms=8.72 cpu_experts=20
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.64 gpu_wait_ms=2.79 cpu_experts=3
+[DS41-HYBRID-CPU] tok=1 cpu_ms=1.50 gpu_wait_ms=1.39 cpu_experts=5
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4.84 gpu_wait_ms=4.22 cpu_experts=8
+[DS41-HYBRID-CPU] tok=1 cpu_ms=1.82 gpu_wait_ms=1.18 cpu_experts=6
+[DS41-HYBRID-CPU] tok=1 cpu_ms=7.27 gpu_wait_ms=6.96 cpu_experts=25
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.95 gpu_wait_ms=2.27 cpu_experts=10
+[DS41-HYBRID-CPU] tok=1 cpu_ms=1.43 gpu_wait_ms=1.10 cpu_experts=5
+1.50.401.860 I slot print_timing: id  0 | task 36 | prompt eval time =   10929.89 ms /  3520 tokens (    3.11 ms per token,   322.05 tokens per second)
+1.50.401.870 I slot print_timing: id  0 | task 36 |        eval time =    3351.58 ms /   128 tokens (   26.39 ms per token,    37.89 tokens per second)
+1.50.401.872 I slot print_timing: id  0 | task 36 |       total time =   14281.46 ms /  3648 tokens
+1.50.401.873 I slot print_timing: id  0 | task 36 |    graphs reused =          2
+1.50.401.874 I slot print_timing: id  0 | task 36 |   graph reallocs =          9    /     0        (same size) / (changed size)
+1.50.405.151 I slot      release: id  0 | task 36 | stop processing: n_tokens = 3674, truncated = 0
+1.51.302.249 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 3674, t_last = 130209989803
+1.51.318.160 I slot launch_slot_: id  0 | task 169 | processing task, is_child = 0
+[DS41_PROFILE] splits=2 total_ms=1987.42 gpu_ms=1958.05 cpu_non_moe_ms=8.09 cpu_moe_exps_ms=0.00 engram_ms=17.05 sync_copy_ms=4.21
+[DS41_PROFILE] splits=2 total_ms=1097.62 gpu_ms=1072.43 cpu_non_moe_ms=9.87 cpu_moe_exps_ms=0.00 engram_ms=10.85 sync_copy_ms=4.47
+[DS41_PROFILE] splits=2 total_ms=1057.52 gpu_ms=1034.49 cpu_non_moe_ms=9.86 cpu_moe_exps_ms=0.00 engram_ms=8.69 sync_copy_ms=4.47
+[DS41_PROFILE] splits=2 total_ms=1140.70 gpu_ms=1102.97 cpu_non_moe_ms=10.56 cpu_moe_exps_ms=0.00 engram_ms=21.86 sync_copy_ms=5.32
+1.56.893.107 I slot print_timing: id  0 | task 169 | prompt processing, n_tokens =   2048, progress = 0.59, t =   5.57 s / 367.36 tokens per second
+[DS41_PROFILE] splits=2 total_ms=1295.07 gpu_ms=1283.99 cpu_non_moe_ms=1.71 cpu_moe_exps_ms=0.00 engram_ms=5.00 sync_copy_ms=4.38
+[DS41_PROFILE] splits=2 total_ms=1092.04 gpu_ms=1052.38 cpu_non_moe_ms=9.51 cpu_moe_exps_ms=0.00 engram_ms=24.00 sync_copy_ms=6.15
+1.59.376.077 I slot print_timing: id  0 | task 169 | prompt processing, n_tokens =   2982, progress = 0.85, t =   8.06 s / 370.07 tokens per second
+[DS41_PROFILE] splits=2 total_ms=1328.22 gpu_ms=1318.92 cpu_non_moe_ms=1.71 cpu_moe_exps_ms=0.00 engram_ms=3.14 sync_copy_ms=4.44
+2.00.759.238 I slot print_timing: id  0 | task 169 | prompt processing, n_tokens =   3494, progress = 1.00, t =   9.44 s / 370.09 tokens per second
+[DS41-HYBRID-CPU] tok=1 cpu_ms=18.81 gpu_wait_ms=9.91 cpu_experts=64
+[DS41_PROFILE] splits=2 total_ms=75.36 gpu_ms=74.10 cpu_non_moe_ms=0.02 cpu_moe_exps_ms=0.00 engram_ms=0.19 sync_copy_ms=1.05
+[DS41-HYBRID-CPU] tok=1 cpu_ms=10.35 gpu_wait_ms=11.16 cpu_experts=36
+[DS41-HYBRID-CPU] tok=1 cpu_ms=10.29 gpu_wait_ms=13.66 cpu_experts=36
+[DS41-KV-OFFS step=160] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=768
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6.40 gpu_wait_ms=6.31 cpu_experts=22
+[DS41-HYBRID-CPU] tok=1 cpu_ms=7.54 gpu_wait_ms=9.49 cpu_experts=26
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.38 gpu_wait_ms=8.12 cpu_experts=29
+[DS41-HYBRID-CPU] tok=1 cpu_ms=20.89 gpu_wait_ms=21.54 cpu_experts=33
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.19 gpu_wait_ms=6.32 cpu_experts=18
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6.96 gpu_wait_ms=6.07 cpu_experts=24
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4.07 gpu_wait_ms=3.22 cpu_experts=14
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4.62 gpu_wait_ms=5.11 cpu_experts=16
+[DS41-HYBRID-CPU] tok=1 cpu_ms=16.36 gpu_wait_ms=17.55 cpu_experts=14
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.64 gpu_wait_ms=5.03 cpu_experts=20
+[DS41-HYBRID-CPU] tok=1 cpu_ms=18.52 gpu_wait_ms=21.04 cpu_experts=22
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.25 gpu_wait_ms=9.69 cpu_experts=25
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6.93 gpu_wait_ms=9.21 cpu_experts=24
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.58 gpu_wait_ms=8.10 cpu_experts=22
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.58 gpu_wait_ms=5.89 cpu_experts=12
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.68 gpu_wait_ms=7.61 cpu_experts=25
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6.13 gpu_wait_ms=7.27 cpu_experts=21
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.43 gpu_wait_ms=1.75 cpu_experts=8
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6.61 gpu_wait_ms=7.79 cpu_experts=22
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.89 gpu_wait_ms=8.90 cpu_experts=30
+[DS41-KV-OFFS step=180] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=768
+[DS41-HYBRID-CPU] tok=1 cpu_ms=7.90 gpu_wait_ms=7.96 cpu_experts=22
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.66 gpu_wait_ms=8.51 cpu_experts=30
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.42 gpu_wait_ms=9.82 cpu_experts=29
+[DS41-HYBRID-CPU] tok=1 cpu_ms=3.80 gpu_wait_ms=2.78 cpu_experts=13
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.15 gpu_wait_ms=7.28 cpu_experts=18
+[DS41-HYBRID-CPU] tok=1 cpu_ms=7.03 gpu_wait_ms=7.69 cpu_experts=20
+[DS41-HYBRID-CPU] tok=1 cpu_ms=3.23 gpu_wait_ms=2.29 cpu_experts=11
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4.07 gpu_wait_ms=4.53 cpu_experts=14
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6.37 gpu_wait_ms=8.72 cpu_experts=22
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.22 gpu_wait_ms=10.66 cpu_experts=26
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.46 gpu_wait_ms=7.15 cpu_experts=19
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4.40 gpu_wait_ms=5.78 cpu_experts=15
+[DS41-HYBRID-CPU] tok=1 cpu_ms=3.71 gpu_wait_ms=3.25 cpu_experts=13
+[DS41-HYBRID-CPU] tok=1 cpu_ms=7.41 gpu_wait_ms=10.33 cpu_experts=26
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4.43 gpu_wait_ms=4.79 cpu_experts=15
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.95 gpu_wait_ms=3.30 cpu_experts=10
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.15 gpu_wait_ms=1.48 cpu_experts=7
+[DS41-HYBRID-CPU] tok=1 cpu_ms=1.75 gpu_wait_ms=2.19 cpu_experts=6
+[DS41-HYBRID-CPU] tok=1 cpu_ms=3.99 gpu_wait_ms=3.97 cpu_experts=14
+[DS41-HYBRID-CPU] tok=1 cpu_ms=1.55 gpu_wait_ms=2.22 cpu_experts=5
+[DS41-KV-OFFS step=200] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=768
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.63 gpu_wait_ms=2.22 cpu_experts=9
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.09 gpu_wait_ms=3.17 cpu_experts=7
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.91 gpu_wait_ms=6.44 cpu_experts=14
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.91 gpu_wait_ms=3.66 cpu_experts=4
+[DS41-HYBRID-CPU] tok=1 cpu_ms=3.11 gpu_wait_ms=1.85 cpu_experts=11
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.15 gpu_wait_ms=7.20 cpu_experts=18
+[DS41-HYBRID-CPU] tok=1 cpu_ms=0.58 gpu_wait_ms=0.38 cpu_experts=2
+[DS41-HYBRID-CPU] tok=1 cpu_ms=1.44 gpu_wait_ms=0.72 cpu_experts=5
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4.02 gpu_wait_ms=2.74 cpu_experts=14
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.85 gpu_wait_ms=3.83 cpu_experts=20
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.38 gpu_wait_ms=6.14 cpu_experts=29
+[DS41-HYBRID-CPU] tok=1 cpu_ms=3.24 gpu_wait_ms=2.51 cpu_experts=11
+[DS41-HYBRID-CPU] tok=1 cpu_ms=3.73 gpu_wait_ms=3.02 cpu_experts=8
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4.01 gpu_wait_ms=2.39 cpu_experts=14
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6.65 gpu_wait_ms=4.96 cpu_experts=23
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.94 gpu_wait_ms=7.12 cpu_experts=27
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.91 gpu_wait_ms=3.93 cpu_experts=21
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.46 gpu_wait_ms=7.54 cpu_experts=33
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.97 gpu_wait_ms=4.82 cpu_experts=21
+[DS41-HYBRID-CPU] tok=1 cpu_ms=3.66 gpu_wait_ms=2.20 cpu_experts=13
+[DS41-KV-OFFS step=220] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=768
+[DS41-HYBRID-CPU] tok=1 cpu_ms=10.00 gpu_wait_ms=8.40 cpu_experts=33
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4.64 gpu_wait_ms=3.12 cpu_experts=16
+[DS41-HYBRID-CPU] tok=1 cpu_ms=7.70 gpu_wait_ms=5.93 cpu_experts=27
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.13 gpu_wait_ms=3.08 cpu_experts=18
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.13 gpu_wait_ms=7.01 cpu_experts=32
+[DS41-HYBRID-CPU] tok=1 cpu_ms=11.59 gpu_wait_ms=9.57 cpu_experts=36
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.07 gpu_wait_ms=7.33 cpu_experts=30
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.60 gpu_wait_ms=6.19 cpu_experts=30
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.78 gpu_wait_ms=6.77 cpu_experts=31
+[DS41-HYBRID-CPU] tok=1 cpu_ms=11.61 gpu_wait_ms=9.03 cpu_experts=42
+[DS41-HYBRID-CPU] tok=1 cpu_ms=10.87 gpu_wait_ms=9.16 cpu_experts=38
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6.08 gpu_wait_ms=4.82 cpu_experts=21
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.98 gpu_wait_ms=4.25 cpu_experts=21
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.10 gpu_wait_ms=1.51 cpu_experts=7
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.59 gpu_wait_ms=1.67 cpu_experts=9
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4.94 gpu_wait_ms=3.34 cpu_experts=17
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.95 gpu_wait_ms=4.62 cpu_experts=15
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4.88 gpu_wait_ms=2.89 cpu_experts=17
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.97 gpu_wait_ms=8.38 cpu_experts=35
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4.80 gpu_wait_ms=3.06 cpu_experts=17
+[DS41-KV-OFFS step=240] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=768
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4.25 gpu_wait_ms=3.19 cpu_experts=15
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.11 gpu_wait_ms=6.12 cpu_experts=28
+[DS41-HYBRID-CPU] tok=1 cpu_ms=7.05 gpu_wait_ms=5.13 cpu_experts=25
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.99 gpu_wait_ms=7.41 cpu_experts=32
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.95 gpu_wait_ms=2.01 cpu_experts=10
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.91 gpu_wait_ms=4.96 cpu_experts=13
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6.34 gpu_wait_ms=4.44 cpu_experts=22
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6.34 gpu_wait_ms=4.58 cpu_experts=19
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.65 gpu_wait_ms=4.11 cpu_experts=20
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.48 gpu_wait_ms=4.21 cpu_experts=19
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.14 gpu_wait_ms=1.73 cpu_experts=7
+[DS41-HYBRID-CPU] tok=1 cpu_ms=3.20 gpu_wait_ms=2.40 cpu_experts=11
+[DS41-HYBRID-CPU] tok=1 cpu_ms=3.89 gpu_wait_ms=2.80 cpu_experts=13
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4.41 gpu_wait_ms=3.13 cpu_experts=15
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.68 gpu_wait_ms=6.13 cpu_experts=24
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6.35 gpu_wait_ms=5.13 cpu_experts=22
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6.38 gpu_wait_ms=5.60 cpu_experts=22
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.92 gpu_wait_ms=2.17 cpu_experts=10
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.94 gpu_wait_ms=1.84 cpu_experts=10
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4.66 gpu_wait_ms=3.66 cpu_experts=16
+[DS41-KV-OFFS step=260] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=768
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.33 gpu_wait_ms=1.65 cpu_experts=8
+[DS41-HYBRID-CPU] tok=1 cpu_ms=3.52 gpu_wait_ms=2.45 cpu_experts=12
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4.58 gpu_wait_ms=3.27 cpu_experts=16
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.68 gpu_wait_ms=2.05 cpu_experts=9
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.78 gpu_wait_ms=3.66 cpu_experts=20
+[DS41-HYBRID-CPU] tok=1 cpu_ms=15.22 gpu_wait_ms=12.64 cpu_experts=50
+[DS41-HYBRID-CPU] tok=1 cpu_ms=13.66 gpu_wait_ms=11.32 cpu_experts=44
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.73 gpu_wait_ms=6.94 cpu_experts=25
+[DS41-HYBRID-CPU] tok=1 cpu_ms=6.07 gpu_wait_ms=6.67 cpu_experts=21
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.97 gpu_wait_ms=8.78 cpu_experts=21
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.52 gpu_wait_ms=6.12 cpu_experts=19
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4.74 gpu_wait_ms=6.95 cpu_experts=17
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.55 gpu_wait_ms=1.72 cpu_experts=9
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.35 gpu_wait_ms=2.21 cpu_experts=8
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.26 gpu_wait_ms=8.94 cpu_experts=20
+[DS41-HYBRID-CPU] tok=1 cpu_ms=8.04 gpu_wait_ms=8.92 cpu_experts=28
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.03 gpu_wait_ms=2.57 cpu_experts=7
+[DS41-HYBRID-CPU] tok=1 cpu_ms=3.47 gpu_wait_ms=6.46 cpu_experts=12
+[DS41-HYBRID-CPU] tok=1 cpu_ms=5.59 gpu_wait_ms=6.59 cpu_experts=19
+[DS41-HYBRID-CPU] tok=1 cpu_ms=1.73 gpu_wait_ms=3.22 cpu_experts=6
+[DS41-KV-OFFS step=280] stream=0 raw_offs=0 csa_offs=0 hca_offs=0 nt=1 n_kv_raw=768
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4.55 gpu_wait_ms=4.83 cpu_experts=16
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4.69 gpu_wait_ms=4.27 cpu_experts=16
+[DS41-HYBRID-CPU] tok=1 cpu_ms=4.85 gpu_wait_ms=5.32 cpu_experts=17
+[DS41-HYBRID-CPU] tok=1 cpu_ms=9.09 gpu_wait_ms=11.34 cpu_experts=32
+[DS41-HYBRID-CPU] tok=1 cpu_ms=2.62 gpu_wait_ms=1.81 cpu_experts=9
+2.03.876.404 I slot print_timing: id  0 | task 169 | prompt eval time =    9558.69 ms /  3498 tokens (    2.73 ms per token,   365.95 tokens per second)
+2.03.876.412 I slot print_timing: id  0 | task 169 |        eval time =    2999.52 ms /   128 tokens (   23.62 ms per token,    42.34 tokens per second)
+2.03.876.414 I slot print_timing: id  0 | task 169 |       total time =   12558.21 ms /  3626 tokens
+2.03.876.415 I slot print_timing: id  0 | task 169 |    graphs reused =          2
+2.03.876.416 I slot print_timing: id  0 | task 169 |   graph reallocs =         15    /     0        (same size) / (changed size)
+2.03.878.190 I slot      release: id  0 | task 169 | stop processing: n_tokens = 3665, truncated = 0
+2.04.428.094 I srv    operator(): operator(): cleaning up before exit...

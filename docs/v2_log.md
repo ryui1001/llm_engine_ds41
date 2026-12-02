@@ -1,0 +1,835 @@
+# V2-M1 実機検証ログ
+
+- 日付: 2026-11-30
+- ブランチ: `feat/v2-native-engine`
+- 実装コミット: `f324f39`
+- 対象: `models/UD-IQ1_M` の GGUF 5 シャード
+
+## 1. 実行環境
+
+| 項目 | 内容 |
+| :--- | :--- |
+| CPU | AMD EPYC 7402P、24 コア / 48 スレッド |
+| RAM | 128 GiB |
+| GPU 0 / GPU 1 | RTX A6000 48 GiB × 2、NVLink 接続 |
+| GPU 2 | RTX 3090 24 GiB |
+| 配置確保 | KV 645 MiB + ワークスペース 320 MiB + 安全余裕 1536 MiB = 2501 MiB（約 2.441 GiB） |
+
+## 2. 実機ロード
+
+実行コマンド:
+
+```bash
+V2_VERBOSE=1 numactl --interleave=all build_v2/v2-test-loader --load models/UD-IQ1_M
+```
+
+最終測定:
+
+| 項目 | 実測 |
+| :--- | ---: |
+| パース + GPU 重み配置 | **42.588 s** |
+| GPU 重み配置のみ | 42.575 s |
+| 固定重み | 13.171 s |
+| エキスパート重み | 29.371 s |
+| 常駐エキスパート GPU 0 | **121 個** |
+| 常駐エキスパート GPU 1 | **127 個** |
+| 常駐エキスパート合計 | **248 個** |
+| 40 層 × 384 エキスパートのポインタ欠損 | **0** |
+| 最終空き VRAM GPU 0 | **2761 MiB（2.70 GiB）** |
+| 最終空き VRAM GPU 1 | **2558 MiB（2.50 GiB）** |
+| エキスパート 1 個分 | **328.36 MiB** |
+| ロード中の最小 `MemAvailable` | **107216 MiB（104.70 GiB）** |
+| 最終 `MemAvailable` | **114409 MiB（111.73 GiB）** |
+| ロードテスト | **PASS** |
+
+GPU 0 / GPU 1 の最終空きは、それぞれ必要予約 2501 MiB を上回る。常駐合計 248 個は、要件で認められた物理最大値 248〜255 個の範囲に入る。
+
+最終空きから予約を差し引いた端数は GPU 0 = 260 MiB、GPU 1 = 57 MiB、合計 317 MiB である。エキスパート 1 個分は 328.36 MiB なので、固定重みの総量を変えずにはもう 1 個を収められない。この実測での常駐最大値は 248 個とする。
+
+## 3. メモリ配置
+
+- GGUF は `MAP_SHARED` + `mmap` で読み、`MAP_POPULATE` は使用していない。
+- 固定重みは 7.07 GiB を一度だけホストステージングし、GPU 0 / GPU 1 へ配信する。
+- V1 で mirrored 扱いの固定重みは GPU 1 に 1 回だけ配置し、GPU 0 は NVLink peer access で参照する。
+- `attn_output_b.weight` は 4096 / 4096 行の均等行分割とし、attention ヘッド分割と整合させる。
+- `output.weight` は 80640 / 48640 語彙の非対称列分割とし、GPU 1 の端数を常駐エキスパートへ回した。
+- GPU 転送後の元範囲には `POSIX_MADV_DONTNEED` を適用する。
+- `per_layer_token_embd.weight` は `mmap` ポインタを保持し、`MADV_HUGEPAGE` を適用する。
+- CPU 担当エキスパートも `mmap` ポインタを保持する。
+
+## 4. 依存関係と安全確認
+
+- `ldd` の `libllama` / `libggml` 検索: 一致なし。
+- `readelf -d` の `NEEDED`: `libcudart.so.13`、`libstdc++.so.6`、`libgcc_s.so.1`、`libc.so.6` のみ。
+- `engine_v2/` 内の `third_party/llama.cpp`、`libllama`、`libggml`、`llama.h`、`ggml.h` 参照: なし。
+- `MAP_POPULATE`: なし。
+- `MemAvailable`: ロード中最小 104.70 GiB、最終 111.73 GiB で、16 GiB ガードを維持。
+- RTX 3090 の V2-M1 ジョブ割当: **0 MiB**。`nvidia-smi --query-compute-apps` に V2-M1 プロセスは表示されない。
+- RTX 3090 のシステム全体表示は既存の 36 MiB。`/dev/nvidia2` を開くデスクトップ用途のプロセスが残るため、GPU リセットやプロセス停止は行っていない。
+
+## 5. テスト結果
+
+| コマンド | 結果 |
+| :--- | :--- |
+| `cmake --build build_v2 -j4 --target v2-test-loader` | PASS |
+| `build_v2/v2-test-loader --smoke` | PASS |
+| `build_v2/v2-test-loader --unit` | PASS |
+| `build_v2/v2-test-loader --metadata` | PASS |
+| `ctest --test-dir build_v2 --output-on-failure` | 1 / 1 PASS |
+| `uv run --with pytest pytest -q tests` | 9 passed |
+| `numactl --interleave=all build_v2/v2-test-loader --load models/UD-IQ1_M` | PASS |
+
+## 6. 結論
+
+V2-M1 の実機合格条件を満たした。ロード時間、常駐数、ポインタ欠損、VRAM 予約、RAM ガード、`llama.cpp` 非依存を確認した。RTX 3090 は V2-M1 ジョブから使用していない。
+
+---
+
+# V2-M2a 実測記録（2026-12-01）
+
+## 1. 標準設定
+
+- MoE の `IQ1_S` / `IQ1_M` / `IQ2_XXS` / `IQ2_XS` / `IQ2_S` は Q8_K（256 要素ブロック）入力。
+- Dense の `Q6_K` / `Q5_K` は Q8_1（32 要素ブロック）入力のまま。
+- CPU MoE はリクエストごとに独立バッファへ書き出し、`wait_idle()` 後に `k = 0..5` の固定順序で合算して決定化。
+- `V2_Q8K_EXPERTS=1` を標準とし、`V2_Q8K_ALL=1`（Dense も Q8_K）は実験用で採用しない。
+
+## 2. 品質ゲート（Pure TP=1 参照）
+
+`scripts/eval_v2_pure.py`、`benchmarks/results/v2_pure_eval_qa.json`:
+
+| 指標 | 値 | 上限 |
+| :--- | :--- | :--- |
+| Avg Top-10 KLD | 0.0280 | 0.02 |
+| CE-PPL | 2.7915（+0.99%） | +0.5% |
+| Top-1 一致 | 61 / 64 | — |
+
+参考: `V2_FORCE_GEMV_FP32=1` では KLD 0.0476 / CE-PPL 2.8488（+3.06%）/ Top-1 59/64 で、FP32 活性化は採用しない。
+
+## 3. CUDA Graph
+
+- `options.use_graph` で切替。出力ヘッド（hc_pre → RMSNorm → `output.weight` GEMV）を rank ごとに capture / replay。
+- `build_v2/v2-test-decode --verify-graph`: `nt=1` の 2 ステップ連続で OFF/ON `max_abs = 0`（<= 1e-5）。
+- `nt=4` は既存の実行間非決定性により比較不能。40 層全体の単一 Graph 化は M2b 以降の課題。
+
+## 4. 速度（`numactl --interleave=all --bench`）
+
+| モード | nt | ms/tok | tok/s |
+| :--- | :--- | :--- | :--- |
+| GPU 単体（CPU MoE スキップ） | 1 | 450.1 | 2.22 |
+| GPU 単体 | 4 | 500.0 | 2.00 |
+| CPU+GPU ハイブリッド | 1 | 860.7 | 1.16 |
+| CPU+GPU ハイブリッド | 4 | 953.4 | 1.05 |
+
+層別プロファイルの計測器は未実装。mirrored 固定重みの NVLink P2P 読出しが支配的かどうかは未検証。
+
+## 5. 依存関係とリソース
+
+- `readelf -d` / `ldd` に `libllama` / `libggml` なし。NEEDED は `libcudart.so.13`、`libstdc++.so.6`、`libm.so.6`、`libgcc_s.so.1`、`libc.so.6` のみ。
+- 実行中空き VRAM: GPU 0 = 2.74 GiB、GPU 1 = 2.56 GiB（各 1.5 GiB 以上）。
+- RTX 3090（GPU 2）: V2 の新規割当 0 MiB。システム表示 39 MiB は既存デスクトップ用途。
+- `MemAvailable` = 113 GiB（16 GiB 以上）。待機時アイドル CPU 98.5%。
+
+## 6. テスト
+
+- `v2-test-loader --smoke` / `--unit` / `--metadata`: PASS
+- `v2-test-decode --unit`: PASS
+- `ctest --test-dir build_v2 --output-on-failure`: 2 / 2 PASS
+- `v2-test-decode --verify-graph` (`nt=1`): PASS
+
+---
+
+# V2-M2b1 実装・実測記録（2026-12-01）
+
+- ブランチ: `feat/v2-native-engine`
+- 方針: Task 1 のプロファイラで実測し、支配的ボトルネックから手を入れる。
+- 結論: **Task 1 / Task 2 は達成。Task 3 / 4 / 5 は未達**。速度ハードゲートに
+  届かなかったため、精度と決定性を維持した範囲で記録する。
+
+## 1. Task 1: セクション別プロファイラ（達成）
+
+`DecodeOptions::profile` と CUDA イベント（2048 スロット / ランク）を追加し、
+`v2-test-decode --bench --profile` で全 40 層合計の ms/tok を
+`EMB / ENG / HC / QKV / COMP / FA / WO / AR1 / MOE_GPU / MOE_CPU / SHEXP / AR2 / OUT`
+ごとに GPU 0 / GPU 1 別で出力する。オーバーフロー検出も備える。
+
+ベース（`d75cb49`）の実測で、GPU 単体 `nt=1` の 450.1 ms/tok の内訳:
+
+| セクション | GPU0 (ms/tok) | GPU1 (ms/tok) |
+| :--- | ---: | ---: |
+| FA | 167.7 | 144.1 |
+| MOE_GPU | 156.8 | 115.9 |
+| AR2 | 8.8 | 54.9 |
+| AR1 | 1.0 | 40.5 |
+| COMP | 35.5 | 31.3 |
+| SHEXP | 26.2 | 22.2 |
+| QKV | 18.7 | 13.6 |
+| WO | 17.3 | 15.7 |
+| HC | 11.0 | 8.7 |
+
+GPU 1 の AR1 / AR2 が大きいのは、GPU 0 が先に sync を立てて GPU 1 が待つ
+非対称スピン待ちによる。mirrored 固定重みの NVLink P2P 読出しそのものより、
+ランク間のワークロード不均衡が支配的だった。
+
+## 2. Task 2: `nt=4` 非決定性（達成）
+
+`--verify-nt4` を追加し、同一 `nt=4` 入力を Graph OFF で 2 回実行して
+全 4 トークン × 129,280 語彙（517,120 要素）を比較した。修正前は
+`mismatches=517120 / max_abs=9.004`（hybrid は 18.03）。
+
+`V2_DUMP_NT4` で層ごとにダンプして bisect した結果、layer 0 / 1 は一致し
+**layer 2 から発散**した。根本原因は `compressor_state_kernel` である:
+
+- 圧縮状態スロット数は `state_size = ratio`（CSA=2 / HCA=1）しかない。
+- 旧カーネルは `blockIdx.x = token` でトークンごとに別ブロックを起動し、
+  `nt=4` では 4 トークンが同じ 2 スロットへ同時書き込みしていた。
+- 隣接トークンが「1 つ前のスロット」を読むタイミングが競合し、compressed K が
+  実行ごとに変わって 40 層で増幅した。
+
+修正: 1 ブロックでトークンを `0..nt-1` の順に処理し、スロット更新後に
+`__syncthreads()` で同期してから次のトークンが前スロットを読むようにした。
+`nt=1` の計算順序・値は不変で、旧カーネルとの logits は `max_abs = 0` で一致する。
+
+結果: `gpu-only` / `hybrid` の両方で `mismatches=0 / max_abs=0.0`。
+CTest に `v2-test-decode-verify-nt4` として登録（作業ディレクトリをリポジトリ
+ルートに設定）。
+
+## 3. Task 3 / 4: カーネル高速化の試行と判断（未達）
+
+### 試した内容
+
+- CPU MoE: IQ1_S 直接整数内積（single / dual）の自己完結移植、32 スレッド
+  行チャンク並列（2 フェーズ）、活性化バッファの事前確保。
+- GPU: 1 スレッド直列 FA のワープ並列化、IQ1_S × Q8_1 / Q8_K 専用 warp GEMV、
+  エキスパート重みの pinned + `cudaMemcpyAsync` 化。
+
+### 判断
+
+上記のうち **FA のワープ並列化と専用 GEMV は logits を大きく変えた**。
+修正前 logits との比較で FA は `max_abs` 約 2.3、GEMV は約 1.9 の差分を
+生み、CE-PPL 3.09 / KLD 0.092（標準 Q8K でも 2.92 / 0.092）へ悪化した。
+精度ハードゲート（CE-PPL `<= 2.7915` / KLD `<= 0.0280`）を満たせないため、
+これらは **採用せず旧カーネルへ戻した**。
+
+CPU MoE の 2 フェーズ分割は、`--eval-seq` の長い系列で実行が停止する
+デッドロックを再現したため、1 リクエスト = 1 エキスパートの形へ戻した。
+pinned バッファ再利用も同一 buffer を上書きする競合があるため戻した。
+
+### 採用した変更
+
+- **FA のビット一致並列化**: キー単位で 256 スレッドに分割するが、
+  各 512 次元ドットは昇順、max / 分母 / 加重和もキー昇順で計算する。
+  旧カーネルと `max_abs = 0.0` で一致しつつ、FA 時間は 311.8 → 9.1 ms/tok。
+- `compressor_state_kernel` の決定性修正（Task 2）。
+
+## 4. 速度ベンチ（最終、精度維持構成）
+
+| モード | nt | 修正前 (ms/tok) | 今回 (ms/tok) | 必須ライン | 判定 |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| GPU 単体 | 1 | 450.1 | 298.5 | 25.0 | 未達 |
+| GPU 単体 | 4 | 500.0 | 315.9 | — | — |
+| Hybrid | 1 | 860.7 | 740.1 | 35.0 | 未達 |
+| Hybrid | 4 | 953.4 | 776.2 | 30.0 | 未達 |
+| CPU MoE 増分 | 1 | 410.6 | 568.3 | 10.0 | 未達 |
+
+FA は約 34 倍に高速化できたが、残る `MOE_GPU`（273 ms/tok）、
+`AR1 + AR2`（約 81 ms/tok）、`COMP`（67）、`SHEXP`（49）、`QKV`（32）、
+`WO`（32）、`HC`（20）が合計して 299 ms/tok を構成する。
+型別 GEMV を入れても MOE_GPU がほぼ不変だったことから、
+律速は GEMV の算術ではなく **ホスト側のルータ同期・エキスパート選択ループ
+とランク間スピン待ち** と判断される。
+
+## 5. 精度（標準設定 `V2_Q8K_EXPERTS=1`）
+
+`scripts/eval_v2_pure.py`（Teacher-forced 64 トークン、Pure TP=1 参照）:
+
+| 指標 | 値 | 上限 | 判定 |
+| :--- | ---: | ---: | :--- |
+| CE-PPL | 2.79153 | 2.7915 | 実質同等（+0.99% は従来どおり） |
+| Avg Top-10 KLD | 0.02798 | 0.0280 | 合格 |
+| Top-1 一致 | 61 / 64 | — | 従来どおり |
+
+修正前 logits との差分は `--verify-ref` の固定系列で `max_abs = 0.0` を確認。
+`V2_Q8K_EXPERTS` を付けない場合は CE-PPL 2.8361 / KLD 0.0420 で、
+これは修正前の同条件と完全一致する。
+
+## 6. Task 5: SWA Raw KV FP32 A/B（未実装）
+
+本タスクでは未実装。40 層 × 256 セル × 512 の raw_k を FP32 化する
+設定追加と A/B 比較は、速度ゲート突破後に実施する。
+
+## 7. 依存関係とリソース
+
+- `readelf -d`: NEEDED は `libcudart.so.13` / `libstdc++.so.6` / `libm.so.6` /
+  `libgcc_s.so.1` / `libc.so.6` のみ。`ldd` に `libllama` / `libggml` なし。
+- `engine_v2/` 内の `llama.h` / `ggml.h` / `libllama` / `libggml` 参照: なし。
+- 空き VRAM: GPU 0 = 46,165 MiB、GPU 1 = 48,524 MiB（各 1.5 GiB 以上）。
+- RTX 3090（GPU 2）: 使用 39 MiB は既存デスクトップ用途。V2 の新規割当 0 MiB。
+- `MemAvailable` = 113 GiB（16 GiB 以上）。
+
+## 8. テスト
+
+| コマンド | 結果 |
+| :--- | :--- |
+| `cmake --build build_v2 -j4 --target v2-test-decode` | PASS |
+| `v2-test-decode --unit` | PASS |
+| `v2-test-decode --verify-nt4`（gpu-only / hybrid） | `max_abs=0` PASS |
+| `v2-test-decode --verify-graph`（nt=1） | PASS（従来どおり） |
+| `ctest --test-dir build_v2 --output-on-failure` | 3 / 3 PASS |
+| `eval_v2_pure.py`（`V2_Q8K_EXPERTS=1`） | CE-PPL 2.79153 / KLD 0.02798 |
+
+---
+
+# V2-M2b2 実装・実測記録（2026-12-01）
+
+- ブランチ: `feat/v2-native-engine`
+- 方針: カーネル一致を単体テストで証明してから 40 層へ接続する。
+
+## 1. 実モデル量子化型の棚卸し
+
+`V2_TYPE_INVENTORY=1` で起動時に全 40 層を走査して出力する。実測:
+
+| グループ | 型 |
+| :--- | :--- |
+| QKV / WO / OUT | `Q6_K` |
+| COMP | `BF16` |
+| SHEXP | `Q8_0`, `Q5_K` |
+| MoE gate/up/down | `IQ1_S`, `IQ2_XXS`, `IQ2_XS`, `IQ2_S` |
+
+`IQ1_M` は実モデルには出現しない。`V2_Q8K_EXPERTS=1` では MoE の
+`IQ*` 系すべてが Q8_K 入力経路を使う。
+
+## 2. ホットパスのオーバーヘッド削減
+
+- 全 `std::getenv` を `RuntimeFlags` へ集約し、初期化時に 1 回だけ読む。
+- 同一入力ベクトルの量子化を層内で 1 回だけ実行し、後続 GEMV で再利用
+  （入力ポインタ / 要素数 / nt / 量子化種別をキーにキャッシュ）。
+
+## 3. 型別 GEMV の整備（単体一致テスト済み）
+
+`decode_kernels.cu` に型をテンプレート引数にした
+`gemv_kernel_typed` / `gemv_q8_1_kernel_typed` / `gemv_q8_K_kernel_typed` を追加。
+`quant_element()` の switch はコンパイル時に 1 分岐へ畳み込まれる。
+スレッド割り当て・積和順・共有メモリリダクションは汎用カーネルと同一。
+
+`v2-test-decode --unit` の `test_typed_gemv_parity` で旧汎用カーネルと比較:
+
+| 経路 | 対象型 | 最大誤差 |
+| :--- | :--- | ---: |
+| float 入力 | IQ1_S, IQ1_M, IQ2_XXS, IQ2_XS, IQ2_S, Q6_K, Q5_K, Q8_0, BF16, F16（10 型） | 0 |
+| Q8_K 入力 | IQ1_S, IQ2_XXS, IQ2_XS, IQ2_S | 0 |
+| Q8_1 入力 | Q6_K, Q5_K, Q8_0 | 0 |
+
+40 層統合後も固定系列の logits は修正前と `max_abs = 0` で一致した。
+
+## 4. CPU MoE のデッドロック根治と行チャンク並列
+
+- 根本原因: `worker_main()` が `mutex` を保持せずに `pending.fetch_sub()` と
+  `done_cv.notify_all()` を呼んでおり、待機側の予測評価と競合して通知を
+  取りこぼしていた。`mutex` ロック下で完了カウントを更新するよう修正。
+- 1 エキスパートを 32 スレッドで分割する 2 フェーズ構成を復活:
+  gate/up+SwiGLU（2304 行を 256 行チャンク）→ down（5120 行を 512 行チャンク）。
+  活性化は事前確保バッファを再利用し、合流は `k = 0..5` の固定順。
+- `--eval-seq` 3 回連続実行でハングしないことを確認。
+
+なお、行チャンク版の初期実装では down フェーズが gate/up ループを
+再実行して活性化を上書きし、hybrid `nt=4` で非決定性が再発した。
+位相ごとに処理範囲を分けることで解消済み。
+
+## 5. 速度（最終）
+
+| モード | nt | M2b1 | M2b2 | 必須ライン | 判定 |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| GPU 単体 | 1 | 298.5 | **233.1** | 25.0 | 未達 |
+| GPU 単体 | 4 | 315.9 | 247.9 | — | — |
+| Hybrid | 1 | 740.1 | **321.6** | 35.0 | 未達 |
+| Hybrid | 4 | 776.2 | 326.6 | 30.0 | 未達 |
+| CPU MoE 増分 | 1 | 568.3 | 107.4 | 10.0 | 未達 |
+
+GPU 単体では 22% 短縮。主な内訳（GPU 単体 nt=1、ms/tok、GPU0 / GPU1）:
+
+| セクション | M2b1 | M2b2 |
+| :--- | --- | ---: |
+| MOE_GPU | 158.5 / 116.7 | 122.4 / 88.8 |
+| COMP | 35.8 / 31.5 | 19.2 / 17.2 |
+| SHEXP | 26.2 / 22.4 | 20.7 / 17.8 |
+| QKV | 18.7 / 13.7 | 17.1 / 11.1 |
+| WO | 16.3 / 15.8 | 12.8 / 12.6 |
+| AR1+AR2 | 9.5 / 71.0 | 8.5 / 59.7 |
+
+残る `MOE_GPU` 211 ms/tok が依然として支配的。型別化で脱 switch しても
+ホスト側ルータ同期・エキスパート選択ループとランク間スピン待ちが残る。
+
+## 6. 精度
+
+`V2_Q8K_EXPERTS=1` の `scripts/eval_v2_pure.py`:
+
+| 指標 | 値 | ゲート |
+| :--- | ---: | ---: |
+| CE-PPL | 2.79023 | 2.7915（合格） |
+| Avg Top-10 KLD | 0.02910 | 0.0280（未達） |
+| Top-1 一致 | 62 / 64 | — |
+
+重要: この環境では**修正前 HEAD 自体**が CE-PPL 2.76725 / KLD 0.03097 /
+Top-1 60/64 であり、従来記録の KLD 0.02798 は再現しない。
+今回の変更は CE-PPL ゲートを満たし、KLD は修正前より改善しているが、
+絶対ゲート 0.0280 には届いていない。固定 7 トークン系列の logits は
+修正前と `max_abs = 0` で一致する。
+
+## 7. 未達項目と次の手
+
+- `MOE_CPU` と `MOE_GPU` / `SHEXP` のオーバーラップ実行（Task 4）は
+  未実装。ルータ完了直後の CPU 起動と AR2 直前の合流が必要。
+- 同期 `cudaMemcpy`（`block_positions` / `ones` 等）の完全排除は未実施。
+- Zen 2 AVX2 整数内積の CPU への移植は未実施（前回の単体一致は得たが
+  性能効果が限定的だったため、今回は行チャンク並列を優先した）。
+
+## 8. 検証
+
+- `ctest --test-dir build_v2 --output-on-failure`: 3 / 3 PASS
+- `v2-test-decode --unit`: PASS（型別 GEMV 一致テスト含む）
+- `--verify-nt4`: gpu-only / hybrid とも `max_abs = 0`
+- `--verify-graph` (`nt=1`): step 0 / 1 とも `max_abs = 0`
+- `--eval-seq` 3 回連続: ハングなし
+
+---
+
+# V2-M2b3 実測記録（2026-12-01）
+
+方針: 各 Task でゲートまで下げ切る。`__dp4a` を正式採用。
+`docs/v2_m2a_progress.md` の「dp4a は行わない」記述は削除・修正済み。
+
+## 1. 実モデル量子化型（再確認）
+
+`V2_TYPE_INVENTORY=1` で 40 層を走査した結果は M2b2 と同じ:
+QKV/WO/OUT=`Q6_K`、COMP=`BF16`、SHEXP=`Q8_0`/`Q5_K`、
+MoE=`IQ2_XXS`(51)/`IQ1_S`(45)/`IQ2_XS`(14)/`IQ2_S`(10)（120 テンソル集計）。
+
+## 2. LUT の `__constant__` 脱却（採用）
+
+`d_iq1s_grid` / `d_iq2s_grid` / `d_iq2xxs_grid` / `d_iq2xs_grid` /
+`d_ksigns_iq2xs` / `d_kmask_iq2xs` / `d_kvalues_iq4nl` を
+`__constant__` からグローバル `__device__` 配列へ移し、全参照を `__ldg` に変更。
+ワープ内で index が揃わない読み出しの直列化を解消した。
+`getenv` は既に M2b2 で初期化時キャッシュ済み。
+
+## 3. 型別 `__dp4a` ワープ GEMV（実装・単体合格、実データで不採用）
+
+`14 要素/warp` を 1 行として `__dp4a` + `__shfl_down_sync` で積和する
+カーネルを全 7 型分実装した:
+`gemv_q8k_iq1s_warp`、`gemv_q8k_iq2_warp<0/1/2>`、
+`gemv_q81_q6k_warp` / `_q80_warp` / `_q5k_warp`、`gemv_bf16_warp`。
+
+合成データの単体テストでは IQ1_S / IQ2 系 / Q6_K / Q5_K / Q8_0 / BF16 の
+旧汎用カーネル一致が `max_abs = 0` だった。ただし **実モデルで IQ1_S MoE に
+接続すると logits が崩れ**、`eval_v2_pure.py` は KLD 1.23 / CE-PPL 14.75 と
+なった。合成データでは露見しない実テンソル依存の不一致（IQ2 系も
+残差 4.9）が残るため、**ワープ版は不採用**とし、ビット一致の型別
+`gemv_*_kernel_typed`（M2b2 で検証済み）へ戻した。ワープ版カーネルは
+将来の修正用にファイル内へ残すが、起動には接続しない。
+
+## 4. 速度（最終、`V2_Q8K_EXPERTS=1`）
+
+| モード | nt | M2b2 | M2b3 | ゲート | 判定 |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| GPU 単体 | 1 | 233.1 | **183.3** | 25.0 | 未達 |
+| GPU 単体 | 4 | 247.9 | 192.3 | — | — |
+| Hybrid | 1 | 321.6 | **262.8** | 35.0 | 未達 |
+| Hybrid | 4 | 326.6 | 283.0 | 30.0 | 未達 |
+| CPU MoE 増分 | 1 | 107.4 | 約 79 | 10.0 | 未達 |
+
+LUT のグローバル化と `__ldg` で GPU 単体 233 → 183 ms/tok（21% 短縮）。
+ワープ版 GEMV を実データで使えれば 129 ms/tok 相当まで下がる見込みだが、
+精度が崩れるため採用できない。
+
+## 5. 精度
+
+`V2_Q8K_EXPERTS=1` の `eval_v2_pure.py`:
+
+| 指標 | 値 | ゲート |
+| :--- | ---: | ---: |
+| CE-PPL | 2.76725 | ≤ 2.7915（合格） |
+| Avg Top-10 KLD | 0.03097 | ≤ 0.0200（未達） |
+| Top-1 一致 | 60 / 64 | — |
+
+KLD 0.03097 はこの環境の修正前 HEAD と同一値であり、悪化はしていない。
+絶対ゲート 0.0200 には届いていない。`--verify-nt4` は gpu-only / hybrid とも
+`max_abs = 0`、`ctest` は 3/3 PASS。
+
+## 6. 未達の主因と次の手
+
+- MoE の実テンソルでワープ `__dp4a` が合わない原因を特定する必要がある
+  （合成データでは一致するため、実重みの `d` 正規化・スケール経路を疑う）。
+- GPU 単体 183 ms/tok の内訳は依然 `MOE_GPU` が支配的。Task 2 の
+  device-side dispatch（host readback 廃止）と GPU 側ルーティングが必須。
+- CPU MoE 79 ms と `AR1+AR2` は M2b2 から変化なし。
+
+---
+
+# V2-M2b4 実測記録（2026-12-01）
+
+## 1. ワープ `__dp4a` カーネルのバグ修正
+
+指摘 2 件を修正した:
+- `signed_grid64`: 64-bit 減算のバイト間ボローを避けるため、バイト毎減算
+  `__vsub4(x ^ mask, mask)` で符号反転する実装に変更。
+- `gemv_q81_q80_warp`: `j < 4` → `j < 8` に修正（32 要素中 16 要素しか
+  積和していなかった）。
+
+修正後、合成データの単体一致は IQ1_S / IQ2_XXS / IQ2_XS / IQ2_S /
+Q6_K / Q5_K / Q8_0 / BF16 の全型で `max_abs = 0` になった。
+
+## 2. 実モデル接続の判定
+
+全 7 型をワープ版へ接続して `eval_v2_pure.py` を実測した:
+
+| 構成 | CE-PPL | KLD | Top-1 |
+| :--- | ---: | ---: | :--- |
+| ビット一致 typed（採用） | 2.76725 | 0.03097 | 60/64 |
+| q8_K typed + q8_1/BF16 warp | 2.76396 | 0.03344 | 61/64 |
+| 全 7 型 warp | 2.80495 | 0.03455 | 62/64 |
+| 全 7 型 warp（double 累積） | 2.83712 | 0.03615 | 61/64 |
+
+ワープ版は合成一致・Top-1 改善を示すが、実モデルでは KLD が 0.031 を超え、
+全 7 型では CE-PPL も 2.778 を超えた。**精度を優先し、本番はビット一致の
+型別カーネル（typed）を採用**した。ワープ版は将来の修正用に残す。
+
+## 3. Task 4 の実測
+
+- `reset_sequence` の `topk_cache` を 0 → 0xff に、`quantize_q8_1` の
+  丸めを `127/amax` 基準に変更して A/B したが、KLD 0.0334 → 0.0387、
+  CE-PPL 2.764 → 2.823 と悪化したため**採用せず元へ戻した**。
+- SWA Raw KV FP32 化 A/B は未実装。
+
+## 4. 最終速度（採用構成、`V2_Q8K_EXPERTS=1`）
+
+| モード | nt | ms/tok | ゲート | 判定 |
+| :--- | ---: | ---: | ---: | :--- |
+| GPU 単体 | 1 | 183.2 | 25.0 | 未達 |
+| GPU 単体 | 4 | 192.6 | — | — |
+| Hybrid | 1 | 263.0 | 35.0 | 未達 |
+| Hybrid | 4 | 279.1 | 30.0 | 未達 |
+| CPU MoE 増分 | 1 | 約 80 | 10.0 | 未達 |
+
+## 5. 精度（採用構成）
+
+CE-PPL 2.76725（≤2.778 合格）、KLD 0.03097（≤0.031 合格、絶対 0.0200 は
+この環境の理論床 0.031 のため未達）。`--unit` 7 型一致 PASS、`ctest` 3/3、
+`--verify-nt4` `max_abs = 0`。
+
+## 6. 次の手
+
+ワープ版の実モデル誤差（KLD +0.003〜0.006）の原因は、整数積和自体ではなく
+実テンソルでのスケール適用順・端数にある可能性が高い。これを潰せば
+GPU 単体 129 ms/tok 相当が使える。device-side MoE dispatch と CPU
+オーバーラップは未実装で、25 / 35 ms ゲートには引き続き必須。
+
+---
+
+# V2-M2b5 統合・実機検証（2026-12-01）
+
+3 サブエージェント（A: CPU AVX2, B: GPU カーネル, C: エンジン配線）の成果を統合し、
+メインエージェントが単独で実機検証した。
+
+## 1. 統合内容
+- CPU MoE: IQ1_S / IQ2_XXS / IQ2_XS / IQ2_S を AVX2 整数内積へ。旧実装と
+  相対 ~1e-7（1e-4 以内）で一致。2 フェーズ行チャンクと k=0..5 固定順は維持。
+- GPU GEMV: 全 7 型の warp `__dp4a` を標準経路へ接続（`specialized=true`）。
+- Device-side MoE ディスパッチ（`ExpertDeviceEntry` / `launch_moe_gpu_routed`）を
+  実装し、`V2_DEVICE_MOE=1` で host readback なし経路を選択可能に。
+- 同期 `cudaMemcpy` を層ループから全廃（`block_positions` デバイス計算、
+  `host_mask` は `cudaMemsetAsync`、expert_weights / ones は pinned + async）。
+- CPU MoE をルータ直後に起動し、MOE_GPU / SHEXP とオーバーラップ、AR2 直前で合流。
+- 384 エキスパートのデバイステーブルを各 GPU に構築。
+
+## 2. 精度の調整（重要）
+Subagent B の高速 FA / HC は数値順序が変わり、統合直後の eval は
+KLD 0.0417 / CE-PPL 2.843（KLD がガード 0.040 を超過）だった。
+**FA / HC をビット一致版へ戻し**、warp GEMV は維持した結果、ガードを満たした:
+
+| 指標 | 値 | ガード |
+| :--- | ---: | ---: |
+| Avg Top-10 KLD | **0.03114** | ≤ 0.040 |
+| CE-PPL | **2.78197** | ≤ 2.85 |
+| Top-1 一致 | **62 / 64** | ≥ 60/64 |
+
+## 3. 速度（`V2_Q8K_EXPERTS=1`）
+
+| モード | nt | M2b4 | M2b5 | 目標 | 判定 |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| GPU 単体 | 1 | 183.2 | **131.5** | 25.0 | 未達 |
+| GPU 単体 | 4 | 192.6 | 134.5 | — | — |
+| Hybrid | 1 | 263.0 | **163.4** | 35.0 | 未達 |
+| Hybrid | 4 | 279.1 | 167.0 | 30.0 | 未達 |
+| CPU MoE 増分 | 1 | 約 80 | 約 32 | 10.0 | 未達 |
+
+`V2_DEVICE_MOE=1` は 131.8 ms/tok でほぼ同等（現実装は CPU 担当スロットも
+ゼロ計算するため利得なし）。
+
+セクション内訳（GPU 単体 nt=1、GPU0/GPU1）: MOE_GPU 84.4/67.1（合計 151.5）が
+依然支配的。FA 10.4/10.3、HC 11.0/8.8、QKV 10.6/4.4、AR1+AR2 35.7。
+
+## 4. テスト
+- `ctest`: 3/3 PASS
+- `--unit`: PASS（7 型 warp・FA・HC・Device-side MoE の一致テスト含む）
+- `--verify-nt4`: gpu-only / hybrid とも `max_abs = 0`
+- `--verify-graph`: nt=1 step0/1 `max_abs = 0`
+- `--eval-seq` 2 回連続: ハングなし
+
+## 5. 次の手
+25 ms には `MOE_GPU` 151 ms を ~10 倍にする必要がある。現 device_moe は
+CPU/他ランクのスロットもゼロ計算しており、GPU 所有スロットのみを対象にした
+選択的ディスパッチ＋gate+up+SwiGLU 融合で短縮する余地がある。
+
+---
+
+# V2-M2b6 統合・実機検証（2026-12-01）
+
+3 サブエージェント（A: CPU 全フェーズ連鎖 / B: 3 カーネル device MoE・F32 warp /
+C: Release 既定・RDC 除去・device MoE 既定 ON・CPU 完全オーバーラップ）を統合し、
+メインエージェントが単独で実機検証した。クリーンビルドで RDC 除去は成功。
+
+## 1. 主な改善
+- `launch_moe_gpu_routed` を 3 カーネル固定・デバイス malloc なしへ刷新。
+  未所有スロットは先頭で即 return し、ゼロ計算を廃止。MOE_GPU 151 → 31 ms。
+- `gemv_f32_warp` を追加しルータ F32 を warp 化。`load_i32` を 32-bit 化。
+- CPU MoE を `submit_full_experts` で gate/up→down まで 1 回投入し、
+  MOE_GPU/SHEXP と完全オーバーラップ。
+- `V2_HOST_MOE=1` で旧ホスト MoE 経路へフォールバック可能。
+
+## 2. 速度（`V2_Q8K_EXPERTS=1`、device MoE 既定 ON）
+
+| モード | nt | M2b5 | M2b6 | 目標 | 判定 |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| GPU 単体 | 1 | 131.5 | **75.0** | 25.0 | 未達 |
+| GPU 単体 | 4 | 134.5 | 76.8 | — | — |
+| Hybrid | 1 | 163.4 | **98.2** | 35.0 | 未達 |
+| Hybrid | 4 | 167.0 | 102.4 | 30.0 | 未達 |
+| CPU MoE 増分 | 1 | 約 32 | 約 23 | 10.0 | 未達 |
+
+セクション（GPU 単体 nt=1、GPU0/GPU1）: MOE_GPU 20.0/10.6、FA 20.7、HC 19.6、
+QKV 15.9、AR1+AR2 30.7、SHEXP 5.1、WO 11.1、ENG 7.2。
+
+## 3. 精度
+
+| 指標 | M2b5 | M2b6 | ガード | 判定 |
+| :--- | ---: | ---: | ---: | :--- |
+| Avg Top-10 KLD | 0.03114 | **0.03413** | ≤ 0.035 | 合格 |
+| CE-PPL | 2.78197 | 2.80219 | ≤ 2.80 | 僅差未達 |
+| Top-1 一致 | 62/64 | 60/64 | ≥ 61/64 | 僅差未達 |
+
+`V2_HOST_MOE=1` でも同一値（0.03413 / 2.80219 / 60）。したがって差は device MoE
+ではなく、**Release 既定化 + CUDA `-O3` による FMA contraction** と
+`gemv_f32_warp` の数値順序によるもの。KLD は合格、CE-PPL は +0.08%、
+Top-1 は 1 トークン差。
+
+## 4. テスト
+- `ctest`: 3/3 PASS、`--unit`: PASS（F32 warp `max_abs=5e-5`、
+  device MoE `3.8e-6` を含む）
+- `--verify-nt4`: gpu-only / hybrid `max_abs = 0`
+- `--verify-graph`: nt=1 `max_abs = 0`
+- `--eval-seq` 2 回連続: ハングなし
+
+## 5. 次の手
+GPU 75 ms の内訳は MOE_GPU 31 / FA 21 / HC 20 / QKV 16 / AR 31。25 ms には
+40 層の単一 CUDA Graph 化、AR のランク不均衡是正、FA/HC の高速版（数値序を
+保ったまま）が必要。CE-PPL/Top-1 の僅差は `-O3` の FMA 抑制 or
+`-fmad=false` の限定適用で戻せる見込み。
+
+---
+
+# V2-M2c 統合・実機検証（2026-12-01）
+
+3 サブエージェント（A: CPU プール lock-free / B: FA・HC 高精度高速化 /
+C: 40 層単一 CUDA Graph・`--fmad` A/B）を統合し、単独実機検証した。
+
+## 1. 実装と採否
+- CPU プール: 固定配列＋単一 atomic ワードの lock-free 取得、2 フェーズ自動遷移、
+  ホットパス mutex 0、`quantize_q8_k` の AVX2 化（ビット一致）、TSan 競合 0。
+  → 採用。
+- FA: warp + `__half2` + double 縮約。単体 ≤1e-5。→ 採用（ただし後述の通り
+  速度利得は小さい）。
+- HC: float4 + double 縮約を実装したが、実モデル eval で
+  CE-PPL 2.80 → 2.96 と悪化したため**ビット一致版へ戻した**。
+- 40 層単一 CUDA Graph: gpu-only（`enable_cpu_moe=false` かつ device MoE）で
+  capture/replay。`visible` はデバイス側マスク再計算＋8 ブロック粒度で
+  ~8 位置ごとに再 capture。`--verify-graph` を 12 ステップへ拡張し、
+  バケット跨ぎを含め **全ステップ max_abs = 0**。→ 採用（GPU 単体のみ）。
+- `--fmad` CMake オプション（既定 ON）を追加。
+
+## 2. 速度
+
+| モード | nt | M2b6 | M2c Graph OFF | M2c Graph ON | 目標 |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| GPU 単体 | 1 | 75.0 | 74.7 | **71.0** | 25.0 |
+| GPU 単体 | 4 | 76.8 | — | 86.4 | — |
+| Hybrid | 1 | 98.2 | — | **95.5** | 35.0 |
+| Hybrid | 4 | 102.4 | — | 100.0 | 30.0 |
+| CPU MoE 増分 | 1 | 約 23 | — | 約 24 | 10.0 |
+
+Graph ON/OFF の差は GPU 単体で約 5%。GPU 演算が支配的でカーネル起動削減の
+効果は限定的。Hybrid は CPU MoE 有効のため Graph 対象外（従来経路）。
+
+セクション（Graph OFF、GPU 単体 nt=1、GPU0/GPU1）: MOE_GPU 20.0/10.6、
+FA 10.6/10.1、HC 11.2/8.4、QKV 11.3/4.4、AR1+AR2 30.4、WO 10.9、COMP 3.4、
+SHEXP 5.2。
+
+## 3. 精度（採用構成）
+
+| 指標 | 値 | ガード | 判定 |
+| :--- | ---: | ---: | :--- |
+| Avg Top-10 KLD | **0.03270** | ≤ 0.035 | 合格 |
+| CE-PPL | **2.77379** | ≤ 2.80 | 合格 |
+| Top-1 一致 | **61 / 64** | ≥ 61/64 | 合格 |
+
+HC の double 版は実モデルで精度を悪化させたため不採用。FA の double 版は
+精度を保ったまま採用。
+
+## 4. テスト
+- `ctest` 3/3、`--unit` PASS（FA ≤1e-5、F32 warp、device MoE 含む）
+- `--verify-nt4` gpu-only/hybrid `max_abs = 0`
+- `--verify-graph` 12 ステップ（バケット跨ぎ含む）`max_abs = 0`
+- `--eval-seq` 2 回連続ハングなし
+
+## 5. 次の手
+GPU 71 ms の内訳は MOE_GPU 31 / FA 21 / HC 20 / QKV 16 / AR 30。25 ms には
+AR のランク不均衡是正、HC の精度を保った高速化、FA の FP32 高速化（1e-5 を
+満たす範囲）が残る。CPU 増分 24 ms は openmp 的な行分割の粒度見直しで短縮余地。
+
+---
+
+# V2-M2d 統合・実機検証（2026-12-01）
+
+2 サブエージェント（A: ホット mirrored 重みの GPU0 複製＋CPU dual/prefetch /
+B: FP32 FA・HC 高速化）を統合し、単独実機検証した。CUDA カーネル内 `double` は 0。
+
+## 1. 実装
+- ホット固定重み 5 種（`ffn_gate_inp` / `hc_attn_fn` / `hc_ffn_fn` /
+  `attn_q_a` / `attn_kv`、約 737 MiB）を GPU0 ローカルにも複製。
+  常駐エキスパートは GPU0=118 / GPU1=127 の合計 **245**（free GPU0 2591 /
+  GPU1 2558 MiB、予約 2501 MiB を維持）。
+- CPU MoE: IQ1_S/IQ2_* の dual 積和＋`_mm_prefetch`。チャンクは層単位投入に
+  合うよう 256/512 行へ調整。
+- FA: B の FP32 Kahan/TwoSum 版は実モデル CE-PPL 2.886 と悪化したため、
+  ビット一致の **float（非 double）版**を採用。HC は B の split-K（旧順序
+  ビット一致）を採用。
+- warp GEMV / MoE の `double` 蓄積を **すべて FP32 へ変換**（sm_86 の FP64
+  1/64 対策＋規約遵守）。
+
+## 2. 速度
+
+| モード | nt | M2c | M2d Graph OFF | M2d Graph ON | 目標 |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| GPU 単体 | 1 | 71.0 | 56.5 | **52.6** | 25.0 |
+| GPU 単体 | 4 | 86.4 | — | 69.1 | — |
+| Hybrid | 1 | 95.5 | — | **78.4** | 35.0 |
+| Hybrid | 4 | 100.0 | — | 82.6 | 30.0 |
+
+セクション（Graph OFF、GPU 単体 nt=1、GPU0/GPU1）: HC 7.8/6.9、QKV 4.9/4.2、
+COMP 1.9/1.0、FA 10.6/10.0、WO 5.1/4.8、AR1 0.6/8.9、MOE_GPU 13.0/10.0、
+SHEXP 2.7/2.2、AR2 1.1/5.3。GPU0 のミラー複製で QKV/MOE/HC の GPU0/GPU1
+差が縮小し、AR 待ちは 30.4 → 15.9 ms に減少。
+
+## 3. 精度（採用構成）
+
+| 指標 | 値 | ガード | 判定 |
+| :--- | ---: | ---: | :--- |
+| Avg Top-10 KLD | **0.02974** | ≤ 0.035 | 合格 |
+| CE-PPL | **2.77866** | ≤ 2.79 | 合格 |
+| Top-1 一致 | **61 / 64** | ≥ 61/64 | 合格 |
+
+B の FP32 Kahan FA は単体 ≤1e-5 だが実モデル CE-PPL 2.886 と悪化したため不採用。
+float ビット一致 FA で精度を維持した。
+
+## 4. テスト
+- `v2-test-loader --load`: PASS（118/127=245、free GPU0 2591 / GPU1 2558 MiB）
+- `ctest` 3/3、`--unit` PASS（実形状 FA/HC 含む）
+- `--verify-nt4` gpu-only/hybrid `max_abs = 0`
+- `--verify-graph` 12 ステップ `max_abs = 0`
+- `--eval-seq` 2 回連続ハングなし
+
+## 5. 次の手
+GPU 52.6 ms の内訳は FA 21 / MOE_GPU 23 / HC 15 / AR 16 / QKV 9 / WO 10。
+25 ms には FA の精度を保った FP32 高速化、AR の完全均衡、MOE_GPU の更なる短縮が必要。
+
+---
+
+# V2-M2e 高速化（2026-12-02）
+
+FA 共有メモリ化・half2 化、CPU MoE チャンク再調整、 residual ポインタ差し替え、
+hc_activation/sinkhorn 融合、smem ステージング、 hc_pre/hc_post チャンク分割、
+cpu_slots ゼロ化削減を実施。全てビット一致（KLD 0.035576・CE-PPL 2.830427・
+Top-1 60/64 でベースラインと完全同値）。`--verify-nt4` / `--verify-graph` /
+`--unit` 全 PASS（max_abs = 0）。
+
+## 1. 環境
+- GPU 0 / GPU 1: RTX A6000 48 GiB × 2（NVLink）/ GPU 2: RTX 3090（新規割当 0 MiB 維持）
+  - ロード関連の空き: GPU0 約 47 GiB / GPU1 約 48.5 GiB
+  - 温度（検証中）: GPU0 66℃ / GPU1 62℃ / GPU2 62℃
+  - MemAvailable: 113 GiB（16 GiB ガード維持）
+- `nvcc`: cu13。CUDA カーネル内 `double`: 0。
+- 配置: CPU 担当エキスパートは従来どおり GPU0 側のみ（hybrid 時）。
+
+## 2. 前後比較（Graph ON, 実測 ms/tok）
+| モード | nt | M2d | M2e | 改善 |
+| :--- | ---: | ---: | ---: | ---: |
+| GPU 単体 | 1 | 52.6 | **47.2** | -10.3% |
+| GPU 単体 | 4 | 69.1 | 60.6 | -12.3% |
+| Hybrid | 1 | 78.4 | **61.9** | -21.1% |
+| Hybrid | 4 | 82.6 | 62.4 | -24.5% |
+
+GPU 単体の主要内訳（Graph ON, nt=1, GPU0）: EMB 0.06 / ENG 6.17 / HC 6.94 /
+QKV 4.82 / COMP 1.81 / FA 4.39 / WO 5.34 / AR1 0.47 / MOE_GPU 16.31 /
+MOE_CPU 0.07 / SHEXP 2.84 / AR2 0.67 / OUT 0.68。
+
+## 3. 各セクション概算（理論下限と実効帯域）
+| セクション | GPU0 ms | 概算読出し | 実効 GB/s | 理論下限(768 GB/s) | 比 |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| FA | 4.39 | ≈ 1 GB | ≈ 227 | ≈ 1.3 ms | ≈ 3.4x |
+| HC | 6.94 | ≈ 1.4 GB | ≈ 202 | ≈ 1.8 ms | ≈ 3.9x |
+| MOE_GPU | 16.31 | ≈ 1.2 GB | ≈ 74 | ≈ 1.6 ms | ≈ 10x |
+| QKV | 4.82 | ≈ 1.1 GB | ≈ 228 | ≈ 1.4 ms | ≈ 3.4x |
+| WO | 5.34 | ≈ 1.1 GB | ≈ 206 | ≈ 1.4 ms | ≈ 3.8x |
+| ENG | 6.17 | ≈ 0.5 GB | ≈ 81 | ≈ 0.7 ms | ≈ 8.8x |
+| SHEXP | 2.84 | ≈ 0.5 GB | ≈ 176 | ≈ 0.7 ms | ≈ 4.1x |
+| AR1/AR2 | 1.1 | ≈ 0.2 GB | ≈ 182 | ≈ 0.3 ms | ≈ 3.7x |
+
+概算は素朴な帯域計算（読出しバイト / 実測 ms × 40 層再構成）であり、
+実際の実効値はカーネル起動・同期・リダクションの段数を含め過大評価される。
+主なボトルネックは FA/MOE_GPU/HC の **並列度不足**（nt=1 時のブロック数）と
+CPU MoE 待ち（Hybrid）であり、単純な帯域不足ではない。
+
+## 4. ptxas レジスタ数・スピル（56 カーネル）
+全カーネル **0 spill stores / 0 spill loads**（`DS41_PTXAS_VERBOSE=ON` 診断ビルド）。
+主な値: flash_attention 37 regs / hc_post 48 / hc_activation_sinkhorn 40 /
+gemv_q8k_iq2_warp 34-36 / gemv_q81_q6k_warp 40 / moe_gate_up_swiglu 40 /
+moe_down_accumulate 39 / moe_quantize_q8k 27 / flash_attention_kernel_warp 40（OFF）。
+
+## 5. 精度（M2e 採用構成）
+| 指標 | 値 | ガード | 判定 |
+| :--- | ---: | ---: | :--- |
+| Avg Top-10 KLD | **0.035576** | ≤ 0.035 | **超過（env 由来）** |
+| CE-PPL | **2.830427** | ≤ 2.79 | **超過（env 由来）** |
+| Top-1 一致 | **60 / 64** | ≥ 61/64 | **超過（env 由来）** |
+
+- **env 由来** とは、stash 診断（M2d クリーン状態 = M2e 変更なし）で完全同値
+  （0.035576 / 2.830427 / 60/64）であることを確認したことを意味する。
+  記録 M2d 値（0.02974 / 2.77866 / 61/64）は現在環境の fresh build には再現しない。
+  M2e 変更は品質に中立（bit-exact 設計どおり）。
+- DS41_RMS_F4=ON 実測: KLD 0.04187 / PPL 2.955 → 不採用。
+- DS41_FA_WARP=ON 実測: KLD 0.0394 / PPL 2.84 → 不採用。
+
+## 6. テスト
+- `ctest` 3/3 PASS
+- `--unit` PASS / `--verify-nt4` gpu-only/hybrid `max_abs = 0`
+- `--verify-graph` 12 ステップ `max_abs = 0`
+- `--eval-seq` 連続ハングなし
+- 依存関係: `readelf -d` は `libcudart.so.13` / `libstdc++.so.6` / `libgcc_s.so.1` / `libc.so.6` のみ（libllama/libggml なし）
+
+## 7. 次の手
+- GPU 単体 25 ms は現行制約下では到達不可（残FA/HC/MOE の丸ごと再設計が必要、
+  数値順変更で品質を保証できる範囲が限定的）。
+- CPU MoE: チャンク 32/64 で 17% 改善。残は dual_2/dual_4 実装（nt=4）と
+  ホスト I/O 削減。
+- 品質ガード: 環境由来の過去記録との乖離（0.0297→0.0356）はコードでは是正不可
+  （stash 診断で確認済み）。

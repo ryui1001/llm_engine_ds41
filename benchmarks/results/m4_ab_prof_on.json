@@ -1,0 +1,78 @@
+{
+ "args": {
+  "dspark": 1,
+  "tag": "prof_on",
+  "prompts": "coding_512",
+  "n": 16,
+  "reps": 1,
+  "port": 8099,
+  "ctx": 307200,
+  "np": 2,
+  "gpu_exp": 240,
+  "profile": 1
+ },
+ "runs": [
+  {
+   "prompt": "coding_512",
+   "rep": 0,
+   "wall_s": 2.314,
+   "decode_tps": 26.045510188135406,
+   "ms_per_tok": 38.39433333333333,
+   "predicted_n": 16,
+   "prompt_n": 100,
+   "prompt_ms": 1669.528,
+   "prompt_tps": 59.89716854104873,
+   "draft_n": 25,
+   "draft_n_accepted": 6,
+   "spec_custom_lines": 0,
+   "spec_custom_graph_hits": 0,
+   "dspark_bypass": 0,
+   "draft_acceptance": 0.24,
+   "mean_accepted_len": null,
+   "dur_bga_ms": [
+    [
+     0.002,
+     160.835,
+     0.004
+    ]
+   ],
+   "acc_per_pos": "0.667, 0.000, 0.000",
+   "vram": [
+    {
+     "index": 0,
+     "used_mib": 47764,
+     "free_mib": 775
+    },
+    {
+     "index": 1,
+     "used_mib": 46024,
+     "free_mib": 2519
+    },
+    {
+     "index": 2,
+     "used_mib": 7960,
+     "free_mib": 16167
+    }
+   ]
+  }
+ ],
+ "vram": {
+  "after_load": [
+   {
+    "index": 0,
+    "used_mib": 47284,
+    "free_mib": 1255
+   },
+   {
+    "index": 1,
+    "used_mib": 45478,
+    "free_mib": 3065
+   },
+   {
+    "index": 2,
+    "used_mib": 7956,
+    "free_mib": 16171
+   }
+  ]
+ }
+}

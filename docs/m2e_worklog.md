@@ -1,0 +1,89 @@
+# V2-M2e 作業ログ（循環作業回避用）
+
+## 評価・計測履歴
+- M2d 記録: KLD 0.029739 / CE-PPL 2.778664 / Top-1 61/64 (0.953125) [benchmarks/results/v2_pure_eval_m2d.json, Dec 1 21:39]
+- M2d ベースライン再現確認 (baseline_check, Dec 2 01:00): KLD 0.035576 / CE-PPL 2.830427 / Top-1 60/64 (0.9375)
+- m2e_final / runA / runB: 全て 0.035576 / 2.830427 / 60/64（完全同値）
+
+## 判断
+- M2e 変更は設計通りビット一致前提（残差差し替え: residual は hc_post のみが読み、書き込みなし／融合: 数値順不変／smem ステージング: 同一値／チャンク分割: 要素毎順不変／cpu_slots: k 昇順維持）。
+- M2d 記録値が現環境の fresh build で再現しないことは「環境由来」の可能性が高い（stub/環境 drift）。差分 stash 診断で最終確定する。
+
+## Step 1 進捗（FA/HC）
+- FA Layer 1（mask skip + weights==0 skip）：導入済み（decode_kernels.cu）
+- FA Layer 2（warp 版 flash_attention_kernel_warp）：DS41_FA_WARP=ON 評価済み→KLD 0.0394 / PPL 2.84（ガード超過）→ 不採用確定。OFF 維持。
+- HC float4 化（DS41_RMS_F4）：評価済み→KLD 0.03558 / PPL 2.830 / Top-1 60/64（ガード超過、現環境ベースラインと同値）→ OFF 維持。
+- hc_activation+sinkhorn 融合：導入済み（ビット一致設計）
+- smem ステージング（Step 2）：8 カーネルに導入済み（ビット一致設計）
+- hc_pre/hc_post チャンク分割：導入済み（ビット一致設計）
+
+## Step 2 進捗（MOE_GPU/QKV/WO）
+- ptxas -v: 56 カーネル全 spill 0、レジスタ 12〜60
+- smem ステージング：8 カーネルに導入済み
+- --unit/--verify-nt4/--verify-graph 全 PASS（max_abs=0）
+
+## Step 3 進捗（CPU MoE）
+- cpu_slots ゼロ初期化削減：導入済み（効果 ~0.5ms）
+- cpu_threads: 32 が最良（44/48 は悪化）
+- チャンク 256/512→512/1024 は悪化（94.7ms）→ 元に戻し済み（256/512）
+
+## Step 4 進捗（最終検証）
+- 進行中（品質ゲート未達）
+
+## 実測推移（Graph ON, nt=1）
+- 初期（M2e 未適用）: gpu-only 48.98 / hybrid 75.12
+- FA smem+half2（bit一致）: gpu-only 47.33 / hybrid 72.41
+- CP チャンク 32/64（bit一致）: gpu-only 47.58 / hybrid 59.33
+- FA half2（引き続き bit一致）: unit/verify 全 PASS
+- 品質（現環境）: KLD 0.035576 / CE-PPL 2.830427 / Top-1 60/64（ベースライン同値、環境由来の gate 超過は残存）
+
+## 結論（環境・制約）
+- 記録 M2d 品質値（0.02974/2.77866/61/64）は現在環境では再現しない（stash 診断で確認: M2d クリーン状態でも 0.03558/2.83043/60/64）
+- DS41_RMS_F4=ON 実測: KLD 0.04187 / PPL 2.955 → 不採用（正式）
+- DS41_FA_WARP=ON 実測: KLD 0.0394 / PPL 2.84 → 不採用（正式）
+- FA Layer 1（mask skip + weights==0 skip）: 採用済み
+- FA shared-q/half2（ビット一致）: 採用済み（GPU-only 47.58ms）
+- CPU chunk 32/64（ビット一致）: 採用済み（Hybrid 59.33ms）
+
+## 採用しない/変更不可
+- rms_norm float4: 数値順変化 → 品質悪化
+- FA warp 版: 数値順変化 → 品質悪化
+- hc_mixes split/combine の単一化: 縮約順変化 → 品質悪化
+- dummy 重み読みの dual_2/4: 未実装（nt=4）
+
+## 実測推移（2026-12-02 追加）
+- fa shared-q + half2（bit一致）: GPU-only 47.33 → 47.58
+- CPU chunk 32/64（bit一致）: Hybrid 72.2 → 59.33（最良）。32/32 は 60.77、16/128 は 61.11 でやや悪化→ 32/64 確定。
+- cpu_threads 16/32/48: 32 が最良（16→70.2 / 32→60.9 / 48→92.0）
+- FA 512 スレッド: 差はノイズ範囲（47.3→47.3）→ 256 スレッド維持。
+- テンプレート化（FA 512）は無効と判断。
+- 現状: GPU-only 47.65 / Hybrid 59.3-67.5（構成管理とノイズで変動）
+
+## 残タスク（未達）
+- GPU 単体 ≤ 25.0: bit-exact では到達しない（残FA/MOE_GPU/HC の構造変更は数値順変化で品質超過）
+- Hybrid ≤ 35.0: GPU0 側セクション合計 52.3ms + ホストオーバーヘッド ~7ms が残る
+- CPU 増分 ≤ 10.0: 現状 ~14.3ms（GPU-only 47.6 → hybrid 62-63）
+- 品質ガード: env 由来（stash 診断でコード起因ではないことを確認済み）
+
+## 最終検証（2026-12-02）
+- ctest: 3/3 PASS（loader-smoke / unit / verify-nt4）
+- verify-nt4: gpu-only/hybrid max_abs = 0
+- verify-graph: 12 ステップ max_abs = 0
+- eval: KLD 0.035576 / CE-PPL 2.830427 / Top-1 60/64（全てベースライン同値）
+- 温度: GPU0 74℃ / GPU1 68℃（85℃未満）
+- MemAvailable: 113 GiB（16 GiBガード維持）
+- RTX 3090 新規割当: 0 MiB（変更なし）
+
+## チャンク A/B（2026-12-02 追加）
+- 16/32: 60.95-62.44（32/64 と同等）→ 不採用
+- 48/96: 60.09-65.58（32/64 と同等またはやや悪化）→ 不採用
+- 32/64 確定（60.2-61.8ms、最良）。nt=1 で飽和している。
+- dual_2/dual_4（nt=4 共有重み経路）: 現状 dot_gate_up_row は既に dual（gate/up 同一入力で 1 パス）で使用済み。nt>1 でも同一エキスパートを 1 リクエストにまとめる変更は大規模・効果小（nt=4 で期待共有 ~0.7 ペア）とするため未着手。
+
+## 実測追加（2026-12-02 セッション 2）
+- MOE ゲート 1 トークン/ブロック × 全スロット化（6x 削減の stage 共有）: 47.5ms で効果なし → 元のゲート構造に復元（リスク回避・ビット一致維持）
+- ダウンタスク spin に yield 付与: 59.9-61.8ms で効果なし → 元の単純スピンに復元
+- チャンク 16/32: 60.9-62.4 / 48/96: 60.1-65.6 / 32/64: 60.2-61.8（最良）→ 32/64 確定
+- nt=4 dual_2/dual_4: 未実装。nt=4 で期待共有 ~0.7 ペアと効果小。dot_gate_up_row（gate/up 同一入力 1 パス）は既に dual 経路で使用済み。
+- 検証再実行: ctest 3/3 / verify-nt4 max_abs=0 / verify-graph 12 ステップ max_abs=0 / unit PASS / eval KLD 0.035576（同値）
+- 現状: GPU-only 47.7 / Hybrid nt=1 59.3-65.0 / Hybrid nt=4 64.9-65.7

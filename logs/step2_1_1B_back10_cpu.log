@@ -1,0 +1,8 @@
+2.00.783.813 E ggml_backend_cuda_buffer_type_alloc_buffer: allocating 51656.25 MiB on device 1: cudaMalloc failed: out of memory
+2.00.783.821 E ggml_backend_buft_alloc_buffer_n_default: failed to allocate CUDA1 buffer of size 54165507328
+2.06.213.607 E llama_model_load: error loading model: unable to allocate CUDA1 buffer
+2.06.213.616 E llama_model_load_from_file_impl: failed to load model
+2.06.214.065 E cmn  common_init_: failed to load model '/home/inui/デスクトップ/interests/local_llm/local-engine_ds41/models/UD-IQ1_M/DeepSeek-V4.1-Flash-1017-UD-IQ1_M-00001-of-00005.gguf'
+2.06.214.629 E srv    load_model: failed to load model, '/home/inui/デスクトップ/interests/local_llm/local-engine_ds41/models/UD-IQ1_M/DeepSeek-V4.1-Flash-1017-UD-IQ1_M-00001-of-00005.gguf'
+2.06.219.070 E srv  server_run_i: exiting due to model loading error
+llama_server exited with code 1
