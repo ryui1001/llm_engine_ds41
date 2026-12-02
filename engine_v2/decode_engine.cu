@@ -277,7 +277,9 @@ struct RankWorkspace {
     __half * combined_k = nullptr;
     float * combined_mask = nullptr;
     quant::block_q8_1 * q8_input = nullptr;
+    size_t q8_input_blocks = 0;
     quant::block_q8_K * q8_k_input = nullptr;
+    size_t q8_k_input_blocks = 0;
 
     void layout(BumpAllocator & allocator, uint32_t nt, uint32_t local_heads,
                 uint32_t local_groups, size_t local_vocab,
@@ -348,10 +350,14 @@ struct RankWorkspace {
         selected_k = allocator.allocate<float>(8 * 512 * 512);
         combined_k = allocator.allocate<__half>(8 * 768 * 512);
         combined_mask = allocator.allocate<float>(768 * 8);
-        q8_input = allocator.allocate<quant::block_q8_1>(8192 / 32);
+        // q8_1 は 非エキスパート重みの入力量子化用。nt 最大 8・n 最大 8192 に対し
+        // 8 * 256 = 2048 ブロック必要なため、その容量を確保する。
+        q8_input = allocator.allocate<quant::block_q8_1>((8192 / 32) * 8);
+        q8_input_blocks = (8192 / 32) * 8;
         // デバイス MoE では ws.cur（5120 要素）× nt を明示的に q8_K 化するため、
         // nt=8 でも 20 * 8 ブロックを収容できる大きさにする。
         q8_k_input = allocator.allocate<quant::block_q8_K>((8192 / 256) * 8);
+        q8_k_input_blocks = (8192 / 256) * 8;
         (void) nt;
         (void) local_heads;
         (void) local_groups;
@@ -1105,6 +1111,20 @@ struct DecodeEngine::Impl {
         const bool use_q8_k = traits.block_size == 256 &&
             (flags.q8k_all || (flags.q8k_experts && expert_type));
         const uint8_t kind = use_q8_k ? 1 : 2;
+        // 起動前に必要ブロック数を計算し、作業領域容量と照合する。
+        const size_t required_blocks = use_q8_k
+            ? static_cast<size_t>(nt) * (n / 256)
+            : static_cast<size_t>(nt) * (n / 32);
+        const size_t capacity = use_q8_k
+            ? data.workspace.q8_k_input_blocks
+            : data.workspace.q8_input_blocks;
+        if (required_blocks > capacity) {
+            error = "q8 scratch capacity exceeded: " +
+                    std::to_string(required_blocks) + " > " +
+                    std::to_string(capacity) + " blocks (n=" + std::to_string(n) +
+                    ", nt=" + std::to_string(nt) + ")";
+            return false;
+        }
         if (data.quantized_input_cache != input || data.quantized_n_cache != n ||
             data.quantized_nt_cache != nt || data.quantized_kind_cache != kind) {
             const bool ok = use_q8_k

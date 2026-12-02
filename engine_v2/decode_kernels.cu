@@ -337,11 +337,10 @@ __global__ void hc_mixes_combine_kernel(const float * partials, float * mixes) {
     const size_t token = blockIdx.x;
     const size_t row = blockIdx.y;
     __shared__ float partial[256];
-    for (uint32_t split = 0; split < kHcMixSplits; ++split) {
-        const uint32_t index = split * kHcMixThreads + threadIdx.x;
-        partial[index] = partials[((token * 24 + row) * kHcMixSplits + split) *
-                                  kHcMixThreads + threadIdx.x];
-    }
+    // partials[(token, row)] は kHcMixSplits x kHcMixThreads = 256 個の FP32 部分和で、
+    // split=0..3 の j 番目のスレッドの和は base + split*64 + j に格納される。
+    // index が 256 を超える書き込みは __shared__ 越境となるため、1 回の読み替えにする。
+    partial[threadIdx.x] = partials[(token * 24 + row) * (kHcMixSplits * kHcMixThreads) + threadIdx.x];
     __syncthreads();
     for (size_t offset = 128; offset > 0; offset >>= 1) {
         if (threadIdx.x < offset) partial[threadIdx.x] += partial[threadIdx.x + offset];
@@ -611,7 +610,8 @@ __global__ void rope_kernel(const float * input, float * output, size_t n,
                             uint32_t nt, const int64_t * positions,
                             RopeParams params) {
     const size_t token = blockIdx.x;
-    const size_t pair = blockIdx.y;
+    const size_t pair = blockIdx.y * blockDim.x + threadIdx.x;
+    if (pair >= params.dimension_count / 2) return;
     const size_t i0 = params.offset + 2 * pair;
     if (i0 + 1 >= n) return;
     const float theta_scale = powf(params.freq_base, -2.0f / params.dimension_count);
@@ -651,7 +651,8 @@ __global__ void rope_heads_kernel(const float * input, float * output,
                                   const int64_t * positions, RopeParams params) {
     const size_t token = blockIdx.x;
     const size_t head = blockIdx.y;
-    const size_t pair = blockIdx.z;
+    const size_t pair = blockIdx.z * blockDim.x + threadIdx.x;
+    if (pair >= params.dimension_count / 2) return;
     const size_t i0 = params.offset + 2 * pair;
     if (i0 + 1 >= head_dim) return;
     const float theta_scale = powf(params.freq_base, -2.0f / params.dimension_count);
@@ -2128,7 +2129,8 @@ __global__ void indexer_rope_kernel(const float * input, float * output,
                                     uint32_t nt) {
     const size_t token = blockIdx.x;
     const size_t head = blockIdx.y;
-    const size_t pair = blockIdx.z;
+    const size_t pair = blockIdx.z * blockDim.x + threadIdx.x;
+    if (pair >= params.dimension_count / 2) return;
     const size_t i0 = params.offset + 2 * pair;
     if (i0 + 1 >= params.dimension_count + params.offset) return;
     const float theta_scale = powf(params.freq_base, -2.0f / params.dimension_count);
@@ -2265,7 +2267,8 @@ bool launch_rope(const float * input, float * output, size_t n, uint32_t nt,
         params.dimension_count == 0 || params.offset + params.dimension_count > n) return false;
     if (input != output &&
         cudaMemcpyAsync(output, input, n * nt * sizeof(float), cudaMemcpyDeviceToDevice, stream) != cudaSuccess) return false;
-    const dim3 grid(nt, params.dimension_count / 2);
+    const unsigned int pairs = params.dimension_count / 2;
+    const dim3 grid(nt, (pairs + 31) / 32);
     rope_kernel<false><<<grid, 32, 0, stream>>>(input, output, n, nt, positions, params);
     return cudaGetLastError() == cudaSuccess;
 }
@@ -2277,7 +2280,8 @@ bool launch_derope(const float * input, float * output, size_t n, uint32_t nt,
         params.dimension_count == 0 || params.offset + params.dimension_count > n) return false;
     if (input != output &&
         cudaMemcpyAsync(output, input, n * nt * sizeof(float), cudaMemcpyDeviceToDevice, stream) != cudaSuccess) return false;
-    const dim3 grid(nt, params.dimension_count / 2);
+    const unsigned int pairs = params.dimension_count / 2;
+    const dim3 grid(nt, (pairs + 31) / 32);
     rope_kernel<true><<<grid, 32, 0, stream>>>(input, output, n, nt, positions, params);
     return cudaGetLastError() == cudaSuccess;
 }
@@ -2291,7 +2295,8 @@ bool launch_rope_heads(const float * input, float * output, uint32_t heads,
     if (input != output &&
         cudaMemcpyAsync(output, input, static_cast<size_t>(nt) * heads * head_dim * sizeof(float),
                         cudaMemcpyDeviceToDevice, stream) != cudaSuccess) return false;
-    const dim3 grid(nt, heads, params.dimension_count / 2);
+    const unsigned int pairs = params.dimension_count / 2;
+    const dim3 grid(nt, heads, (pairs + 31) / 32);
     rope_heads_kernel<false><<<grid, 32, 0, stream>>>(input, output, heads, head_dim,
                                                      nt, positions, params);
     return cudaGetLastError() == cudaSuccess;
@@ -2306,7 +2311,8 @@ bool launch_derope_heads(const float * input, float * output, uint32_t heads,
     if (input != output &&
         cudaMemcpyAsync(output, input, static_cast<size_t>(nt) * heads * head_dim * sizeof(float),
                         cudaMemcpyDeviceToDevice, stream) != cudaSuccess) return false;
-    const dim3 grid(nt, heads, params.dimension_count / 2);
+    const unsigned int pairs = params.dimension_count / 2;
+    const dim3 grid(nt, heads, (pairs + 31) / 32);
     rope_heads_kernel<true><<<grid, 32, 0, stream>>>(input, output, heads, head_dim,
                                                     nt, positions, params);
     return cudaGetLastError() == cudaSuccess;
@@ -2688,7 +2694,8 @@ bool launch_indexer_rope(const float * input, float * output,
     if (input != output &&
         cudaMemcpyAsync(output, input, static_cast<size_t>(nt) * heads * 128 * sizeof(float),
                         cudaMemcpyDeviceToDevice, stream) != cudaSuccess) return false;
-    const dim3 grid(nt, heads, params.dimension_count / 2);
+    const unsigned int pairs = params.dimension_count / 2;
+    const dim3 grid(nt, heads, (pairs + 31) / 32);
     indexer_rope_kernel<<<grid, 32, 0, stream>>>(input, output, positions, params, heads, nt);
     return cudaGetLastError() == cudaSuccess;
 }
