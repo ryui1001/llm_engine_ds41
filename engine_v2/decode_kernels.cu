@@ -2725,7 +2725,8 @@ bool launch_moe_gpu_routed(const int32_t * d_top_ids, const float * d_top_weight
                            const float * d_hidden, quant::block_q8_K * d_q8k,
                            const ExpertDeviceEntry * d_table, float * d_moe_partial,
                            float * moe_act, quant::block_q8_K * moe_act_q8k,
-                           uint32_t nt, int rank, cudaStream_t stream) {
+                           uint32_t nt, int rank, cudaStream_t stream,
+                           cudaEvent_t * sub_events) {
     if (d_top_ids == nullptr || d_top_weights == nullptr || d_hidden == nullptr ||
         d_q8k == nullptr || d_table == nullptr || d_moe_partial == nullptr ||
         moe_act == nullptr || moe_act_q8k == nullptr || nt == 0) return false;
@@ -2749,10 +2750,12 @@ bool launch_moe_gpu_routed(const int32_t * d_top_ids, const float * d_top_weight
     const dim3 gate_grid((kExpertFfnDim + kWarps - 1) / kWarps, slots);
     moe_gate_up_swiglu_kernel<<<gate_grid, kWarps * 32, moe_smem_gate, stream>>>(
         d_top_ids, d_table, rank, d_q8k, moe_act, nt);
+    if (sub_events != nullptr) cudaEventRecord(sub_events[0], stream);
     // ② moe_act -> moe_act_q8k (所有スロットのみ)
     const dim3 quant_grid(act_blocks, slots);
     moe_quantize_q8k_kernel<<<quant_grid, 256, 0, stream>>>(
         d_top_ids, d_table, rank, moe_act, moe_act_q8k, nt);
+    if (sub_events != nullptr) cudaEventRecord(sub_events[1], stream);
     // ③ down GEMV を k=0..5 の固定順で d_moe_partial へ加算
     //   1 ブロック (8 warp) は 1 token の 6 スロット分 (9 blocks x 6) を 1 回だけ stage する。
     const unsigned int moe_smem_down = static_cast<unsigned int>(
@@ -2760,6 +2763,7 @@ bool launch_moe_gpu_routed(const int32_t * d_top_ids, const float * d_top_weight
     const dim3 down_grid(nt, emb_tiles);
     moe_down_accumulate_kernel<<<down_grid, kWarps * 32, moe_smem_down, stream>>>(
         d_top_ids, d_top_weights, d_table, rank, moe_act_q8k, d_moe_partial, nt);
+    if (sub_events != nullptr) cudaEventRecord(sub_events[2], stream);
 
     return cudaGetLastError() == cudaSuccess;
 }

@@ -31,7 +31,8 @@ namespace ds41 {
 
 const char * const kProfileSectionNames[kProfileSectionCount] = {
     "EMB", "ENG", "HC", "QKV", "COMP", "FA", "WO", "AR1",
-    "MOE_GPU", "MOE_CPU", "SHEXP", "AR2", "OUT"
+    "MOE_GPU_GEMV", "MOE_GPU_TOP6", "MOE_GPU_HIDEQ", "MOE_GPU_GATE_UP", "MOE_GPU_MID_Q",
+    "MOE_GPU_DOWN", "MOE_CPU", "SHEXP", "AR2", "OUT", "MOE_CPU_EXPOSURE"
 };
 
 namespace {
@@ -1577,11 +1578,15 @@ struct DecodeEngine::Impl {
             dump_debug("ffn_norm-" + std::to_string(layer) + "-gpu" + std::to_string(rank),
                        ws.cur, kEmbedding);
         }
-        mark(data, ProfileSection::MOE_GPU);
+        // MOE_GPU を 6 区間に分離計時する（router GEMV / router_top6 / hidden 量子化 /
+        // gate-up / 中間量子化 / down）。区間はイベントの区切りに対応する。
+        // 区間の区切り位置はカーネル呼び出しの直後に置く。
+        mark(data, ProfileSection::MOE_GPU_GEMV);
         data.stage = "router";
         const auto * router = get("ffn_gate_inp.weight");
         const auto * bias = get("exp_probs_b.bias");
         if (!router || !bias || !gemv(*router, ws.cur, ws.router_logits, nt, data)) return false;
+        mark(data, ProfileSection::MOE_GPU_TOP6);
         if (!launch_router_top6(ws.router_logits, reinterpret_cast<const float *>(bias->data),
                                 ws.router_probs, ws.top_ids, ws.top_weights, nt, data.stream)) return false;
         if (rank == 0 && nt == 1) {
@@ -1591,6 +1596,7 @@ struct DecodeEngine::Impl {
             dump_debug("ffn_moe_weights_scaled-" + std::to_string(layer), ws.top_weights, 6);
         }
         cudaMemsetAsync(ws.moe_partial, 0, nt * kEmbedding * sizeof(float), data.stream);
+        mark(data, ProfileSection::MOE_GPU_HIDEQ);
 
         const TensorInfo * gate_info = loader->find_tensor(layer_prefix + "ffn_gate_exps.weight");
         const TensorInfo * up_info = loader->find_tensor(layer_prefix + "ffn_up_exps.weight");
@@ -1670,11 +1676,28 @@ struct DecodeEngine::Impl {
         if (flags.device_moe) {
             // ws.cur の q8_K を作り、384 エキスパート・デバイステーブルで
             // GPU 所有分をまとめて実行する。
-            if (!launch_quantize_q8_K(ws.cur, ws.q8_k_input, kEmbedding, nt, data.stream) ||
-                !launch_moe_gpu_routed(ws.top_ids, ws.top_weights, ws.cur, ws.q8_k_input,
+            // hidden 量子化 → gate-up → 中間量子化 → down の区間を分離計時する。
+            if (!launch_quantize_q8_K(ws.cur, ws.q8_k_input, kEmbedding, nt, data.stream)) return false;
+            mark(data, ProfileSection::MOE_GPU_GATE_UP);
+            auto & profiler = profilers[data.rank];
+            const size_t sub_cursor = profiler.cursor;
+            cudaEvent_t * sub_events = nullptr;
+            const bool have_sub_events = profiling &&
+                (sub_cursor + 3 < profiler.events.size()) &&
+                (sub_cursor + 3 <= profiler.sections.size());
+            if (have_sub_events) sub_events = &profiler.events[sub_cursor];
+            if (!launch_moe_gpu_routed(ws.top_ids, ws.top_weights, ws.cur, ws.q8_k_input,
                                        expert_tables[rank][layer], ws.moe_partial,
                                        ws.moe_act, ws.moe_act_q8k, nt,
-                                       rank, data.stream)) return false;
+                                       rank, data.stream, sub_events)) return false;
+            if (profiling && have_sub_events) {
+                // launcher が記録した 3 イベント（gate-up / mid-q / down の
+                // 区切り）に対応するセクションを合わせる。
+                profiler.sections[sub_cursor + 0] = static_cast<uint8_t>(ProfileSection::MOE_GPU_MID_Q);
+                profiler.sections[sub_cursor + 1] = static_cast<uint8_t>(ProfileSection::MOE_GPU_DOWN);
+                profiler.sections[sub_cursor + 2] = static_cast<uint8_t>(ProfileSection::MOE_GPU_DOWN);
+                profiler.cursor = sub_cursor + 3;
+            }
         } else {
             std::vector<uint8_t> seen(384, 0);
             // 重みステージは 1 レイヤー内の top スロットごとに別領域を使う。
@@ -1754,9 +1777,11 @@ struct DecodeEngine::Impl {
                                         kEmbedding, nt, data.stream) ||
             !launch_accumulate_weighted(ws.shared_partial, ws.expert_weights, ws.ffn_partial,
                                         kEmbedding, nt, data.stream)) return false;
-        mark(data, ProfileSection::MOE_CPU);
         data.stage = "CPU MoE";
         if (cpu_moe_active) {
+            // GPU ローカル FFN（MOE_GPU + SHEXP）完了時刻を記録。CPU MoE の完了を
+            // 待ってから GPU に結果を返すまでの区間 = 露出 CPU 遅延。
+            mark(data, ProfileSection::MOE_CPU_EXPOSURE);
             // submit_full_experts は router 直後に投入済み。ここで初めて完了を待ち、
             // その後 k=0..5 の固定順で加算して H2D する（決定性維持）。
             if (!cpu_pool.wait_idle()) {
@@ -1773,6 +1798,8 @@ struct DecodeEngine::Impl {
             }
             cudaMemcpyAsync(ws.cpu_partial, cpu_output.data(), cpu_output.size() * sizeof(float),
                             cudaMemcpyHostToDevice, data.stream);
+            // CPU MoE 結果の GPU 到着時刻（H2D 完了）を記録。
+            mark(data, ProfileSection::MOE_CPU);
             if (nt == 1) {
                 dump_debug("cpu_local-" + std::to_string(layer), ws.cpu_partial, kEmbedding);
             }

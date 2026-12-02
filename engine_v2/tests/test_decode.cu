@@ -2150,12 +2150,23 @@ void print_profile(const ds41::ProfileData & profile, const char * mode, uint32_
                 mode, nt, static_cast<unsigned long long>(profile.tokens),
                 static_cast<unsigned long long>(profile.overflow));
     std::printf("  %-9s %12s %12s %12s\n", "section", "GPU0", "GPU1", "sum");
+    // MOE_GPU の 6 区間（router GEMV / router_top6 / hidden 量子化 / gate-up /
+    // 中間量子化 / down）をまとめて計時し、合計も併記する。
+    double moe_subtotal0 = 0.0;
+    double moe_subtotal1 = 0.0;
     for (size_t i = 0; i < ds41::kProfileSectionCount; ++i) {
         const double gpu0 = profile.gpu0[i] / tokens;
         const double gpu1 = profile.gpu1[i] / tokens;
+        if (i >= static_cast<size_t>(ds41::ProfileSection::MOE_GPU_GEMV) &&
+            i <= static_cast<size_t>(ds41::ProfileSection::MOE_GPU_DOWN)) {
+            moe_subtotal0 += gpu0;
+            moe_subtotal1 += gpu1;
+        }
         std::printf("  %-9s %12.4f %12.4f %12.4f\n",
                     ds41::kProfileSectionNames[i], gpu0, gpu1, gpu0 + gpu1);
     }
+    std::printf("  %-9s %12.4f %12.4f %12.4f\n",
+                "MOE_GPU_total", moe_subtotal0, moe_subtotal1, moe_subtotal0 + moe_subtotal1);
 }
 
 void test_bench_entry(bool profile) {

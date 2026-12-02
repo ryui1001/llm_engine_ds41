@@ -36,11 +36,17 @@ enum class ProfileSection : size_t {
     FA,
     WO,
     AR1,
-    MOE_GPU,
+    MOE_GPU_GEMV,
+    MOE_GPU_TOP6,
+    MOE_GPU_HIDEQ,
+    MOE_GPU_GATE_UP,
+    MOE_GPU_MID_Q,
+    MOE_GPU_DOWN,
     MOE_CPU,
     SHEXP,
     AR2,
     OUT,
+    MOE_CPU_EXPOSURE,
     COUNT
 };
 
