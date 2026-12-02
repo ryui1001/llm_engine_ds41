@@ -1951,42 +1951,45 @@ __global__ void hc_activation_kernel(const float * mixes, const float * scale,
 __global__ void router_top6_kernel(const float * logits, const float * bias,
                                    float * probs, int32_t * ids, float * weights,
                                    uint32_t nt) {
-    const size_t token = blockIdx.x;
-    if (threadIdx.x != 0) return;
+    const uint32_t token = blockIdx.x;
+    if (token >= nt) return;
+    __shared__ float p_shared[384];
+    __shared__ float score_shared[384];
+    __shared__ int rank_shared[384];
     const float * row = logits + token * 384;
-    float p[384];
-    int32_t selected[6];
-    float selection[6];
-    for (uint32_t expert = 0; expert < 384; ++expert) {
+    // phase 1: 384 スコア計算（並列。probs/スコアのビット一致維持）
+    for (uint32_t expert = threadIdx.x; expert < 384; expert += blockDim.x) {
         const float value = row[expert] > 20.0f ? row[expert] : log1pf(expf(row[expert]));
-        p[expert] = sqrtf(value);
-        probs[token * 384 + expert] = p[expert];
+        p_shared[expert] = sqrtf(value);
+        probs[token * 384 + expert] = p_shared[expert];
+        score_shared[expert] = p_shared[expert] + bias[expert];
     }
-    for (uint32_t slot = 0; slot < 6; ++slot) {
-        selected[slot] = -1;
-        selection[slot] = -INFINITY;
-    }
-    for (uint32_t expert = 0; expert < 384; ++expert) {
-        const float score = p[expert] + bias[expert];
-        uint32_t slot = 6;
-        while (slot > 0 && (selection[slot - 1] < score ||
-               (selection[slot - 1] == score && selected[slot - 1] > static_cast<int32_t>(expert)))) {
-            if (slot < 6) {
-                selection[slot] = selection[slot - 1];
-                selected[slot] = selected[slot - 1];
-            }
-            --slot;
+    __syncthreads();
+    // phase 2: 各エキスパートのランク（スコア降順・同点は expert ID 昇順で正しい並び順。
+    // 挿入ソートと等価であることを検証済み）
+    for (uint32_t expert = threadIdx.x; expert < 384; expert += blockDim.x) {
+        const float my_score = score_shared[expert];
+        int rank = 0;
+        for (uint32_t f = 0; f < 384; ++f) {
+            const float sf = score_shared[f];
+            if (sf > my_score || (sf == my_score && f < expert)) ++rank;
         }
-        if (slot < 6) {
-            selection[slot] = score;
-            selected[slot] = static_cast<int32_t>(expert);
-        }
+        rank_shared[expert] = rank;
     }
-    float sum = 0.0f;
-    for (uint32_t slot = 0; slot < 6; ++slot) sum += p[selected[slot]];
-    for (uint32_t slot = 0; slot < 6; ++slot) {
-        ids[token * 6 + slot] = selected[slot];
-        weights[token * 6 + slot] = 1.5f * p[selected[slot]] / (sum + 1e-20f);
+    __syncthreads();
+    // phase 3: rank < 6 のエキスパートが slot 位置へ書き込む
+    for (uint32_t expert = threadIdx.x; expert < 384; expert += blockDim.x) {
+        const int rank = rank_shared[expert];
+        if (rank < 6) ids[token * 6 + rank] = static_cast<int32_t>(expert);
+    }
+    __syncthreads();
+    // phase 4: slot 順で p を足して重みを書く（順序・丸め維持）
+    if (threadIdx.x == 0) {
+        float sum = 0.0f;
+        for (uint32_t slot = 0; slot < 6; ++slot) sum += p_shared[ids[token * 6 + slot]];
+        for (uint32_t slot = 0; slot < 6; ++slot) {
+            weights[token * 6 + slot] = 1.5f * p_shared[ids[token * 6 + slot]] / (sum + 1e-20f);
+        }
     }
     (void) nt;
 }
@@ -2616,7 +2619,7 @@ bool launch_router_top6(const float * logits, const float * bias, float * probs,
                         cudaStream_t stream) {
     if (logits == nullptr || bias == nullptr || probs == nullptr || ids == nullptr ||
         weights == nullptr || nt == 0) return false;
-    router_top6_kernel<<<nt, 1, 0, stream>>>(logits, bias, probs, ids, weights, nt);
+    router_top6_kernel<<<nt, 256, 0, stream>>>(logits, bias, probs, ids, weights, nt);
     return cudaGetLastError() == cudaSuccess;
 }
 
