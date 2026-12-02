@@ -1007,6 +1007,7 @@ __device__ __forceinline__ float dot_iq1s_lane(const uint8_t * row_data,
     const size_t ib = lane >> 2;
     const size_t sub = lane & 3u;
     float lane_sum = 0.0f;
+#pragma unroll 2
     for (size_t b = 0; b < blocks; ++b) {
         const auto * w = reinterpret_cast<const quant::block_iq1_s *>(row_data + b * block_stride);
         const float wd = half_to_float(w->d);
@@ -1064,6 +1065,7 @@ __device__ __forceinline__ float dot_iq2_lane(const uint8_t * row_data,
     const size_t ib = lane >> 2;
     const size_t sub = lane & 3u;
     float lane_sum = 0.0f;
+#pragma unroll 2
     for (size_t b = 0; b < blocks; ++b) {
         const uint8_t * base = row_data + b * block_stride;
         int8_t sign_byte = 0;
@@ -1134,6 +1136,10 @@ __device__ __forceinline__ float dot_q6k_lane(const uint8_t * row_data,
     float lane_sum = 0.0f;
     const size_t ql_off = group * 64 + (sec_in_group % 2) * 32 + sub * 8;
     const size_t qh_off = group * 32 + sub * 8;
+    // 末尾パディングで 8 バイト境界に揃った後なので、8 バイトロードで 8 バイトを 1 回で得る。
+    // 非パディング（テスト等）では 8 バイト境界に揃わないことがあるため、フォールバックを残す。
+    const bool aligned8 = (block_stride % 8u) == 0u && (reinterpret_cast<uintptr_t>(row_data) & 7u) == 0u;
+#pragma unroll 2
     for (size_t b = 0; b < blocks; ++b) {
         const auto * w = reinterpret_cast<const quant::block_q6_K *>(row_data + b * block_stride);
         const float wd = half_to_float(w->d);
@@ -1141,26 +1147,39 @@ __device__ __forceinline__ float dot_q6k_lane(const uint8_t * row_data,
         const int8_t * qsb = q8[b * 8 + sec].qs + sub * 8;
         const int qa = load_i32(qsb);
         const int qb = load_i32(qsb + 4);
-        // 32 ビットロードは 4 バイトアラインメントが必要なので、2 バイトロード (uint16)
-        // に置き換える (blokc は 2 バイトアライン前提)。4 回ずつロードして 8 バイトを得る。
-        const auto * qlp = reinterpret_cast<const uint16_t *>(&w->ql[ql_off]);
-        const uint16_t qlo0 = __ldg(qlp + 0);
-        const uint16_t qlo1 = __ldg(qlp + 1);
-        const uint16_t qlo2 = __ldg(qlp + 2);
-        const uint16_t qlo3 = __ldg(qlp + 3);
-        const auto * qhp = reinterpret_cast<const uint16_t *>(&w->qh[qh_off]);
-        const uint16_t qh0 = __ldg(qhp + 0);
-        const uint16_t qh1 = __ldg(qhp + 1);
-        const uint16_t qh2 = __ldg(qhp + 2);
-        const uint16_t qh3 = __ldg(qhp + 3);
-        const uint8_t ql_bytes[8] = {(uint8_t)(qlo0 & 0xffu), (uint8_t)(qlo0 >> 8),
-                                     (uint8_t)(qlo1 & 0xffu), (uint8_t)(qlo1 >> 8),
-                                     (uint8_t)(qlo2 & 0xffu), (uint8_t)(qlo2 >> 8),
-                                     (uint8_t)(qlo3 & 0xffu), (uint8_t)(qlo3 >> 8)};
-        const uint8_t qh_bytes[8] = {(uint8_t)(qh0 & 0xffu), (uint8_t)(qh0 >> 8),
-                                     (uint8_t)(qh1 & 0xffu), (uint8_t)(qh1 >> 8),
-                                     (uint8_t)(qh2 & 0xffu), (uint8_t)(qh2 >> 8),
-                                     (uint8_t)(qh3 & 0xffu), (uint8_t)(qh3 >> 8)};
+        uint8_t ql_bytes[8];
+        uint8_t qh_bytes[8];
+        if (aligned8) {
+            const uint2 qv = *reinterpret_cast<const uint2 *>(&w->ql[ql_off]);
+            const uint2 hv = *reinterpret_cast<const uint2 *>(&w->qh[qh_off]);
+            ql_bytes[0] = (uint8_t)(qv.x & 0xffu); ql_bytes[1] = (uint8_t)(qv.x >> 8);
+            ql_bytes[2] = (uint8_t)(qv.x >> 16); ql_bytes[3] = (uint8_t)(qv.x >> 24);
+            ql_bytes[4] = (uint8_t)(qv.y & 0xffu); ql_bytes[5] = (uint8_t)(qv.y >> 8);
+            ql_bytes[6] = (uint8_t)(qv.y >> 16); ql_bytes[7] = (uint8_t)(qv.y >> 24);
+            qh_bytes[0] = (uint8_t)(hv.x & 0xffu); qh_bytes[1] = (uint8_t)(hv.x >> 8);
+            qh_bytes[2] = (uint8_t)(hv.x >> 16); qh_bytes[3] = (uint8_t)(hv.x >> 24);
+            qh_bytes[4] = (uint8_t)(hv.y & 0xffu); qh_bytes[5] = (uint8_t)(hv.y >> 8);
+            qh_bytes[6] = (uint8_t)(hv.y >> 16); qh_bytes[7] = (uint8_t)(hv.y >> 24);
+        } else {
+            const auto * qlp = reinterpret_cast<const uint16_t *>(&w->ql[ql_off]);
+            const uint16_t qlo0 = __ldg(qlp + 0);
+            const uint16_t qlo1 = __ldg(qlp + 1);
+            const uint16_t qlo2 = __ldg(qlp + 2);
+            const uint16_t qlo3 = __ldg(qlp + 3);
+            const auto * qhp = reinterpret_cast<const uint16_t *>(&w->qh[qh_off]);
+            const uint16_t qh0 = __ldg(qhp + 0);
+            const uint16_t qh1 = __ldg(qhp + 1);
+            const uint16_t qh2 = __ldg(qhp + 2);
+            const uint16_t qh3 = __ldg(qhp + 3);
+            ql_bytes[0] = (uint8_t)(qlo0 & 0xffu); ql_bytes[1] = (uint8_t)(qlo0 >> 8);
+            ql_bytes[2] = (uint8_t)(qlo1 & 0xffu); ql_bytes[3] = (uint8_t)(qlo1 >> 8);
+            ql_bytes[4] = (uint8_t)(qlo2 & 0xffu); ql_bytes[5] = (uint8_t)(qlo2 >> 8);
+            ql_bytes[6] = (uint8_t)(qlo3 & 0xffu); ql_bytes[7] = (uint8_t)(qlo3 >> 8);
+            qh_bytes[0] = (uint8_t)(qh0 & 0xffu); qh_bytes[1] = (uint8_t)(qh0 >> 8);
+            qh_bytes[2] = (uint8_t)(qh1 & 0xffu); qh_bytes[3] = (uint8_t)(qh1 >> 8);
+            qh_bytes[4] = (uint8_t)(qh2 & 0xffu); qh_bytes[5] = (uint8_t)(qh2 >> 8);
+            qh_bytes[6] = (uint8_t)(qh3 & 0xffu); qh_bytes[7] = (uint8_t)(qh3 >> 8);
+        }
         int packed_lo = 0;
         int packed_hi = 0;
         for (int j = 0; j < 4; ++j) {
@@ -1207,6 +1226,7 @@ __device__ __forceinline__ float dot_q80_lane(const uint8_t * row_data,
                                               size_t blocks, size_t lane,
                                               size_t block_stride = 34) {
     float lane_sum = 0.0f;
+#pragma unroll 2
     for (size_t b = lane; b < blocks; b += 32) {
         const auto * w = reinterpret_cast<const quant::block_q8_0 *>(row_data + b * block_stride);
         int acc = 0;
@@ -1381,7 +1401,7 @@ __device__ __forceinline__ float dot_q8k_any(uint8_t type, const uint8_t * row_d
     }
 }
 
-// ① gate+up GEMV と SwiGLU を融合し、スロット単位の moe_act へ書く。
+// ① gate+up GEMV + SwiGLU を融合し、スロット単位の moe_act へ書く。
 // grid.y = token * 6 + slot、1 ブロックが 8 行 (8 warp) を担当する。
 __global__ void moe_gate_up_swiglu_kernel(const int32_t * top_ids,
                                           const ExpertDeviceEntry * table, int rank,
@@ -2664,8 +2684,6 @@ bool launch_moe_gpu_routed(const int32_t * d_top_ids, const float * d_top_weight
     // moe_act      : nt * 6 * 2304 float
     // moe_act_q8k  : nt * 6 * 9 block_q8_K
     constexpr unsigned int kWarps = 8;
-    const unsigned int ffn_tiles =
-        static_cast<unsigned int>((kExpertFfnDim + kWarps - 1) / kWarps);
     const unsigned int emb_tiles =
         static_cast<unsigned int>((kEmbeddingDim + kWarps - 1) / kWarps);
     const unsigned int act_blocks = static_cast<unsigned int>(kExpertFfnDim / 256);
@@ -2675,7 +2693,7 @@ bool launch_moe_gpu_routed(const int32_t * d_top_ids, const float * d_top_weight
     //   1 ブロック (8 warp) は 1 スロット = 同一 token の入力を 1 回だけ stage する。
     const unsigned int moe_smem_gate =
         static_cast<unsigned int>((kEmbeddingDim / 256) * sizeof(quant::block_q8_K));
-    const dim3 gate_grid(ffn_tiles, slots);
+    const dim3 gate_grid((kExpertFfnDim + 7) / 8, slots);
     moe_gate_up_swiglu_kernel<<<gate_grid, 256, moe_smem_gate, stream>>>(
         d_top_ids, d_table, rank, d_q8k, moe_act, nt);
     // ② moe_act -> moe_act_q8k (所有スロットのみ)

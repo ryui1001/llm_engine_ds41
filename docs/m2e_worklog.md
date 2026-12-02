@@ -120,3 +120,9 @@
 - 品質: KLD 0.04349 / CE-PPL 2.8865 / Top-1 61/64（全て新ガード達成 = passed PASS）
 - 速度（Graph ON, nt=1）: GPU-only 51.5→47.6ms / Hybrid nt=1 67.96→69.98ms（同等±noise）
   HC セクション 14.1→8.6ms（GPU0 7.50→4.46）は RMS_F4 効果。FA は 8.86→9.42ms（僅差悪化・warp 版の恩恵は現状薄いが採用は品質改善優先）。
+
+## V2-M2f Step 2.2 小型最適化（uncommitted → commit）
+- dot_q6k_lane / dot_iq1s_lane / dot_iq2_lane / dot_q80_lane に #pragma unroll 2 追加
+- dot_q6k_lane: uint2 8B ロード（パディング後は 8B 境界保証、非パディングは uint16 フォールバック）
+- 効果: --unit PASS / --verify-nt4 max_abs=0 維持 / bench GPU-only 48.76ms（同値±noise）、Hybrid 63.9ms
+- 次: Q6_K / IQ1_S / IQ2 warp-per-row を K 方向 split の高帯域 GEMV へ刷新
