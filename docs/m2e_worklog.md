@@ -143,3 +143,18 @@
   eval: KLD 0.0435 / PPL 2.8865 / Top-1 61/64（passed ✓）
 - Q5_K dot: 8B ロード化（qs/qh を uint2 に、aligned8 フォールバック付き）。
 - Q8_0 側 uint4 化は断念（qs が offset 2 で 16B アラインしない）。
+
+## V2-M2f 正しさ修正（2026-12-02 セッション 5: ID-001/002/003）
+- ID-001 [fix]: hc_mixes_combine_kernel が split=1..3 で partial[256..447] への越境書き込み
+  と partial[64..255] の重複書き込み（UB）を起こしていた。1 回の読み替えに置換し木縮約は維持。
+  実効値は旧コードと同値（split=0 の反復が正しく保全していた）だが UB を解消。
+- ID-002 [fix]: q8_1 scratch は固定 256 ブロックだったが nt=8・n=6144（エングラム）では
+  192*8=1536 ブロック必要だった。2048 ブロックに拡張 + gemv() 冒頭で必要ブロックと容量を
+  検査（超過時は error 設定して false に）。
+- ID-003 [fix]: rope / rope_heads / indexer_rope は block あたり 1 ペア・32 スレッド冗長
+  演算で in-place 読み書きの競合の可能性があった。1 スレッド = 1 ペアに再構成（各ペアの
+  演算順序不変 → ビット一致）。grid.y / grid.z を ceil(pairs/32) に変更。
+- 検証: unit PASS / verify-nt4 max_abs=0 / verify-graph 12 ステップ max_abs=0 / ctest 3/3。
+  eval: KLD 0.04508 / PPL 2.9827 / Top-1 61/64（旧 HEAD 同一ソースの fresh run と同値。
+  セッション間では 0.0435→0.0451 の揺れがあるが、これは同一コードでも再現される変動）。
+- commit: 6749258
