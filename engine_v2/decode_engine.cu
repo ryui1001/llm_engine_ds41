@@ -19,6 +19,7 @@
 #include <fstream>
 #include <limits>
 #include <memory>
+#include <condition_variable>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
@@ -560,6 +561,25 @@ struct DecodeEngine::Impl {
     std::vector<CpuMoeRequest> cpu_requests;
     std::vector<uint32_t> cpu_slots;
     std::vector<float> cpu_activation;
+    // rank 0 の並行投入（router 完了直後の GPU/CPU 並行実行）用。
+    // copy stream は router_ready 待ち → IDs/weights/hidden の D2H を非同期に積む。
+    // cpu_ready は host スレッドが pinned H2D を発行した直後に記録する。
+    cudaStream_t copy_stream = nullptr;
+    cudaEvent_t router_ready_event = nullptr;
+    cudaEvent_t copy_done_event = nullptr;
+    cudaEvent_t cpu_ready_event = nullptr;
+    float * pinned_cpu_output = nullptr;   // 8 * kEmbedding（実転送量は nt * kEmbedding * 4）
+    std::thread cpu_host_thread;
+    std::mutex cpu_host_mutex;
+    std::condition_variable cpu_host_cv;
+    bool cpu_host_go = false;
+    bool cpu_host_shutdown = false;
+    uint64_t cpu_host_generation = 0;
+    uint64_t cpu_host_completed_generation = 0;
+    uint32_t cpu_host_nt = 1;
+    uint32_t cpu_host_layer = 0;
+    int cpu_host_slots = 0;
+    std::string cpu_host_error;
     std::vector<uint32_t> token_history;
     std::vector<int32_t> engram_ids;
     // 圧縮 IQ4_NL ブロック用 pinned ステージング（層ごとに 1 つ。8T x 24 rows x 8 blocks x 18B）
@@ -584,6 +604,16 @@ struct DecodeEngine::Impl {
     ProfileData profile_data;
 
     ~Impl() {
+        // 並行投入のホストスレッドは CPU プールを参照するので、プール停止前に join する。
+        if (cpu_host_thread.joinable()) {
+            {
+                std::lock_guard<std::mutex> lock(cpu_host_mutex);
+                cpu_host_shutdown = true;
+                cpu_host_go = true;
+            }
+            cpu_host_cv.notify_all();
+            cpu_host_thread.join();
+        }
         cpu_pool.stop();
         for (auto & profiler : profilers) {
             for (cudaEvent_t event : profiler.events) cudaEventDestroy(event);
@@ -620,6 +650,16 @@ struct DecodeEngine::Impl {
             if (staging != nullptr) cudaFreeHost(staging);
         }
         expert_table_staging = {nullptr, nullptr};
+        if (pinned_cpu_output != nullptr) cudaFreeHost(pinned_cpu_output);
+        pinned_cpu_output = nullptr;
+        if (copy_stream != nullptr) cudaStreamDestroy(copy_stream);
+        copy_stream = nullptr;
+        if (router_ready_event != nullptr) cudaEventDestroy(router_ready_event);
+        if (copy_done_event != nullptr) cudaEventDestroy(copy_done_event);
+        if (cpu_ready_event != nullptr) cudaEventDestroy(cpu_ready_event);
+        router_ready_event = nullptr;
+        copy_done_event = nullptr;
+        cpu_ready_event = nullptr;
         for (auto & buffer : engram_host_blk) {
             if (buffer != nullptr) {
                 cudaFreeHost(buffer);
@@ -996,6 +1036,21 @@ struct DecodeEngine::Impl {
             error = "CPU MoE pool start failed";
             return false;
         }
+        if (options.enable_cpu_moe) {
+            // rank 0 専用の並行投入経路: copy stream / events / pinned バッファ / ホストスレッド。
+            // 数値演算は従来経路と同一（同じ量子化・投入順序・固定順加算）。
+            if (cudaSetDevice(0) != cudaSuccess ||
+                cudaStreamCreate(&copy_stream) != cudaSuccess ||
+                cudaEventCreateWithFlags(&router_ready_event, cudaEventDisableTiming) != cudaSuccess ||
+                cudaEventCreateWithFlags(&copy_done_event, cudaEventDisableTiming) != cudaSuccess ||
+                cudaEventCreateWithFlags(&cpu_ready_event, cudaEventDisableTiming) != cudaSuccess ||
+                cudaHostAlloc(&pinned_cpu_output, 8 * kEmbedding * sizeof(float),
+                              cudaHostAllocDefault) != cudaSuccess) {
+                error = "CPU MoE parallel path init failed";
+                return false;
+            }
+            cpu_host_thread = std::thread([this]() { cpu_host_loop(); });
+        }
         if (cudaHostAlloc(&request_sequence, sizeof(uint64_t), cudaHostAllocMapped) != cudaSuccess ||
             cudaHostAlloc(&done_sequence, sizeof(uint64_t), cudaHostAllocMapped) != cudaSuccess) {
             error = "CPU mailbox pinned allocation failed";
@@ -1189,6 +1244,146 @@ struct DecodeEngine::Impl {
         return ratio == 2
             ? std::min<uint32_t>(kv_layout.csa_cells, (last_position + 1) / 2)
             : std::min<uint32_t>(kv_layout.hca_cells, last_position + 1);
+    }
+
+    // --- rank 0 並行投入: 専用ホストスレッド ---
+    // main thread は router 完了直後に copy stream へ D2H を積み、ホストスレッドへ起動通知を出す。
+    // ホストスレッドは copy_done 待ち → 量子化 → リクエスト構築 → submit → wait_idle →
+    // 固定順合算 → pinned H2D → cpu_ready 記録 → 完了通知を行う。
+    // 数値演算は従来経路と同一（quantize / submit / wait_idle / 固定順合算 / H2D）。
+    void cpu_host_signal(uint32_t nt, uint32_t layer) {
+        std::lock_guard<std::mutex> lock(cpu_host_mutex);
+        cpu_host_nt = nt;
+        cpu_host_layer = layer;
+        ++cpu_host_generation;
+        cpu_host_go = true;
+        cpu_host_cv.notify_all();
+    }
+
+    // ホストスレッドの完了（cpu_ready 記録 / 0 スロット判定 / エラー）を待つ。
+    // true は成功（cpu_host_slots にスロット数）。false はエラー（cpu_host_error）。
+    bool cpu_host_wait_done() {
+        uint64_t gen;
+        {
+            std::lock_guard<std::mutex> lock(cpu_host_mutex);
+            gen = cpu_host_generation;
+        }
+        std::unique_lock<std::mutex> lock(cpu_host_mutex);
+        cpu_host_cv.wait(lock, [this, gen] {
+            return cpu_host_completed_generation >= gen;
+        });
+        return cpu_host_error.empty();
+    }
+
+    void finish_cpu_host_task(uint64_t generation, int slots, const std::string & error) {
+        std::lock_guard<std::mutex> lock(cpu_host_mutex);
+        cpu_host_slots = slots;
+        cpu_host_error = error;
+        cpu_host_completed_generation = generation;
+        cpu_host_go = false;
+        cpu_host_cv.notify_all();
+    }
+
+    void cpu_host_loop() {
+        cudaSetDevice(0);
+        for (;;) {
+            uint64_t generation;
+            uint32_t nt;
+            uint32_t layer;
+            {
+                std::unique_lock<std::mutex> lock(cpu_host_mutex);
+                cpu_host_cv.wait(lock, [this] { return cpu_host_go || cpu_host_shutdown; });
+                if (cpu_host_shutdown) break;
+                generation = cpu_host_generation;
+                nt = cpu_host_nt;
+                layer = cpu_host_layer;
+                cpu_host_go = false;
+            }
+            auto & data = ranks[0];
+            auto & ws = data.workspace;
+            // D2H 完了待ち（IDs/weights/hidden が pinned バッファに書き込まれる）。
+            if (cudaEventSynchronize(copy_done_event) != cudaSuccess) {
+                finish_cpu_host_task(generation, 0, "CPU MoE D2H wait failed");
+                continue;
+            }
+            const auto * pinned_top_ids = data.pinned_top_ids;
+            const auto * pinned_top_weights = data.pinned_top_weights;
+            const auto * pinned_cur = data.pinned_cur;
+            const std::string layer_prefix = "blk." + std::to_string(layer) + ".";
+            const TensorInfo * gate_info = loader->find_tensor(layer_prefix + "ffn_gate_exps.weight");
+            const TensorInfo * up_info = loader->find_tensor(layer_prefix + "ffn_up_exps.weight");
+            const TensorInfo * down_info = loader->find_tensor(layer_prefix + "ffn_down_exps.weight");
+            if (!gate_info || !up_info || !down_info) {
+                finish_cpu_host_task(generation, 0, "CPU MoE expert tensor info missing");
+                continue;
+            }
+            cpu_input_q8.resize(nt * 20);
+            for (uint32_t token = 0; token < nt; ++token) {
+                cpu::quantize_q8_k(pinned_cur + token * kEmbedding,
+                                   cpu_input_q8.data() + token * 20, 20);
+            }
+            cpu_requests.clear();
+            cpu_slots.clear();
+            cpu_mid.resize(nt * 6 * 9);
+            for (uint32_t token = 0; token < nt; ++token) {
+                std::fill(pinned_cpu_output + token * kEmbedding,
+                          pinned_cpu_output + (token + 1) * kEmbedding, 0.0f);
+            }
+            for (uint32_t token = 0; token < nt; ++token) {
+                for (uint32_t k = 0; k < 6; ++k) {
+                    const uint32_t id = static_cast<uint32_t>(pinned_top_ids[token * 6 + k]);
+                    const auto & expert = weights->expert(layer, id);
+                    if (expert.location != ExpertLocation::Cpu) continue;
+                    CpuMoeRequest request;
+                    request.gate = expert.host_gate;
+                    request.up = expert.host_up;
+                    request.down = expert.host_down;
+                    request.gate_type = static_cast<quant::QuantType>(gate_info->type);
+                    request.up_type = static_cast<quant::QuantType>(up_info->type);
+                    request.down_type = static_cast<quant::QuantType>(down_info->type);
+                    request.input = cpu_input_q8.data() + token * 20;
+                    request.input_blocks = 20;
+                    request.activation = cpu_activation.data() + (token * 6 + k) * kExpertFfn;
+                    request.mid_blocks = 9;
+                    request.gate_rows = kExpertFfn;
+                    request.down_rows = kEmbedding;
+                    request.weight = pinned_top_weights[token * 6 + k];
+                    request.timeout = nullptr;
+                    const size_t slot = cpu_requests.size();
+                    request.mid = cpu_mid.data() + slot * 9;
+                    request.output = cpu_expert_out.data() + (token * 6 + k) * kEmbedding;
+                    // row_begin/row_end は 0 のまま（チャンク分割なし）
+                    cpu_requests.push_back(request);
+                    cpu_slots.push_back(token * 6 + k);
+                }
+            }
+            const int slots = static_cast<int>(cpu_slots.size());
+            if (slots == 0) {
+                finish_cpu_host_task(generation, 0, "");
+                continue;
+            }
+            cpu_pool.submit_full_experts(cpu_requests);
+            if (!cpu_pool.wait_idle()) {
+                finish_cpu_host_task(generation, 0, "CPU MoE timeout");
+                continue;
+            }
+            // 固定順加算（k=0..5）。決定性維持のため順序を変えない。
+            for (const uint32_t slot : cpu_slots) {
+                const uint32_t token = slot / 6;
+                const float * source = cpu_expert_out.data() + static_cast<size_t>(slot) * kEmbedding;
+                float * destination = pinned_cpu_output + static_cast<size_t>(token) * kEmbedding;
+                for (size_t i = 0; i < kEmbedding; ++i) destination[i] += source[i];
+            }
+            // pinned H2D を copy stream に積み、完了イベントを記録する。
+            if (cudaMemcpyAsync(ws.cpu_partial, pinned_cpu_output,
+                                static_cast<size_t>(nt) * kEmbedding * sizeof(float),
+                                cudaMemcpyHostToDevice, copy_stream) != cudaSuccess ||
+                cudaEventRecord(cpu_ready_event, copy_stream) != cudaSuccess) {
+                finish_cpu_host_task(generation, slots, "CPU MoE H2D failed");
+                continue;
+            }
+            finish_cpu_host_task(generation, slots, "");
+        }
     }
 
     // グラフのキーに使う visible の切り上げ。candidate_block_size（通常 8）単位に
@@ -1604,71 +1799,92 @@ struct DecodeEngine::Impl {
         if (!gate_info || !up_info || !down_info) return false;
 
         const bool cpu_moe_active = (rank == 0 && options.enable_cpu_moe);
-        // CPU エキスパート選択とホスト側 GPU ループだけが host の top id を必要とする。
-        // デバイス MoE かつ CPU MoE 無効なら、router 後の同期・読み戻しを完全に省く。
-        const bool need_host_ids = cpu_moe_active || !flags.device_moe;
+        // デバイス MoE + CPU MoE 併用時は router 完了直後に copy stream へ D2H を積み、
+        // 専用ホストスレッドに CPU MoE 経路を任せる。compute stream は即座に GPU experts へ
+        // 投入し、CPU 経路と GPU ワークが並行して進む（露出 CPU 遅延の短縮）。
+        // ホスト側 GPU ループや非デバイス MoE は従来経路（ホスト同期 + main thread で投入）を維持する。
+        const bool parallel_cpu = cpu_moe_active && flags.device_moe;
         const size_t top_count = static_cast<size_t>(nt) * 6;
-        if (need_host_ids) {
+
+        if (parallel_cpu) {
+            // router_ready を記録し、copy stream はそれを待って IDs/weights/hidden の
+            // D2H を非同期に積む。compute stream はこのまま GPU experts へ進む（ホスト同期なし）。
+            cudaEventRecord(router_ready_event, data.stream);
+            cudaStreamWaitEvent(copy_stream, router_ready_event, 0);
             cudaMemcpyAsync(data.pinned_top_ids, ws.top_ids, top_count * sizeof(int32_t),
-                            cudaMemcpyDeviceToHost, data.stream);
+                            cudaMemcpyDeviceToHost, copy_stream);
             cudaMemcpyAsync(data.pinned_top_weights, ws.top_weights, top_count * sizeof(float),
-                            cudaMemcpyDeviceToHost, data.stream);
-        }
-        if (cpu_moe_active) {
+                            cudaMemcpyDeviceToHost, copy_stream);
             cudaMemcpyAsync(data.pinned_cur, ws.cur,
                             static_cast<size_t>(nt) * kEmbedding * sizeof(float),
-                            cudaMemcpyDeviceToHost, data.stream);
-        }
-        if (need_host_ids) {
-            if (cudaStreamSynchronize(data.stream) != cudaSuccess) return false;
-        }
-
-        // CPU MoE はエキスパート単位で丸ごと（gate/up → down まで）投入し、
-        // GPU エキスパート／共有専門家とオーバーラップさせる。wait はまだしない。
-        if (cpu_moe_active) {
-            cpu_input_q8.resize(nt * 20);
-            for (uint32_t token = 0; token < nt; ++token) {
-                cpu::quantize_q8_k(data.pinned_cur + token * kEmbedding,
-                                   cpu_input_q8.data() + token * 20, 20);
-            }
-            cpu_requests.clear();
-            cpu_slots.clear();
-            cpu_mid.resize(nt * 6 * 9);
-            for (uint32_t token = 0; token < nt; ++token) {
-                std::fill(cpu_output.data() + token * kEmbedding,
-                          cpu_output.data() + (token + 1) * kEmbedding, 0.0f);
-            }
-            for (uint32_t token = 0; token < nt; ++token) {
-                for (uint32_t k = 0; k < 6; ++k) {
-                    const uint32_t id = static_cast<uint32_t>(data.pinned_top_ids[token * 6 + k]);
-                    const auto & expert = weights->expert(layer, id);
-                    if (expert.location != ExpertLocation::Cpu) continue;
-                    CpuMoeRequest request;
-                    request.gate = expert.host_gate;
-                    request.up = expert.host_up;
-                    request.down = expert.host_down;
-                    request.gate_type = static_cast<quant::QuantType>(gate_info->type);
-                    request.up_type = static_cast<quant::QuantType>(up_info->type);
-                    request.down_type = static_cast<quant::QuantType>(down_info->type);
-                    request.input = cpu_input_q8.data() + token * 20;
-                    request.input_blocks = 20;
-                    request.activation = cpu_activation.data() + (token * 6 + k) * kExpertFfn;
-                    request.mid_blocks = 9;
-                    request.gate_rows = kExpertFfn;
-                    request.down_rows = kEmbedding;
-                    request.weight = data.pinned_top_weights[token * 6 + k];
-                    request.timeout = nullptr;
-                    const size_t slot = cpu_requests.size();
-                    request.mid = cpu_mid.data() + slot * 9;
-                    request.output = cpu_expert_out.data() + (token * 6 + k) * kEmbedding;
-                    // row_begin/row_end は 0 のまま（チャンク分割なし）にして、
-                    // submit_full_experts が gate/up と down を 1 回で完走できるようにする。
-                    cpu_requests.push_back(request);
-                    cpu_slots.push_back(token * 6 + k);
+                            cudaMemcpyDeviceToHost, copy_stream);
+            cudaEventRecord(copy_done_event, copy_stream);
+            // ホストスレッドへ起動通知（D2H 完了後に pinned バッファを読む）。
+            cpu_host_signal(nt, layer);
+        } else {
+            // CPU エキスパート選択とホスト側 GPU ループだけが host の top id を必要とする。
+            // デバイス MoE かつ CPU MoE 無効なら、router 後の同期・読み戻しを完全に省く。
+            const bool need_host_ids = cpu_moe_active || !flags.device_moe;
+            if (need_host_ids) {
+                cudaMemcpyAsync(data.pinned_top_ids, ws.top_ids, top_count * sizeof(int32_t),
+                                cudaMemcpyDeviceToHost, data.stream);
+                cudaMemcpyAsync(data.pinned_top_weights, ws.top_weights, top_count * sizeof(float),
+                                cudaMemcpyDeviceToHost, data.stream);
+                if (cpu_moe_active) {
+                    cudaMemcpyAsync(data.pinned_cur, ws.cur,
+                                    static_cast<size_t>(nt) * kEmbedding * sizeof(float),
+                                    cudaMemcpyDeviceToHost, data.stream);
                 }
+                if (cudaStreamSynchronize(data.stream) != cudaSuccess) return false;
             }
-            if (!cpu_requests.empty()) {
-                cpu_pool.submit_full_experts(cpu_requests);
+            // CPU MoE はエキスパート単位で丸ごと（gate/up → down まで）投入し、
+            // GPU エキスパート／共有専門家とオーバーラップさせる。wait はまだしない。
+            // ホスト同期経路では main thread 上で準備・投入する。
+            if (cpu_moe_active) {
+                cpu_input_q8.resize(nt * 20);
+                for (uint32_t token = 0; token < nt; ++token) {
+                    cpu::quantize_q8_k(data.pinned_cur + token * kEmbedding,
+                                       cpu_input_q8.data() + token * 20, 20);
+                }
+                cpu_requests.clear();
+                cpu_slots.clear();
+                cpu_mid.resize(nt * 6 * 9);
+                for (uint32_t token = 0; token < nt; ++token) {
+                    std::fill(cpu_output.data() + token * kEmbedding,
+                              cpu_output.data() + (token + 1) * kEmbedding, 0.0f);
+                }
+                for (uint32_t token = 0; token < nt; ++token) {
+                    for (uint32_t k = 0; k < 6; ++k) {
+                        const uint32_t id = static_cast<uint32_t>(data.pinned_top_ids[token * 6 + k]);
+                        const auto & expert = weights->expert(layer, id);
+                        if (expert.location != ExpertLocation::Cpu) continue;
+                        CpuMoeRequest request;
+                        request.gate = expert.host_gate;
+                        request.up = expert.host_up;
+                        request.down = expert.host_down;
+                        request.gate_type = static_cast<quant::QuantType>(gate_info->type);
+                        request.up_type = static_cast<quant::QuantType>(up_info->type);
+                        request.down_type = static_cast<quant::QuantType>(down_info->type);
+                        request.input = cpu_input_q8.data() + token * 20;
+                        request.input_blocks = 20;
+                        request.activation = cpu_activation.data() + (token * 6 + k) * kExpertFfn;
+                        request.mid_blocks = 9;
+                        request.gate_rows = kExpertFfn;
+                        request.down_rows = kEmbedding;
+                        request.weight = data.pinned_top_weights[token * 6 + k];
+                        request.timeout = nullptr;
+                        const size_t slot = cpu_requests.size();
+                        request.mid = cpu_mid.data() + slot * 9;
+                        request.output = cpu_expert_out.data() + (token * 6 + k) * kEmbedding;
+                        // row_begin/row_end は 0 のまま（チャンク分割なし）にして、
+                        // submit_full_experts が gate/up と down を 1 回で完走できるようにする。
+                        cpu_requests.push_back(request);
+                        cpu_slots.push_back(token * 6 + k);
+                    }
+                }
+                if (!cpu_requests.empty()) {
+                    cpu_pool.submit_full_experts(cpu_requests);
+                }
             }
         }
 
@@ -1782,29 +1998,55 @@ struct DecodeEngine::Impl {
             // GPU ローカル FFN（MOE_GPU + SHEXP）完了時刻を記録。CPU MoE の完了を
             // 待ってから GPU に結果を返すまでの区間 = 露出 CPU 遅延。
             mark(data, ProfileSection::MOE_CPU_EXPOSURE);
-            // submit_full_experts は router 直後に投入済み。ここで初めて完了を待ち、
-            // その後 k=0..5 の固定順で加算して H2D する（決定性維持）。
-            if (!cpu_pool.wait_idle()) {
-                set_error("CPU MoE timeout");
-                return false;
+            if (parallel_cpu) {
+                // 専用ホストスレッドが CPU 経路を完了した時点で待つ（cpu_ready 記録済み）。
+                if (!cpu_host_wait_done()) {
+                    set_error(cpu_host_error.empty() ? "CPU MoE failed" : cpu_host_error);
+                    return false;
+                }
+                if (cpu_host_slots > 0) {
+                    // compute stream は cpu_ready（pinned H2D 完了）を待ってから加算する。
+                    cudaStreamWaitEvent(data.stream, cpu_ready_event, 0);
+                    // CPU MoE 結果の GPU 到着時刻（H2D 完了）を記録。
+                    mark(data, ProfileSection::MOE_CPU);
+                    if (nt == 1) {
+                        dump_debug("cpu_local-" + std::to_string(layer), ws.cpu_partial, kEmbedding);
+                    }
+                    if (!launch_accumulate_weighted(ws.cpu_partial, ws.expert_weights, ws.ffn_partial,
+                                                    kEmbedding, nt, data.stream)) return false;
+                }
+                // スロット 0 個（GPU 所有のみ）なら合流・戻り H2D・加算をすべてスキップする。
+            } else {
+                // ホスト同期経路: 従来どおり main thread で完了を待ち、
+                // その後 k=0..5 の固定順で加算して H2D する（決定性維持）。
+                if (cpu_slots.empty()) {
+                    // 当該層に CPU スロットがなければ合流・戻り H2D・加算をスキップする。
+                } else {
+                    // submit_full_experts は router 直後に投入済み。ここで初めて完了を待ち、
+                    // その後 k=0..5 の固定順で加算して H2D する（決定性維持）。
+                    if (!cpu_pool.wait_idle()) {
+                        set_error("CPU MoE timeout");
+                        return false;
+                    }
+                    // k=0..5 の固定順加算は従来どおり（決定性維持）。
+                    // 投入済みスロットのみを走査する（未投入スロットは書き込みも加算もしない）。
+                    for (const uint32_t slot : cpu_slots) {
+                        const uint32_t token = slot / 6;
+                        const float * source = cpu_expert_out.data() + static_cast<size_t>(slot) * kEmbedding;
+                        float * destination = cpu_output.data() + static_cast<size_t>(token) * kEmbedding;
+                        for (size_t i = 0; i < kEmbedding; ++i) destination[i] += source[i];
+                    }
+                    cudaMemcpyAsync(ws.cpu_partial, cpu_output.data(), cpu_output.size() * sizeof(float),
+                                    cudaMemcpyHostToDevice, data.stream);
+                    // CPU MoE 結果の GPU 到着時刻（H2D 完了）を記録。
+                    mark(data, ProfileSection::MOE_CPU);
+                    if (nt == 1) {
+                        dump_debug("cpu_local-" + std::to_string(layer), ws.cpu_partial, kEmbedding);
+                    }
+                    if (!launch_accumulate_weighted(ws.cpu_partial, ws.expert_weights, ws.ffn_partial,
+                                                    kEmbedding, nt, data.stream)) return false;
+                }
             }
-            // k=0..5 の固定順加算は従来どおり（決定性維持）。
-            // 投入済みスロットのみを走査する（未投入スロットは書き込みも加算もしない）。
-            for (const uint32_t slot : cpu_slots) {
-                const uint32_t token = slot / 6;
-                const float * source = cpu_expert_out.data() + static_cast<size_t>(slot) * kEmbedding;
-                float * destination = cpu_output.data() + static_cast<size_t>(token) * kEmbedding;
-                for (size_t i = 0; i < kEmbedding; ++i) destination[i] += source[i];
-            }
-            cudaMemcpyAsync(ws.cpu_partial, cpu_output.data(), cpu_output.size() * sizeof(float),
-                            cudaMemcpyHostToDevice, data.stream);
-            // CPU MoE 結果の GPU 到着時刻（H2D 完了）を記録。
-            mark(data, ProfileSection::MOE_CPU);
-            if (nt == 1) {
-                dump_debug("cpu_local-" + std::to_string(layer), ws.cpu_partial, kEmbedding);
-            }
-            if (!launch_accumulate_weighted(ws.cpu_partial, ws.expert_weights, ws.ffn_partial,
-                                            kEmbedding, nt, data.stream)) return false;
         }
         mark(data, ProfileSection::AR2);
         data.stage = "FFN AllReduce";

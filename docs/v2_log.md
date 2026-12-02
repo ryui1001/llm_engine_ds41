@@ -833,3 +833,61 @@ moe_down_accumulate 39 / moe_quantize_q8k 27 / flash_attention_kernel_warp 40（
   ホスト I/O 削減。
 - 品質ガード: 環境由来の過去記録との乖離（0.0297→0.0356）はコードでは是正不可
   （stash 診断で確認済み）。
+
+---
+
+# V2-M2f-2 高速化（2026-12-03）
+
+## 0. 実験規律と計測条件
+- スキル inference-optimisation の実験規律（1 実験 1 変更・control→candidate→control
+  交互計測・各 6 サンプル以上の中央値・両隣 control に勝った場合のみ採用・不採用も台帳記録）
+- 計測は GPU 単体 `V2_BENCH_MODE=gpu1 V2_Q8K_EXPERTS=1 ./build_v2/v2-test-decode --bench`、
+  Hybrid `V2_BENCH_MODE=hyb1 ...`。`scripts/bench.py` は OpenAI 互換前提なので M5 まで不使用。
+- 精度確認は `V2_Q8K_EXPERTS=1 scripts/eval_v2_pure.py`。
+- HW 帯域は docs/hardware_profile.md 流用（A6000 768 GB/s / EPYC 67.5 GB/s /
+  NVLink 101.7 GB/s）。再計測なし。
+- 全カーネル `double` 禁止。アイドル時 CPU 実質 0%。アイドル温度全 GPU 85℃ 未満。
+- RTX 3090 新規割当 0 MiB（計測前後で確認）。
+
+## 1. Step 1: ID-004（nt>1 の意味的正しさ）[b3016e8]
+- Layer 0 の ws.cur コピーを [token][4 streams][5120] stride を考慮した各 token 先頭
+  stream 抽出へ修正。
+- 圧縮 KV（CSA/HCA）に token ごとの因果マスクを適用し、最終 token の可視範囲が
+  先行 token へ漏れる問題を修正。
+- 同一初期 KV から nt=4 一括 vs nt=1 4 回逐次の位置ごと logits・選択 KV ID 一致テスト
+  （--verify-nt4-strict: logits 4 positions × 517120 elements 一致、選択 KV ID 38 layers × 4 positions × 152 = 152/152 一致）。
+
+## 2. Step 2: 計測細分化 [702578d]
+- MOE_GPU を router GEMV / router_top6 / hidden 量子化 / gate-up / 中間量子化 /
+  down の 6 区間に分離（sub_events + MOE_GPU_total 表示）。
+- Hybrid 時に「GPU ローカル FFN 完了（MOE_CPU_EXPOSURE）」と「CPU MoE 結果到着
+  （MOE_CPU）」の差を露出 CPU 遅延として累積計時。
+
+## 3. Step 3: 数値不変の即効パッチ（rank 0 並行投入 + pinned H2D 化）
+変更内容（decode_engine.cu のみ）:
+- router 完了直後の router_ready event から GPU compute（MOE_GPU + SHEXP）と
+  CPU 用 copy stream を分岐（copy stream が router_ready 待ち → D2H 非同期積み）。
+- 専用ホストスレッド: D2H 完了 → cpu_ready 合流 → CPU プール投入 → 固定順加算 →
+  pinned_cpu_output H2D → cpu_ready event 記録 → AR2 直前合流。
+- pinned H2D（nt * kEmbedding * 4 B = nt=1 で 20 KiB）のみ転送。CPU 所有スロット 0 の
+  層は合流・転送・加算をスキップ。
+ビット一致検証: --unit PASS / --verify-nt4 gpu-only/hybrid max_abs=0 /
+--verify-nt4-strict logits 517120 elements 一致 + 選択 KV ID 152/152 一致 /
+--verify-graph 12 ステップ max_abs=0（全 PASS）。
+
+交互計測（V2_BENCH_MODE=hyb1, iters=10）:
+- control #1 (n=10): 66.205/64.694/66.079/58.120/59.124/58.800/65.725/69.350/70.719/57.135
+  → 中央値 65.21 ms/tok
+- candidate (n=6): 57.428/57.542/58.203/58.471/56.260/58.067
+  → 中央値 57.80 ms/tok（短縮 -7.40 ms/tok）
+- control #2 (n=6): 60.877/58.377/64.920/64.814/80.397/60.181
+  → 中央値 62.85 ms/tok（短縮 -5.04 ms/tok）
+判定: candidate は両隣 control を上回る → **採用**。
+プロファイル（candidate 計測: HIDEQ 0.49 ms、露出 CPU 遅延 53.92 ms/tok。control は
+HIDEQ 4.48 ms、露出 CPU 遅延 46.26 ms/tok。合計 ms/tok は候補が改善）。
+露出 CPU 遅延は増加するが、固定差（順序維持）と TOTAL ms/tok が改善した。
+
+## 4. Step 3 後の安全状態
+- MemAvailable: 118.4 GB（16 GiB ガード維持）
+- GPU0 52℃ / GPU1 36℃ / GPU2 60℃（85℃ 未満）
+- RTX 3090 新規割当 0 MiB（テストは GPU0/GPU1 のみ）
