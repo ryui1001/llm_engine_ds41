@@ -126,3 +126,12 @@
 - dot_q6k_lane: uint2 8B ロード（パディング後は 8B 境界保証、非パディングは uint16 フォールバック）
 - 効果: --unit PASS / --verify-nt4 max_abs=0 維持 / bench GPU-only 48.76ms（同値±noise）、Hybrid 63.9ms
 - 次: Q6_K / IQ1_S / IQ2 warp-per-row を K 方向 split の高帯域 GEMV へ刷新
+
+## V2-M2f Step 2 進捗（2026-12-02 セッション 3）
+- エングラム重みホットミラー化: GPU0 ローカル複製（engram_kv.weight をホットミラーリストに追加）。
+  ENG GPU0 6.57ms → 0.67ms、AR1 GPU1 8.64 → 2.27ms。gpu-only 48.77 → 42.32ms。
+- MOE_GPU: kWarps 8 → 32（512+ スレッド/ブロック化、greedy 32 warps）。
+  gpu-only 42.32 → 41.81ms（32 warps: 42.11ms / MOE_GPU 11.79ms GPU0、nt=4 41.77ms）。
+  verify-nt4 max_abs=0 / verify-graph 12 ステップ max_abs=0 / unit PASS / ctest 3/3。
+  eval: KLD 0.0435 / PPL 2.8865 / Top-1 61/64（passed ✓）
+- 撤去/非採用: smem staging 削除（MOE_GPU 悪化）、unroll 4（悪化、2 へ戻し）。

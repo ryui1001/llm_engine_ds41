@@ -1418,14 +1418,13 @@ __global__ void moe_gate_up_swiglu_kernel(const int32_t * top_ids,
     if (!moe_q8k_type(entry.gate_type) || !moe_q8k_type(entry.up_type)) return;
     const uint32_t lane = threadIdx.x & 31u;
     const uint32_t warps = blockDim.x >> 5;
-    const quant::block_q8_K * q8_s = stage_q8_input_smem(
+    const quant::block_q8_K * q8 = stage_q8_input_smem(
         hidden_q8k + static_cast<size_t>(token) * (kEmbeddingDim / 256),
         kEmbeddingDim / 256, 1);
     const size_t row = static_cast<size_t>(blockIdx.x) * warps + (threadIdx.x >> 5);
     if (row >= kExpertFfnDim) return;
     const uint8_t * gate_row = entry.gate + row * entry.gate_row_bytes;
     const uint8_t * up_row = entry.up + row * entry.up_row_bytes;
-    const quant::block_q8_K * q8 = q8_s;
     const float gate_total = warp_sum_f(
         dot_q8k_any(entry.gate_type, gate_row, entry.gate_row_bytes, kEmbeddingDim, q8, lane));
     const float up_total = warp_sum_f(
@@ -2683,7 +2682,7 @@ bool launch_moe_gpu_routed(const int32_t * d_top_ids, const float * d_top_weight
     // 呼び出し側が用意した作業領域だけを使う。device malloc / memset はしない。
     // moe_act      : nt * 6 * 2304 float
     // moe_act_q8k  : nt * 6 * 9 block_q8_K
-    constexpr unsigned int kWarps = 8;
+    constexpr unsigned int kWarps = 32;
     const unsigned int emb_tiles =
         static_cast<unsigned int>((kEmbeddingDim + kWarps - 1) / kWarps);
     const unsigned int act_blocks = static_cast<unsigned int>(kExpertFfnDim / 256);
@@ -2693,8 +2692,8 @@ bool launch_moe_gpu_routed(const int32_t * d_top_ids, const float * d_top_weight
     //   1 ブロック (8 warp) は 1 スロット = 同一 token の入力を 1 回だけ stage する。
     const unsigned int moe_smem_gate =
         static_cast<unsigned int>((kEmbeddingDim / 256) * sizeof(quant::block_q8_K));
-    const dim3 gate_grid((kExpertFfnDim + 7) / 8, slots);
-    moe_gate_up_swiglu_kernel<<<gate_grid, 256, moe_smem_gate, stream>>>(
+    const dim3 gate_grid((kExpertFfnDim + kWarps - 1) / kWarps, slots);
+    moe_gate_up_swiglu_kernel<<<gate_grid, kWarps * 32, moe_smem_gate, stream>>>(
         d_top_ids, d_table, rank, d_q8k, moe_act, nt);
     // ② moe_act -> moe_act_q8k (所有スロットのみ)
     const dim3 quant_grid(act_blocks, slots);
@@ -2705,7 +2704,7 @@ bool launch_moe_gpu_routed(const int32_t * d_top_ids, const float * d_top_weight
     const unsigned int moe_smem_down = static_cast<unsigned int>(
         kMoeSlotCount * (kExpertFfnDim / 256) * sizeof(quant::block_q8_K));
     const dim3 down_grid(nt, emb_tiles);
-    moe_down_accumulate_kernel<<<down_grid, 256, moe_smem_down, stream>>>(
+    moe_down_accumulate_kernel<<<down_grid, kWarps * 32, moe_smem_down, stream>>>(
         d_top_ids, d_top_weights, d_table, rank, moe_act_q8k, d_moe_partial, nt);
 
     return cudaGetLastError() == cudaSuccess;
