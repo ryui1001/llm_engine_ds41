@@ -14,6 +14,9 @@ namespace ds41 {
 
 struct DecodeOptions {
     size_t max_seq_len = 204800;
+    // 選択 KV ID のエクスポート（厳密検証テスト用・opt-in）。有効時は forward 後に
+    // rank 0 の topk_cache を result.selected_kv_ids へコピーする（実行は同期後）。
+    bool export_selected = false;
     // GPU のみの構成（enable_cpu_moe=false かつ V2_HOST_MOE 未設定）では、
     // token embedding → 40 層 → 出力ヘッドを 1 つの CUDA Graph にまとめて
     // キャプチャ／再実行する。CPU MoE 有効時・ホスト MoE 時・profile 有効時・
@@ -55,6 +58,9 @@ struct DecodeResult {
     std::vector<uint32_t> token_ids;
     std::vector<float> logits;
     double forward_ms = 0.0;
+    // export_selected が有効な場合のみ: [layer] -> 平坦配列（slot * nt + token）。
+    // 未使用の層（layer<2 は indexer 未実行）は空配列。
+    std::vector<std::vector<int32_t>> selected_kv_ids;
 };
 
 class DecodeEngine {

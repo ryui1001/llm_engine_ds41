@@ -1627,11 +1627,18 @@ __global__ void indexer_score_kernel(const float * iq, const __half * ik,
     (void) n_comp;
 }
 
-__global__ void candidate_blocks_kernel(const float * score, uint32_t n_visible,
+__global__ void candidate_blocks_kernel(const float * score, const int64_t * positions,
+                                        uint32_t ratio, uint32_t cells,
                                         uint32_t block_size, uint32_t top_blocks,
                                         int32_t * ids, uint8_t * mask, uint32_t nt) {
     if (threadIdx.x != 0) return;
     const size_t token = blockIdx.x;
+    // 可視範囲は token ごとに異なる（nt>1 では先行 token の範囲が狭い）。
+    const int64_t position = positions[token];
+    uint32_t n_visible = ratio == 2
+        ? static_cast<uint32_t>((position + 1) / 2)
+        : static_cast<uint32_t>(position + 1);
+    n_visible = n_visible < cells ? n_visible : cells;
     const uint32_t n_blocks = (n_visible + block_size - 1) / block_size;
     const uint32_t newest = (n_visible - 1) / block_size;
     int32_t selected[2048];
@@ -2524,14 +2531,15 @@ bool launch_indexer_score(const float * iq, const __half * ik,
     return cudaGetLastError() == cudaSuccess;
 }
 
-bool launch_candidate_blocks(const float * score, uint32_t n_visible,
+bool launch_candidate_blocks(const float * score, const int64_t * positions,
+                             uint32_t ratio, uint32_t cells,
                              uint32_t block_size, uint32_t top_blocks,
                              int32_t * ids, uint8_t * mask, uint32_t nt,
                              cudaStream_t stream) {
-    if (score == nullptr || ids == nullptr || mask == nullptr || n_visible == 0 ||
+    if (score == nullptr || positions == nullptr || ids == nullptr || mask == nullptr ||
         block_size == 0 || top_blocks == 0 || top_blocks > 2048 || nt == 0) return false;
-    candidate_blocks_kernel<<<nt, 1, 0, stream>>>(score, n_visible, block_size,
-                                                  top_blocks, ids, mask, nt);
+    candidate_blocks_kernel<<<nt, 1, 0, stream>>>(score, positions, ratio, cells,
+                                                  block_size, top_blocks, ids, mask, nt);
     return cudaGetLastError() == cudaSuccess;
 }
 

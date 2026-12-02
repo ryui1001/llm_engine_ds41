@@ -97,7 +97,8 @@ bool launch_indexer_score(const float * iq, const __half * ik,
                           const float * iw, const float * mask,
                           float * score, size_t n_comp, uint32_t nt,
                           cudaStream_t stream);
-bool launch_candidate_blocks(const float * score, uint32_t n_visible,
+bool launch_candidate_blocks(const float * score, const int64_t * positions,
+                             uint32_t ratio, uint32_t cells,
                              uint32_t block_size, uint32_t top_blocks,
                              int32_t * ids, uint8_t * mask, uint32_t nt,
                              cudaStream_t stream);

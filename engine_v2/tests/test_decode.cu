@@ -1270,10 +1270,14 @@ void test_engram_and_attention() {
     std::vector<float> candidate_score(n_comp_candidate);
     for (size_t i = 0; i < candidate_score.size(); ++i) candidate_score[i] = static_cast<float>(i);
     DeviceBuffer<float> d_candidate_score(candidate_score.size());
+    DeviceBuffer<int64_t> d_candidate_positions(1);
     DeviceBuffer<int32_t> d_candidate_ids(4);
     DeviceBuffer<uint8_t> d_candidate_mask(4);
     d_candidate_score.upload(candidate_score.data());
-    require(ds41::launch_candidate_blocks(d_candidate_score.data(), n_comp_candidate, 8, 4,
+    const int64_t candidate_position = 31;
+    d_candidate_positions.upload(&candidate_position);
+    require(ds41::launch_candidate_blocks(d_candidate_score.data(), d_candidate_positions.data(),
+                                          1, n_comp_candidate, 8, 4,
                                           d_candidate_ids.data(), d_candidate_mask.data(), 1, stream),
             "candidate launch failed");
     require_cuda(cudaStreamSynchronize(stream), "candidate sync failed");
@@ -2045,6 +2049,100 @@ void test_nt4_entry() {
     }
 }
 
+
+// ID-004 厳密検証: 同一の初期 KV 状態（reset_sequence）から nt=4 一括実行と
+// nt=1 4 回逐次実行を行い、各位置の logits と選択 KV ID を比較する。
+// M4 投機検証の前提となる意味的等価性をビット一致で確認する。
+void test_nt4_strict_entry() {
+    ds41::GgufLoader loader;
+    require(loader.open(decode_model_paths("models/UD-IQ1_M")), "strict model open failed");
+    ds41::LoadOptions load_options;
+    load_options.placement_json = "models/UD-IQ1_M/ds41_expert_placement.json";
+    ds41::ModelWeights weights;
+    require(weights.load(loader, load_options), "strict weight load failed: " + weights.error());
+    const std::vector<uint32_t> tokens = {24414, 31759, 3977, 2231};
+
+    // nt=4 一括実行（GPU-only・graph 無効: 通常経路での等価性を検証）
+    ds41::DecodeOptions options4;
+    options4.use_graph = false;
+    options4.enable_cpu_moe = false;
+    options4.max_seq_len = 204800;
+    options4.export_selected = true;
+    ds41::DecodeEngine engine4;
+    require(engine4.initialize(loader, weights, options4), "strict nt4 engine init failed: " + engine4.error());
+    require(engine4.reset_sequence(), "strict nt4 reset failed");
+    ds41::DecodeResult result4;
+    require(engine4.forward(tokens, 0, result4), "strict nt4 decode failed: " + engine4.error());
+    require(result4.logits.size() == tokens.size() * 129280, "strict nt4 logits size mismatch");
+    require(result4.selected_kv_ids.size() == 40, "strict nt4 export size mismatch");
+
+    // nt=1 逐次実行（同一初期 KV 状態から）
+    ds41::DecodeOptions options1;
+    options1.use_graph = false;
+    options1.enable_cpu_moe = false;
+    options1.max_seq_len = 204800;
+    options1.export_selected = true;
+    ds41::DecodeEngine engine1;
+    require(engine1.initialize(loader, weights, options1), "strict nt1 engine init failed: " + engine1.error());
+    require(engine1.reset_sequence(), "strict nt1 reset failed");
+    std::array<ds41::DecodeResult, 4> results{};
+    for (uint32_t p = 0; p < 4; ++p) {
+        require(engine1.forward({tokens[p]}, p, results[p]),
+                "strict nt1 decode failed at pos " + std::to_string(p) + ": " + engine1.error());
+        require(results[p].logits.size() == 129280,
+                "strict nt1 logits size mismatch at pos " + std::to_string(p));
+        require(results[p].selected_kv_ids.size() == 40,
+                "strict nt1 export size mismatch at pos " + std::to_string(p));
+    }
+
+    // logits を位置ごとに比較（ビット一致を要求）
+    double max_abs = 0.0;
+    size_t logits_mismatches = 0;
+    for (uint32_t p = 0; p < 4; ++p) {
+        for (size_t i = 0; i < 129280; ++i) {
+            const double difference = std::fabs(double(result4.logits[p * 129280 + i]) - double(results[p].logits[i]));
+            max_abs = std::max(max_abs, difference);
+            if (difference != 0.0) ++logits_mismatches;
+        }
+    }
+    std::printf("[nt4-strict] logits: positions=4 elements=%zu mismatches=%zu max_abs=%.9g\n",
+                static_cast<size_t>(4 * 129280), logits_mismatches, max_abs);
+    require(max_abs == 0.0, "nt=4 vs nt=1 logits differ");
+
+    // 選択 KV ID を層・位置ごとに比較
+    const auto valid_ids = [&](const std::vector<int32_t> & flat, uint32_t token, uint32_t token_count) {
+        std::vector<int32_t> out;
+        for (uint32_t slot = 0; slot < 512; ++slot) {
+            const int32_t value = flat[slot * token_count + token];
+            if (value >= 0) out.push_back(value);
+        }
+        return out;
+    };
+    size_t id_mismatches = 0;
+    size_t compared = 0;
+    std::string first_mismatch_layer;
+    for (uint32_t layer = 2; layer < 40; ++layer) {
+        for (uint32_t p = 0; p < 4; ++p) {
+            const auto batched = valid_ids(result4.selected_kv_ids[layer], p, 4);
+            const auto sequential = valid_ids(results[p].selected_kv_ids[layer], 0, 1);
+            ++compared;
+            if (batched != sequential) {
+                ++id_mismatches;
+                if (first_mismatch_layer.empty()) {
+                    first_mismatch_layer = "layer=" + std::to_string(layer) + " pos=" + std::to_string(p)
+                        + " batched_ids=" + std::to_string(static_cast<size_t>(batched.size()))
+                        + " sequential_ids=" + std::to_string(static_cast<size_t>(sequential.size()));
+                }
+            }
+        }
+    }
+    std::printf("[nt4-strict] selected KV IDs: layers=38 positions=4 compared=%zu mismatches=%zu",
+                compared, id_mismatches);
+    if (!first_mismatch_layer.empty()) std::printf(" (first: %s)", first_mismatch_layer.c_str());
+    std::printf("\n");
+    require(id_mismatches == 0, "selected KV IDs differ between nt=4 and nt=1 x 4");
+}
+
 void print_profile(const ds41::ProfileData & profile, const char * mode, uint32_t nt) {
     if (profile.tokens == 0) return;
     const double tokens = static_cast<double>(profile.tokens);
@@ -2233,6 +2331,10 @@ int main(int argc, char ** argv) {
         }
         if (argc == 2 && std::string(argv[1]) == "--verify-nt4") {
             test_nt4_entry();
+            return 0;
+        }
+        if (argc == 2 && std::string(argv[1]) == "--verify-nt4-strict") {
+            test_nt4_strict_entry();
             return 0;
         }
         if (argc == 2 && std::string(argv[1]) == "--dump-nt4") {

@@ -423,26 +423,41 @@ __global__ void compute_block_positions_kernel(const int64_t * positions,
 
 // 40 層グラフ用の indexer mask 初期化。グラフを再キャプチャせずに position が
 // 進めるよう、可視範囲をホストではなくデバイス上の positions から求める。
-//   [0, visible)   : 0.0f   （通常どおりスコアを加算する）
-//   [visible, rows): -INFINITY（indexer_score のグリッドは rows 固定なので、
-//                    余った行はスコアを -inf にして top-k から除外する）
+//   [0, visible_token)   : 0.0f   （通常どおりスコアを加算する）
+//   [visible_token, rows): -INFINITY（indexer_score のグリッドは rows 固定なので、
+//                          余った行はスコアを -inf にして top-k から除外する）
 // rows はキャプチャ時に 8 行単位で切り上げた上限（= グラフのキー）。
+// nt>1 では先行 token の可視範囲が狭い（position は token ごとに異なる）ため、
+// 可視範囲も token ごとに求めて [comp][token] のマスクを埋める。
 __global__ void fill_indexer_mask_kernel(float * mask, const int64_t * positions,
                                          uint32_t nt, uint32_t ratio, uint32_t cells,
                                          uint32_t rows) {
-    const int64_t last_position = positions[nt - 1];
-    uint32_t visible = ratio == 2
-        ? static_cast<uint32_t>((last_position + 1) / 2)
-        : static_cast<uint32_t>(last_position + 1);
-    visible = visible < cells ? visible : cells;
     const size_t total = static_cast<size_t>(rows) * nt;
     for (size_t index = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
          index < total; index += static_cast<size_t>(blockDim.x) * gridDim.x) {
         const uint32_t comp = static_cast<uint32_t>(index / nt);
         const uint32_t token = static_cast<uint32_t>(index % nt);
+        const int64_t position = positions[token];
+        uint32_t visible = ratio == 2
+            ? static_cast<uint32_t>((position + 1) / 2)
+            : static_cast<uint32_t>(position + 1);
+        visible = visible < cells ? visible : cells;
         mask[static_cast<size_t>(comp) * nt + token] =
             comp < visible ? 0.0f : -INFINITY;
     }
+}
+
+// Layer 0 の ws.cur コピー。ws.inp_l[input_buffer] は [token][4 ストリーム][kEmbedding]
+// の stride レイアウトで保持されるので、各 token の先頭ストリームのみを抽出する。
+// （旧実装は先頭 nt*kEmbedding 要素を連続コピーしており、nt>1 で先行 token の
+//  隣接ストリームまで混ざっていた）
+__global__ void extract_first_stream_kernel(const float * input, float * output,
+                                            size_t n, uint32_t nt) {
+    const size_t index = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (index >= static_cast<size_t>(nt) * n) return;
+    const size_t token = index / n;
+    const size_t dim = index % n;
+    output[index] = input[token * 4 * n + dim];
 }
 
 const DeviceTensor * fixed(const ModelWeights & weights, uint32_t layer, uint32_t rank,
@@ -1272,8 +1287,13 @@ struct DecodeEngine::Impl {
                                            ws.pre[0], ws.post[0], ws.comb[0], nt,
                                            metadata.sinkhorn_eps, data.stream)) return false;
         if (layer == 0) {
-            cudaMemcpyAsync(ws.cur, ws.inp_l[input_buffer], nt * kEmbedding * sizeof(float),
-                            cudaMemcpyDeviceToDevice, data.stream);
+            // 各 token の先頭ストリームのみ抽出する（[token][4 ストリーム][5120] の stride 考慮）。
+            const size_t extract_total = static_cast<size_t>(nt) * kEmbedding;
+            const unsigned int extract_blocks = static_cast<unsigned int>(
+                (extract_total + 255) / 256);
+            extract_first_stream_kernel<<<extract_blocks, 256, 0, data.stream>>>(
+                ws.inp_l[input_buffer], ws.cur, kEmbedding, nt);
+            if (cudaGetLastError() != cudaSuccess) return false;
         } else if (!launch_hc_pre(ws.inp_l[input_buffer], ws.pre_prev[0], ws.cur,
                                   kEmbedding, nt, data.stream)) {
             return false;
@@ -1403,22 +1423,21 @@ struct DecodeEngine::Impl {
                                          data.stream) ||
                     !gemv(*indexer_proj, ws.cur, ws.indexer_w, nt, data) ||
                     !launch_scale(ws.indexer_w, 1.0f / 64.0f, nt * 32, data.stream)) return false;
-                if (bucketed) {
-                    // 40 層グラフ: 可視範囲をデバイス上で求めて mask を埋める。
-                    const uint32_t cells = owner_ratio == 2 ? kv_layout.csa_cells
-                                                            : kv_layout.hca_cells;
-                    const uint32_t rows = visible_arg;
-                    const uint32_t total = rows * nt;
-                    const uint32_t threads = 256;
-                    const uint32_t blocks = (total + threads - 1) / threads;
-                    if (total != 0) {
-                        fill_indexer_mask_kernel<<<blocks, threads, 0, data.stream>>>(
-                            ws.indexer_mask, ws.positions, nt, owner_ratio, cells, rows);
-                        if (cudaGetLastError() != cudaSuccess) return false;
-                    }
-                } else if (cudaMemsetAsync(ws.indexer_mask, 0,
-                                           static_cast<size_t>(visible) * nt * sizeof(float),
-                                           data.stream) != cudaSuccess) return false;
+                // 可視範囲はデバイス上の positions から token ごとに求めて
+                // mask を埋める。先行 token の可視範囲は狭いため、token ごとに
+                // 0.0f / -INFINITY を区別する（nt>1 の漏れ防止）。rows は
+                // キャプチャ時に丸めた上限（= グラフのキー）で固定する。
+                const uint32_t cells = owner_ratio == 2 ? kv_layout.csa_cells
+                                                        : kv_layout.hca_cells;
+                const uint32_t rows = visible_arg;
+                const uint32_t total = rows * nt;
+                const uint32_t threads = 256;
+                const uint32_t blocks = (total + threads - 1) / threads;
+                if (total != 0) {
+                    fill_indexer_mask_kernel<<<blocks, threads, 0, data.stream>>>(
+                        ws.indexer_mask, ws.positions, nt, owner_ratio, cells, rows);
+                    if (cudaGetLastError() != cudaSuccess) return false;
+                }
                 data.stage = "Lightning Indexer score";
                 const __half * compressed_cache = owner_ratio == 2
                     ? kv_cache[rank].csa_k(owner) : kv_cache[rank].hca_k();
@@ -1437,7 +1456,8 @@ struct DecodeEngine::Impl {
                     if (block_count <= metadata.candidate_blocks) {
                         cudaMemsetAsync(ws.candidate_mask, 1,
                                         static_cast<size_t>(block_count) * nt, data.stream);
-                    } else if (!launch_candidate_blocks(ws.indexer_score, visible_arg,
+                    } else if (!launch_candidate_blocks(ws.indexer_score, ws.positions,
+                                                        owner_ratio, cells,
                                                         metadata.candidate_block_size,
                                                         metadata.candidate_blocks, ws.candidate_ids,
                                                         ws.candidate_mask, nt, data.stream)) {
@@ -2051,6 +2071,26 @@ struct DecodeEngine::Impl {
                 return false;
             }
         }
+        // 厳密比較テスト用の選択 KV ID エクスポート（opt-in）。rank 0 の topk_cache を
+        // そのまま取り出す。[layer] -> [slot * nt + token] の int32 平坦配列。
+        // 未使用の層（layer<2 は indexer 未実行）は空配列。
+        if (options.export_selected) {
+            auto & rank0 = ranks[0];
+            result.selected_kv_ids.assign(kLayerCount, {});
+            for (uint32_t layer = 0; layer < kLayerCount; ++layer) {
+                if (layer < 2) continue;
+                const IndexerOwner owner = indexer_owner(layer);
+                const size_t stride = static_cast<size_t>(nt) * 512;
+                std::vector<int32_t> ids(stride);
+                cudaSetDevice(rank0.rank);
+                if (cudaMemcpy(ids.data(), rank0.workspace.topk_cache[owner.topk_slot],
+                               stride * sizeof(int32_t), cudaMemcpyDeviceToHost) != cudaSuccess) {
+                    set_error("selected KV export failed");
+                    return false;
+                }
+                result.selected_kv_ids[layer] = ids;
+            }
+        }
         std::array<std::vector<float>, 2> local;
         for (uint32_t rank = 0; rank < 2; ++rank) {
             const size_t vocab = static_cast<size_t>(weights->global_tensor(rank, "output.weight")->ne[1]);
@@ -2117,7 +2157,9 @@ bool DecodeEngine::reset_sequence() {
         }
         for (auto * topk : data.workspace.topk_cache) {
             if (topk == nullptr ||
-                cudaMemsetAsync(topk, 0, 512 * 8 * sizeof(int32_t), data.stream) != cudaSuccess ||
+                // 0xFF で塗ると int32 解釈では -1（= 未選択）。明示的に -1 を書くのは
+                // グラフキャプチャ時の再フィル不可を避け、既存コードと同じ stream 経路で行う。
+                cudaMemsetAsync(topk, 0xFF, 512 * 8 * sizeof(int32_t), data.stream) != cudaSuccess ||
                 cudaStreamSynchronize(data.stream) != cudaSuccess) {
                 impl_->set_error("top-k cache clear failed");
                 return false;
