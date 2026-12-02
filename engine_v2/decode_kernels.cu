@@ -1472,13 +1472,13 @@ __global__ void moe_down_accumulate_kernel(const int32_t * top_ids,
                                            const quant::block_q8_K * act_q8k,
                                            float * moe_partial, uint32_t nt) {
     const uint32_t token = blockIdx.x;
-    // ブロック内で一様な early return はステージング前に行って良い。
+    // ブロック内で一様な early return は許可。
     if (token >= nt) return;
     const uint32_t lane = threadIdx.x & 31u;
     const uint32_t warps = blockDim.x >> 5;
-    const quant::block_q8_K * act_s = stage_q8_input_smem(
-        act_q8k + static_cast<size_t>(token) * (kMoeSlotCount * (kExpertFfnDim / 256)),
-        kMoeSlotCount * (kExpertFfnDim / 256), 1);
+    // variant B: smem ステージングなし — グローバル act_q8k を直接読み直す（キャッシュ経由）。
+    const quant::block_q8_K * act_s =
+        act_q8k + static_cast<size_t>(token) * (kMoeSlotCount * (kExpertFfnDim / 256));
     const size_t row = static_cast<size_t>(blockIdx.y) * warps + (threadIdx.x >> 5);
     if (row >= kEmbeddingDim) return;
     float acc = 0.0f;
@@ -2737,10 +2737,8 @@ bool launch_moe_gpu_routed(const int32_t * d_top_ids, const float * d_top_weight
     moe_quantize_q8k_kernel<<<quant_grid, 256, 0, stream>>>(
         d_top_ids, d_table, rank, moe_act, moe_act_q8k, nt);
     if (sub_events != nullptr) cudaEventRecord(sub_events[1], stream);
-    // ③ down GEMV を k=0..5 の固定順で d_moe_partial へ加算
-    //   1 ブロック (8 warp) は 1 token の 6 スロット分 (9 blocks x 6) を 1 回だけ stage する。
-    const unsigned int moe_smem_down = static_cast<unsigned int>(
-        kMoeSlotCount * (kExpertFfnDim / 256) * sizeof(quant::block_q8_K));
+    // ③ down GEMV を k=0..5 の固定順で d_moe_partial へ加算（smem ステージングなし）
+    const unsigned int moe_smem_down = 0;
     const dim3 down_grid(nt, emb_tiles);
     moe_down_accumulate_kernel<<<down_grid, kWarps * 32, moe_smem_down, stream>>>(
         d_top_ids, d_top_weights, d_table, rank, moe_act_q8k, d_moe_partial, nt);
