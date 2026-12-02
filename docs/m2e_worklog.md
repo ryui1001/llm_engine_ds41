@@ -158,3 +158,16 @@
   eval: KLD 0.04508 / PPL 2.9827 / Top-1 61/64（旧 HEAD 同一ソースの fresh run と同値。
   セッション間では 0.0435→0.0451 の揺れがあるが、これは同一コードでも再現される変動）。
 - commit: 6749258
+
+## V2-M2f 進捗（2026-12-02 セッション 5: 基線計測・最終確認）
+- 正しさ修正 (ID-001/002/003) コミット済み (6749258 / fb3e0eb) かつ push 済み。
+- 検証: unit PASS / verify-nt4 max_abs=0 / verify-graph 12 ステップ max_abs=0 / ctest 3/3。
+- 基線計測（Graph ON, nt=1, 修正後）: gpu-only 36.15 ms/tok (27.66 tok/s) / nt=4 34.72
+  hybrid nt=1 62.84 ms/tok (15.91 tok/s) / nt=4 64.27 ms/tok (15.56 tok/s)。
+  GPU0 セクション: MOE_GPU 11.27 / WO 5.08 / QKV 4.61 / HC 4.35 / SHEXP 3.14 / COMP 1.79 /
+  FA 1.14 / AR2 0.88 / ENG 0.62 ms（GPU1 は同様の分散）。
+- eval（修正後）: KLD 0.04508 / PPL 2.9827 / Top-1 61/64。同一コードの fresh run では
+  旧コードと完全同値。セッション間では 0.0435→0.0451 の揺れがあるが、これは
+  同一コードでも再現する変動であり、今回の修正由来ではない。
+- 残課題: GPU ≤ 20.0 / Hybrid ≤ 28.0 / CPU ≤ 8.0 ms/tok は未達。Step 2a (MOE dot 刷新)、
+  QKV/WO/SHEXP K 方向 split GEMV、Step 4 (CPU MoE 4tok 化) が未着手。
