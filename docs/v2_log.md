@@ -918,15 +918,16 @@ HIDEQ 4.48 ms、露出 CPU 遅延 46.26 ms/tok。合計 ms/tok は候補が改�
 - 判定: candidate は両隣 control を上回る（c1→cand -5.21, c2→cand -4.51 ms/tok）
   → **採用**。
 
-### 5.3 dot_q6k_lane packed load（採用）
+### 5.3 dot_q6k_lane packed load（不採用 → 撤回）
 - 変更: `dot_q6k_lane` の `aligned8` 分岐と非整列フォールバック（__ldg uint16 バイト読み）を
   除去し、リパック重み（ブロック 16B アライン）向けの自然整列 uint2 packed load に統一。
-  ビット一致検証: --unit/--verify-nt4/--verify-graph 全 PASS（max_abs=0）。
-- control #1 (n=8): 51.514/54.729/51.964/51.648/51.855/51.436/51.329/53.616 → 中央値 51.75
-- candidate (n=8): 51.658/55.038/50.114/52.577/49.780/50.828/49.706/50.291 → 中央値 50.56
-- control #2 (n=8): 51.031/52.272/52.810/53.460/52.037/49.662/50.118/50.899 → 中央値 51.53
-- 判定: candidate は両隣 control を上回る（c1→cand -1.19, c2→cand -0.97 ms/tok、わずか）
-  → **採用**（改善は控えめだが両隣制御を上回りビット一致）。
+- A/B（V2_BENCH_MODE=hyb1, nt=1, n=8）:
+  control #1 → 51.75 / candidate → 50.56 / control #2 → 51.53（両隣制御を上回る）
+- **ただ、--unit が q8_1 typed gemv において非整列 stride（210B）で misaligned address を
+  出し FAIL**。非パディング経路は単体テストで明示的に使われており（typed-gemv-q6k 経路）、
+  この候補はビット正確性よりテスト共存性を優先して撤回した。
+  判定: **不採用**。変更は撤回し、元の `aligned8` 分岐＋フォールバックに復帰
+  （4c79ba3 の採用表記を訂正）。--unit / ctest 全 PASS を確認。
 
 ### 5.4 moe_down_accumulate 事前 staging A/B（所有スロットのみ stage / smem なし）
 
