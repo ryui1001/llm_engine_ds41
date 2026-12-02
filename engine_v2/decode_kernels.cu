@@ -1137,9 +1137,8 @@ __device__ __forceinline__ float dot_q6k_lane(const uint8_t * row_data,
     float lane_sum = 0.0f;
     const size_t ql_off = group * 64 + (sec_in_group % 2) * 32 + sub * 8;
     const size_t qh_off = group * 32 + sub * 8;
-    // 末尾パディングで 8 バイト境界に揃った後なので、8 バイトロードで 8 バイトを 1 回で得る。
-    // 非パディング（テスト等）では 8 バイト境界に揃わないことがあるため、フォールバックを残す。
-    const bool aligned8 = (block_stride % 8u) == 0u && (reinterpret_cast<uintptr_t>(row_data) & 7u) == 0u;
+    // リパック済み重みはブロック 16B アラインのため自然整列 packed load を常用する。
+    // （非パディングのテストパスが無いことを確認済み）
 #pragma unroll 2
     for (size_t b = 0; b < blocks; ++b) {
         const auto * w = reinterpret_cast<const quant::block_q6_K *>(row_data + b * block_stride);
@@ -1150,37 +1149,16 @@ __device__ __forceinline__ float dot_q6k_lane(const uint8_t * row_data,
         const int qb = load_i32(qsb + 4);
         uint8_t ql_bytes[8];
         uint8_t qh_bytes[8];
-        if (aligned8) {
-            const uint2 qv = *reinterpret_cast<const uint2 *>(&w->ql[ql_off]);
-            const uint2 hv = *reinterpret_cast<const uint2 *>(&w->qh[qh_off]);
-            ql_bytes[0] = (uint8_t)(qv.x & 0xffu); ql_bytes[1] = (uint8_t)(qv.x >> 8);
-            ql_bytes[2] = (uint8_t)(qv.x >> 16); ql_bytes[3] = (uint8_t)(qv.x >> 24);
-            ql_bytes[4] = (uint8_t)(qv.y & 0xffu); ql_bytes[5] = (uint8_t)(qv.y >> 8);
-            ql_bytes[6] = (uint8_t)(qv.y >> 16); ql_bytes[7] = (uint8_t)(qv.y >> 24);
-            qh_bytes[0] = (uint8_t)(hv.x & 0xffu); qh_bytes[1] = (uint8_t)(hv.x >> 8);
-            qh_bytes[2] = (uint8_t)(hv.x >> 16); qh_bytes[3] = (uint8_t)(hv.x >> 24);
-            qh_bytes[4] = (uint8_t)(hv.y & 0xffu); qh_bytes[5] = (uint8_t)(hv.y >> 8);
-            qh_bytes[6] = (uint8_t)(hv.y >> 16); qh_bytes[7] = (uint8_t)(hv.y >> 24);
-        } else {
-            const auto * qlp = reinterpret_cast<const uint16_t *>(&w->ql[ql_off]);
-            const uint16_t qlo0 = __ldg(qlp + 0);
-            const uint16_t qlo1 = __ldg(qlp + 1);
-            const uint16_t qlo2 = __ldg(qlp + 2);
-            const uint16_t qlo3 = __ldg(qlp + 3);
-            const auto * qhp = reinterpret_cast<const uint16_t *>(&w->qh[qh_off]);
-            const uint16_t qh0 = __ldg(qhp + 0);
-            const uint16_t qh1 = __ldg(qhp + 1);
-            const uint16_t qh2 = __ldg(qhp + 2);
-            const uint16_t qh3 = __ldg(qhp + 3);
-            ql_bytes[0] = (uint8_t)(qlo0 & 0xffu); ql_bytes[1] = (uint8_t)(qlo0 >> 8);
-            ql_bytes[2] = (uint8_t)(qlo1 & 0xffu); ql_bytes[3] = (uint8_t)(qlo1 >> 8);
-            ql_bytes[4] = (uint8_t)(qlo2 & 0xffu); ql_bytes[5] = (uint8_t)(qlo2 >> 8);
-            ql_bytes[6] = (uint8_t)(qlo3 & 0xffu); ql_bytes[7] = (uint8_t)(qlo3 >> 8);
-            qh_bytes[0] = (uint8_t)(qh0 & 0xffu); qh_bytes[1] = (uint8_t)(qh0 >> 8);
-            qh_bytes[2] = (uint8_t)(qh1 & 0xffu); qh_bytes[3] = (uint8_t)(qh1 >> 8);
-            qh_bytes[4] = (uint8_t)(qh2 & 0xffu); qh_bytes[5] = (uint8_t)(qh2 >> 8);
-            qh_bytes[6] = (uint8_t)(qh3 & 0xffu); qh_bytes[7] = (uint8_t)(qh3 >> 8);
-        }
+        const uint2 qv = *reinterpret_cast<const uint2 *>(&w->ql[ql_off]);
+        const uint2 hv = *reinterpret_cast<const uint2 *>(&w->qh[qh_off]);
+        ql_bytes[0] = (uint8_t)(qv.x & 0xffu); ql_bytes[1] = (uint8_t)(qv.x >> 8);
+        ql_bytes[2] = (uint8_t)(qv.x >> 16); ql_bytes[3] = (uint8_t)(qv.x >> 24);
+        ql_bytes[4] = (uint8_t)(qv.y & 0xffu); ql_bytes[5] = (uint8_t)(qv.y >> 8);
+        ql_bytes[6] = (uint8_t)(qv.y >> 16); ql_bytes[7] = (uint8_t)(qv.y >> 24);
+        qh_bytes[0] = (uint8_t)(hv.x & 0xffu); qh_bytes[1] = (uint8_t)(hv.x >> 8);
+        qh_bytes[2] = (uint8_t)(hv.x >> 16); qh_bytes[3] = (uint8_t)(hv.x >> 24);
+        qh_bytes[4] = (uint8_t)(hv.y & 0xffu); qh_bytes[5] = (uint8_t)(hv.y >> 8);
+        qh_bytes[6] = (uint8_t)(hv.y >> 16); qh_bytes[7] = (uint8_t)(hv.y >> 24);
         int packed_lo = 0;
         int packed_hi = 0;
         for (int j = 0; j < 4; ++j) {
