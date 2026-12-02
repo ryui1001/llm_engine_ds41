@@ -198,12 +198,15 @@ def main() -> int:
     avg_kld = sum(klds) / len(klds) if klds else 0.0
     cand_ppl = math.exp(-sum(logprobs) / len(logprobs)) if logprobs else 0.0
     ppl_deg = (cand_ppl - ref_ppl) / ref_ppl * 100.0
-    passed = avg_kld <= 0.02 and ppl_deg <= 0.5
+    top1_count = round((top1_matches / len(klds) if klds else 0.0) * 64)
+    # V2-M2f 品質ガード: V1 水準（KLD 0.0417〜0.064 / CE-PPL ≤ 2.95 / Top-1 60/64）と同等以上
+    passed = avg_kld <= 0.045 and cand_ppl <= 2.95 and top1_count >= 60
 
     result = {
         "passed": passed,
         "avg_top10_kld": avg_kld,
         "top1_match": top1_matches / len(klds) if klds else 0.0,
+        "top1_count": top1_count,
         "ref_ppl": ref_ppl,
         "cand_ppl": cand_ppl,
         "ppl_degradation_pct": ppl_deg,

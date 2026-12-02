@@ -89,6 +89,10 @@ bool launch_cpu_combine(const uint64_t * done_sequence, uint64_t sequence,
 bool launch_engram_gather(const uint8_t * table, const int32_t * ids,
                           float * host_rows, size_t rows, size_t dim,
                           float * device_rows, cudaStream_t stream);
+
+// 圧縮 IQ4_NL ブロックを GPU から直接デコード（H2D 転送は圧縮ブロックのみ）。
+bool launch_engram_dequant(const uint8_t * compressed, float * out, size_t rows,
+                           size_t dim, cudaStream_t stream);
 bool launch_indexer_score(const float * iq, const __half * ik,
                           const float * iw, const float * mask,
                           float * score, size_t n_comp, uint32_t nt,

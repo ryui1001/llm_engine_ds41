@@ -46,7 +46,7 @@ endif()
 # DS41_RMS_F4 (default OFF)
 #   ON  : rms_norm_kernel を float4 版にする。累積順が変わるためビット一致では
 #         ない。実モデル評価で品質ガードを通ることを確認してから有効化する。
-option(DS41_RMS_F4 "Use float4 rms_norm kernel (non-bit-exact FP32 order)" OFF)
+option(DS41_RMS_F4 "Use float4 rms_norm kernel (non-bit-exact FP32 order)" ON)
 if(DS41_RMS_F4)
     add_compile_options($<$<COMPILE_LANGUAGE:CUDA>:-DDS41_RMS_F4=1>)
     message(STATUS "DS41_RMS_F4=ON: using float4 rms_norm kernel")
@@ -56,7 +56,7 @@ endif()
 #   ON  : flash_attention_kernel_warp（warp=1 キー・shared q・half2 コアレス）を
 #         FA の実装として採用。FP32 縮約順が変わるためビット一致ではない。
 #         実モデル評価で品質ガードを通ることを確認してから有効化する。
-option(DS41_FA_WARP "Use warp-parallel FA kernel (non-bit-exact FP32 order)" OFF)
+option(DS41_FA_WARP "Use warp-parallel FA kernel (non-bit-exact FP32 order)" ON)
 if(DS41_FA_WARP)
     add_compile_options($<$<COMPILE_LANGUAGE:CUDA>:-DDS41_FA_WARP=1>)
     message(STATUS "DS41_FA_WARP=ON: using warp-parallel FA kernel")

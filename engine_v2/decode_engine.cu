@@ -255,6 +255,8 @@ struct RankWorkspace {
     int32_t * timeout_flag = nullptr;
     float * engram_rows = nullptr;
     float * engram_output = nullptr;
+    // 圧縮 IQ4_NL ブロックの GPU 側ステージング（2 エングラム層 x 8 トークン分）。
+    uint8_t * engram_dev_blk = nullptr;
     float * compressor_u = nullptr;
     float * compressor_score = nullptr;
     float * compressor_raw = nullptr;
@@ -325,6 +327,8 @@ struct RankWorkspace {
         timeout_flag = allocator.allocate<int32_t>(1);
         engram_rows = allocator.allocate<float>(2 * 8 * 6144);
         engram_output = allocator.allocate<float>(8 * 25600);
+        // 2 層 x 8 tokens x 24 rows x 8 blocks x 18 bytes
+        engram_dev_blk = allocator.allocate<uint8_t>(2 * 8 * 24 * 8 * sizeof(quant::block_iq4_nl));
         compressor_u = allocator.allocate<float>(8 * 512);
         compressor_score = allocator.allocate<float>(8 * 512);
         compressor_raw = allocator.allocate<float>(8 * 512);
@@ -445,15 +449,17 @@ DeviceTensor expert_descriptor(const TensorInfo & source, const ExpertRef & expe
     DeviceTensor descriptor;
     descriptor.source = &source;
     descriptor.rank = rank;
+    const auto padded_row = quant::padded_row_bytes(
+        static_cast<quant::QuantType>(source.type), source.ne[0]);
     if (down) {
         descriptor.data = expert.device_down;
         descriptor.ne = {source.ne[0], source.ne[1], 1, 1};
-        descriptor.row_bytes = source.row_bytes;
+        descriptor.row_bytes = padded_row;
         descriptor.nbytes = descriptor.row_bytes * static_cast<size_t>(source.ne[1]);
     } else {
         descriptor.data = expert.device_gate;
         descriptor.ne = {source.ne[0], source.ne[1], 1, 1};
-        descriptor.row_bytes = source.row_bytes;
+        descriptor.row_bytes = padded_row;
         descriptor.nbytes = descriptor.row_bytes * static_cast<size_t>(source.ne[1]);
     }
     return descriptor;
@@ -534,7 +540,11 @@ struct DecodeEngine::Impl {
     std::vector<float> cpu_activation;
     std::vector<uint32_t> token_history;
     std::vector<int32_t> engram_ids;
-    std::vector<float> engram_host_rows;
+    // 圧縮 IQ4_NL ブロック用 pinned ステージング（層ごとに 1 つ。8T x 24 rows x 8 blocks x 18B）
+    static constexpr size_t kEngramMaxRows = 8 * 24;
+    static constexpr size_t kEngramRowBytes = 8 * sizeof(quant::block_iq4_nl);
+    static constexpr size_t kEngramLayerBytes = kEngramMaxRows * kEngramRowBytes;
+    uint8_t * engram_host_blk[2] = {nullptr, nullptr};
     uint64_t * request_sequence = nullptr;
     uint64_t * done_sequence = nullptr;
     uint64_t mailbox_sequence = 0;
@@ -588,6 +598,12 @@ struct DecodeEngine::Impl {
             if (staging != nullptr) cudaFreeHost(staging);
         }
         expert_table_staging = {nullptr, nullptr};
+        for (auto & buffer : engram_host_blk) {
+            if (buffer != nullptr) {
+                cudaFreeHost(buffer);
+                buffer = nullptr;
+            }
+        }
     }
 
     void set_error(const std::string & message) {
@@ -830,6 +846,16 @@ struct DecodeEngine::Impl {
             }
             // pinned_ones の内容は初期化後ずっと 1.0f なので、上書き競合は起きない。
             std::fill(data.pinned_ones, data.pinned_ones + 8, 1.0f);
+            // engram 圧縮ブロック用 pinned ステージング（層ごとに 1 つ）。
+            for (size_t e = 0; e < 2; ++e) {
+                if (engram_host_blk[e] == nullptr &&
+                    cudaHostAlloc(reinterpret_cast<void **>(&engram_host_blk[e]),
+                                  kEngramMaxRows * kEngramRowBytes,
+                                  cudaHostAllocDefault) != cudaSuccess) {
+                    error = "engram staging allocation failed";
+                    return false;
+                }
+            }
             BumpAllocator actual = data.allocator;
             actual.used = 0;
             const auto * query = weights_value.fixed_tensor(0, rank, "attn_q_b.weight");
@@ -897,9 +923,12 @@ struct DecodeEngine::Impl {
                         const auto & expert = weights->expert(layer, id);
                         ExpertDeviceEntry & entry = staging[id];
                         entry = ExpertDeviceEntry{};
-                        entry.gate_row_bytes = gate_info->row_bytes;
-                        entry.up_row_bytes = up_info->row_bytes;
-                        entry.down_row_bytes = down_info->row_bytes;
+                        entry.gate_row_bytes = quant::padded_row_bytes(
+                            static_cast<quant::QuantType>(gate_info->type), gate_info->ne[0]);
+                        entry.up_row_bytes = quant::padded_row_bytes(
+                            static_cast<quant::QuantType>(up_info->type), up_info->ne[0]);
+                        entry.down_row_bytes = quant::padded_row_bytes(
+                            static_cast<quant::QuantType>(down_info->type), down_info->ne[0]);
                         entry.gate_type = static_cast<uint8_t>(gate_info->type);
                         entry.up_type = static_cast<uint8_t>(up_info->type);
                         entry.down_type = static_cast<uint8_t>(down_info->type);
@@ -982,11 +1011,15 @@ struct DecodeEngine::Impl {
     bool prepare_engram(const std::vector<uint32_t> & tokens) {
         const size_t first = token_history.size();
         token_history.insert(token_history.end(), tokens.begin(), tokens.end());
-        engram_ids.resize(tokens.size() * 24);
-        engram_host_rows.resize(tokens.size() * 24 * 256);
+        const size_t rows = tokens.size() * 24;
+        engram_ids.resize(rows);
         const auto * table = weights->cpu_tensor("per_layer_token_embd.weight");
         if (table == nullptr) {
             error = "Engram table missing";
+            return false;
+        }
+        if (metadata.engram_layers.size() > 2) {
+            error = "Unsupported engram layer count";
             return false;
         }
         const auto map_token = [&](uint32_t token) -> uint32_t {
@@ -1022,13 +1055,32 @@ struct DecodeEngine::Impl {
                 dump_host_debug("engram_ids-" + std::to_string(metadata.engram_layers[e]),
                                 engram_ids.data(), engram_ids.size() * sizeof(int32_t));
             }
+            // 圧縮ブロック（24 rows x 8 blocks x 18B）を pinned stage へホスト転送し、
+            // H2D は 1 回の非同期コピーにまとめて、GPU カーネルが直接デコードする。
+            const uint8_t * table_data = table->data;
+            uint8_t * staging = engram_host_blk[e];
+            for (size_t row = 0; row < rows; ++row) {
+                const int32_t id = engram_ids[row];
+                if (id < 0) {
+                    error = "Engram id out of range";
+                    return false;
+                }
+                std::memcpy(staging + row * kEngramRowBytes,
+                            table_data + static_cast<size_t>(id) * kEngramRowBytes,
+                            kEngramRowBytes);
+            }
+            const size_t bytes = rows * kEngramRowBytes;
             for (auto & rank : ranks) {
                 cudaSetDevice(rank.rank);
-                if (!launch_engram_gather(table->data, engram_ids.data(), engram_host_rows.data(),
-                                          engram_ids.size(), 256,
-                                          rank.workspace.engram_rows + e * 8 * 6144,
-                                          rank.stream)) {
+                if (cudaMemcpyAsync(rank.workspace.engram_dev_blk + e * kEngramLayerBytes,
+                                    staging, bytes, cudaMemcpyHostToDevice, rank.stream) != cudaSuccess) {
                     error = "Engram gather failed";
+                    return false;
+                }
+                if (!launch_engram_dequant(rank.workspace.engram_dev_blk + e * kEngramLayerBytes,
+                                           rank.workspace.engram_rows + e * 8 * 6144,
+                                           rows, 256, rank.stream)) {
+                    error = "Engram dequant launch failed";
                     return false;
                 }
             }
@@ -1489,8 +1541,8 @@ struct DecodeEngine::Impl {
         data.stage = "router";
         const auto * router = get("ffn_gate_inp.weight");
         const auto * bias = get("exp_probs_b.bias");
-        if (!router || !bias || !gemv(*router, ws.cur, ws.router_logits, nt, data) ||
-            !launch_router_top6(ws.router_logits, reinterpret_cast<const float *>(bias->data),
+        if (!router || !bias || !gemv(*router, ws.cur, ws.router_logits, nt, data)) return false;
+        if (!launch_router_top6(ws.router_logits, reinterpret_cast<const float *>(bias->data),
                                 ws.router_probs, ws.top_ids, ws.top_weights, nt, data.stream)) return false;
         if (rank == 0 && nt == 1) {
             dump_debug("ffn_moe_logits-" + std::to_string(layer), ws.router_logits, 384);
@@ -1950,12 +2002,17 @@ struct DecodeEngine::Impl {
             const cudaError_t status = cudaStreamSynchronize(rank.stream);
             if (status != cudaSuccess) {
                 error = std::string("CUDA sync failed: ") + cudaGetErrorString(status);
+                std::fprintf(stderr, "[v2-diag] sync fail rank=%u gpu=%d layer=%u stage=%s err=%s\n",
+                             rank.rank, rank.rank, rank.layer, rank.stage.c_str(), error.c_str());
                 return false;
             }
         }
         if (!ok[0] || !ok[1]) {
+            const uint32_t failed = !ok[0] ? 0 : 1;
+            std::fprintf(stderr, "[v2-diag] rank %u (GPU %d) failed at layer %u stage %s\n",
+                         failed, ranks[failed].rank, ranks[failed].layer,
+                         ranks[failed].stage.c_str());
             if (error.empty()) {
-                const uint32_t failed = !ok[0] ? 0 : 1;
                 error = "Decode failed on GPU " + std::to_string(failed) +
                         " at layer " + std::to_string(ranks[failed].layer) +
                         " / " + ranks[failed].stage;

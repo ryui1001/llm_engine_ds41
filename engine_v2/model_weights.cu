@@ -1,4 +1,5 @@
 #include "model_weights.hpp"
+#include "quant_types.hpp"
 
 #include <cuda_runtime_api.h>
 #include <sys/mman.h>
@@ -38,6 +39,22 @@ __global__ void copy_rows_kernel(const uint8_t * source, uint8_t * destination,
     uint8_t * destination_row = destination + row * destination_pitch;
     for (size_t i = threadIdx.x; i < width; i += blockDim.x) {
         destination_row[i] = source_row[i];
+    }
+}
+
+__global__ void repack_rows_kernel(const uint8_t * source, uint8_t * destination,
+                                   size_t rows, size_t blocks_per_row,
+                                   size_t src_pitch, size_t dst_pitch,
+                                   size_t src_block_bytes, size_t dst_block_bytes) {
+    const size_t row = blockIdx.x;
+    if (row >= rows) return;
+    const uint8_t * src_row = source + row * src_pitch;
+    uint8_t * dst_row = destination + row * dst_pitch;
+    for (size_t b = 0; b < blocks_per_row; ++b) {
+        const uint8_t * src_block = src_row + b * src_block_bytes;
+        uint8_t * dst_block = dst_row + b * dst_block_bytes;
+        for (size_t i = 0; i < src_block_bytes; ++i) dst_block[i] = src_block[i];
+        for (size_t i = src_block_bytes; i < dst_block_bytes; ++i) dst_block[i] = 0;
     }
 }
 
@@ -109,14 +126,15 @@ struct FixedPiece {
     const TensorInfo * tensor = nullptr;
     size_t device_offset = 0;
     size_t source_offset = 0;
-    size_t bytes = 0;
+    size_t bytes = 0;           // padded destination region (arena allocation)
+    size_t src_bytes = 0;       // unpadded source copy size (host staging)
     std::array<int64_t, 4> ne = {1, 1, 1, 1};
-    size_t row_bytes = 0;
+    size_t row_bytes = 0;       // padded row pitch (device layout)
     bool shared = false;
     bool row_split = false;
     size_t source_byte_offset = 0;
-    size_t full_row_bytes = 0;
-    size_t local_row_bytes = 0;
+    size_t full_row_bytes = 0;   // unpadded full row pitch (source)
+    size_t local_row_bytes = 0;  // unpadded local row pitch (source)
     size_t columns = 0;
 };
 
@@ -131,10 +149,14 @@ FixedPiece contiguous_piece(const TensorInfo & tensor, uint32_t rank,
     FixedPiece piece;
     piece.tensor = &tensor;
     piece.source_offset = source_offset;
-    piece.bytes = bytes;
+    piece.src_bytes = bytes;
     piece.ne = ne;
-    piece.row_bytes = gguf_row_bytes(tensor.type, ne[0]);
     piece.ne[3] = tensor.ne[3];
+    const auto qtype = static_cast<quant::QuantType>(tensor.type);
+    piece.row_bytes = quant::padded_row_bytes(qtype, ne[0]);
+    size_t rows = 1;
+    for (size_t i = 1; i < ne.size(); ++i) rows *= static_cast<size_t>(ne[i]);
+    piece.bytes = piece.row_bytes * rows;
     (void) rank;
     return piece;
 }
@@ -210,10 +232,12 @@ std::vector<FixedPiece> make_fixed_pieces(const TensorInfo & tensor, uint32_t ra
         piece.columns = static_cast<size_t>(tensor.ne[1]) *
                         static_cast<size_t>(tensor.ne[2]) *
                         static_cast<size_t>(tensor.ne[3]);
-        piece.bytes = piece.local_row_bytes * piece.columns;
+        const auto qtype = static_cast<quant::QuantType>(tensor.type);
+        piece.row_bytes = quant::padded_row_bytes(qtype, local);
+        piece.bytes = piece.row_bytes * piece.columns;
+        piece.src_bytes = piece.local_row_bytes * piece.columns;
         piece.ne = tensor.ne;
         piece.ne[0] = local;
-        piece.row_bytes = piece.local_row_bytes;
         result.push_back(std::move(piece));
         return result;
     }
@@ -243,9 +267,12 @@ struct LayerExpertTensors {
     const TensorInfo * gate = nullptr;
     const TensorInfo * up = nullptr;
     const TensorInfo * down = nullptr;
-    size_t gate_slab = 0;
+    size_t gate_slab = 0;      // padded device-layout slab (per expert)
     size_t up_slab = 0;
     size_t down_slab = 0;
+    size_t gate_slab_src = 0;  // unpadded host-source slab (per expert)
+    size_t up_slab_src = 0;
+    size_t down_slab_src = 0;
 };
 
 } // namespace
@@ -347,10 +374,15 @@ bool ModelWeights::load(const GgufLoader & loader, const LoadOptions & options) 
                 continue;
             }
             if (is_hot_mirror_tensor(tensor.name)) {
-                if (hot_mirror_bytes > std::numeric_limits<size_t>::max() - tensor.nbytes) {
+                const auto qtype = static_cast<quant::QuantType>(tensor.type);
+                const size_t padded_rows = static_cast<size_t>(tensor.ne[1]) *
+                                            static_cast<size_t>(tensor.ne[2]) *
+                                            static_cast<size_t>(tensor.ne[3]);
+                const size_t padded_size = quant::padded_row_bytes(qtype, tensor.ne[0]) * padded_rows;
+                if (hot_mirror_bytes > std::numeric_limits<size_t>::max() - padded_size) {
                     throw std::runtime_error("hot mirror size overflows");
                 }
-                hot_mirror_bytes += tensor.nbytes;
+                hot_mirror_bytes += padded_size;
                 ++hot_mirror_count;
             }
             FixedTensorPlan plan;
@@ -495,15 +527,64 @@ bool ModelWeights::load(const GgufLoader & loader, const LoadOptions & options) 
                 }
                 if (!piece.row_split) {
                     const uint8_t * source = staged_tensor + piece.source_offset;
-                    if (cudaMemcpy(destination, source, piece.bytes,
-                                   cudaMemcpyHostToDevice) != cudaSuccess) {
-                        rank_fail(cuda_error(cudaGetLastError()) + " while copying " +
-                                  piece.tensor->name);
-                        return;
+                    const auto qtype = static_cast<quant::QuantType>(piece.tensor->type);
+                    const auto traits_ = quant::traits(qtype);
+                    const size_t rows = static_cast<size_t>(piece.ne[1]) * piece.ne[2] * piece.ne[3];
+                    const size_t src_pitch = piece.src_bytes / rows;
+                    if (traits_.block_size <= 1) {
+                        // ブロックが F32/F16/BF16 の要素サイズしかない種類は
+                        // パディングが一切入らないので素朴コピーで十分。
+                        // ホストステージングは GPU カーネルからは直接読めないので
+                        // cudaMemcpyHostToDevice で転送する。
+                        if (cudaMemcpy(destination, source, piece.src_bytes,
+                                       cudaMemcpyHostToDevice) != cudaSuccess) {
+                            rank_fail(cuda_error(cudaGetLastError()) + " while copying " +
+                                      piece.tensor->name);
+                            return;
+                        }
+                    } else {
+                        const size_t blocks_per_row = static_cast<size_t>(piece.ne[0]) / traits_.block_size;
+                        const size_t src_block = traits_.block_bytes;
+                        const size_t dst_block = quant::padded_block_bytes(qtype);
+                        void * scratch = nullptr;
+                        if (cudaMalloc(&scratch, piece.src_bytes) != cudaSuccess) {
+                            rank_fail(cuda_error(cudaGetLastError()) +
+                                      " while allocating copy scratch");
+                            return;
+                        }
+                        if (cudaMemcpy(scratch, source, piece.src_bytes,
+                                       cudaMemcpyHostToDevice) != cudaSuccess) {
+                            cudaFree(scratch);
+                            rank_fail(cuda_error(cudaGetLastError()) + " while copying " +
+                                      piece.tensor->name);
+                            return;
+                        }
+                        repack_rows_kernel<<<static_cast<unsigned int>(rows), 256>>>(
+                            static_cast<const uint8_t *>(scratch), destination, rows, blocks_per_row,
+                            src_pitch, piece.row_bytes, src_block, dst_block);
+                        if (cudaGetLastError() != cudaSuccess || cudaDeviceSynchronize() != cudaSuccess) {
+                            cudaFree(scratch);
+                            rank_fail(cuda_error(cudaGetLastError()) + " while repacking " +
+                                      piece.tensor->name);
+                            return;
+                        }
+                        cudaFree(scratch);
                     }
                 } else {
+                    // row_split: 元の行は full_row_bytes 間隔で存在するため、
+                    // まずローカル幅へ素朴コピーした scratch を作り、その上で再パッキングする。
+                    const auto qtype = static_cast<quant::QuantType>(piece.tensor->type);
+                    const auto traits_ = quant::traits(qtype);
+                    const size_t rows = piece.columns;
+                    const size_t blocks_per_row = static_cast<size_t>(piece.ne[0]) / traits_.block_size;
+                    const size_t src_block = traits_.block_bytes;
+                    const size_t dst_block = quant::padded_block_bytes(qtype);
                     void * temporary = nullptr;
-                    if (cudaMalloc(&temporary, piece.tensor->nbytes) != cudaSuccess) {
+                    void * scratch = nullptr;
+                    if (cudaMalloc(&temporary, piece.tensor->nbytes) != cudaSuccess ||
+                        cudaMalloc(&scratch, piece.src_bytes) != cudaSuccess) {
+                        cudaFree(temporary);
+                        cudaFree(scratch);
                         rank_fail(cuda_error(cudaGetLastError()) +
                                   " while allocating row-split staging");
                         return;
@@ -511,22 +592,36 @@ bool ModelWeights::load(const GgufLoader & loader, const LoadOptions & options) 
                     if (cudaMemcpy(temporary, staged_tensor, piece.tensor->nbytes,
                                    cudaMemcpyHostToDevice) != cudaSuccess) {
                         cudaFree(temporary);
+                        cudaFree(scratch);
                         rank_fail(cuda_error(cudaGetLastError()) + " while copying " +
                                   piece.tensor->name);
                         return;
                     }
                     const uint8_t * device_source = static_cast<uint8_t *>(temporary) +
                         piece.source_byte_offset;
-                    copy_rows_kernel<<<static_cast<unsigned int>(piece.columns), 256>>>(
-                        device_source, destination, piece.full_row_bytes,
-                        piece.local_row_bytes, piece.local_row_bytes, piece.columns);
+                    copy_rows_kernel<<<static_cast<unsigned int>(rows), 256>>>(
+                        device_source, static_cast<uint8_t *>(scratch),
+                        piece.full_row_bytes, piece.local_row_bytes,
+                        piece.local_row_bytes, rows);
                     if (cudaGetLastError() != cudaSuccess || cudaDeviceSynchronize() != cudaSuccess) {
                         cudaFree(temporary);
+                        cudaFree(scratch);
                         rank_fail(cuda_error(cudaGetLastError()) + " while slicing " +
                                   piece.tensor->name);
                         return;
                     }
+                    repack_rows_kernel<<<static_cast<unsigned int>(rows), 256>>>(
+                        static_cast<const uint8_t *>(scratch), destination, rows, blocks_per_row,
+                        piece.local_row_bytes, piece.row_bytes, src_block, dst_block);
+                    if (cudaGetLastError() != cudaSuccess || cudaDeviceSynchronize() != cudaSuccess) {
+                        cudaFree(temporary);
+                        cudaFree(scratch);
+                        rank_fail(cuda_error(cudaGetLastError()) + " while repacking " +
+                                  piece.tensor->name);
+                        return;
+                    }
                     cudaFree(temporary);
+                    cudaFree(scratch);
                 }
                 DeviceTensor descriptor;
                 descriptor.source = piece.tensor;
@@ -597,12 +692,19 @@ bool ModelWeights::load(const GgufLoader & loader, const LoadOptions & options) 
                     throw std::runtime_error("expert tensor layout mismatch in " + tensor->name);
                 }
             }
-            tensors.gate_slab = tensors.gate->row_bytes *
-                                static_cast<size_t>(tensors.gate->ne[1]);
-            tensors.up_slab = tensors.up->row_bytes *
-                              static_cast<size_t>(tensors.up->ne[1]);
-            tensors.down_slab = tensors.down->row_bytes *
-                                static_cast<size_t>(tensors.down->ne[1]);
+            const auto pad_row = [&](const TensorInfo * tensor) -> size_t {
+                const auto qtype = static_cast<quant::QuantType>(tensor->type);
+                return quant::padded_row_bytes(qtype, tensor->ne[0]);
+            };
+            const size_t gate_rows = static_cast<size_t>(tensors.gate->ne[1]);
+            const size_t up_rows = static_cast<size_t>(tensors.up->ne[1]);
+            const size_t down_rows = static_cast<size_t>(tensors.down->ne[1]);
+            tensors.gate_slab = pad_row(tensors.gate) * gate_rows;
+            tensors.up_slab = pad_row(tensors.up) * up_rows;
+            tensors.down_slab = pad_row(tensors.down) * down_rows;
+            tensors.gate_slab_src = tensors.gate->row_bytes * gate_rows;
+            tensors.up_slab_src = tensors.up->row_bytes * up_rows;
+            tensors.down_slab_src = tensors.down->row_bytes * down_rows;
             expert_bytes_per_rank += tensors.gate_slab + tensors.up_slab + tensors.down_slab;
         }
     } catch (const std::exception & e) {
@@ -614,9 +716,9 @@ bool ModelWeights::load(const GgufLoader & loader, const LoadOptions & options) 
         const auto & tensors = layer_experts[layer];
         for (uint32_t id = 0; id < kExpertCount; ++id) {
             auto & expert = experts_[layer][id];
-            expert.host_gate = tensors.gate->data + id * tensors.gate_slab;
-            expert.host_up = tensors.up->data + id * tensors.up_slab;
-            expert.host_down = tensors.down->data + id * tensors.down_slab;
+            expert.host_gate = tensors.gate->data + id * tensors.gate_slab_src;
+            expert.host_up = tensors.up->data + id * tensors.up_slab_src;
+            expert.host_down = tensors.down->data + id * tensors.down_slab_src;
         }
     }
 
@@ -658,20 +760,43 @@ bool ModelWeights::load(const GgufLoader & loader, const LoadOptions & options) 
                 continue;
             }
             const uint8_t * source = fixed_staging.get() + fixed_staging_offsets.at(plan.tensor);
-            if (cudaMemcpy(mirror_base + offset, source, plan.tensor->nbytes,
+            const auto qtype = static_cast<quant::QuantType>(plan.tensor->type);
+            const auto traits_ = quant::traits(qtype);
+            const size_t rows = static_cast<size_t>(plan.tensor->ne[1]) *
+                                static_cast<size_t>(plan.tensor->ne[2]) *
+                                static_cast<size_t>(plan.tensor->ne[3]);
+            const size_t blocks_per_row = static_cast<size_t>(plan.tensor->ne[0]) / traits_.block_size;
+            const size_t src_pitch = plan.tensor->row_bytes;
+            const size_t dst_pitch = quant::padded_row_bytes(qtype, plan.tensor->ne[0]);
+            const size_t dst_bytes = dst_pitch * rows;
+            void * scratch = nullptr;
+            if (cudaMalloc(&scratch, plan.tensor->nbytes) != cudaSuccess) {
+                return fail(cuda_error(cudaGetLastError()) + " while allocating mirror scratch");
+            }
+            if (cudaMemcpy(scratch, source, plan.tensor->nbytes,
                            cudaMemcpyHostToDevice) != cudaSuccess) {
+                cudaFree(scratch);
                 return fail(cuda_error(cudaGetLastError()) + " while copying " + plan.tensor->name);
             }
+            repack_rows_kernel<<<static_cast<unsigned int>(rows), 256>>>(
+                static_cast<const uint8_t *>(scratch), mirror_base + offset, rows, blocks_per_row,
+                src_pitch, dst_pitch, traits_.block_bytes, quant::padded_block_bytes(qtype));
+            if (cudaGetLastError() != cudaSuccess || cudaDeviceSynchronize() != cudaSuccess) {
+                cudaFree(scratch);
+                return fail(cuda_error(cudaGetLastError()) + " while repacking mirror " +
+                           plan.tensor->name);
+            }
+            cudaFree(scratch);
             DeviceTensor descriptor;
             descriptor.source = plan.tensor;
             descriptor.data = mirror_base + offset;
             descriptor.ne = plan.tensor->ne;
-            descriptor.row_bytes = plan.tensor->row_bytes;
-            descriptor.nbytes = plan.tensor->nbytes;
+            descriptor.row_bytes = dst_pitch;
+            descriptor.nbytes = dst_bytes;
             descriptor.rank = 0;
             std::lock_guard<std::mutex> lock(fixed_mutex);
             fixed_[plan.tensor->name][0] = descriptor;
-            offset += plan.tensor->nbytes;
+            offset += dst_bytes;
         }
         if (offset != hot_mirror_bytes) {
             return fail("hot mirror arena layout mismatch");
@@ -712,7 +837,7 @@ bool ModelWeights::load(const GgufLoader & loader, const LoadOptions & options) 
             const auto & tensors = layer_experts[layer];
             const size_t count = rank == 0 ? placement.gpu0[layer].size()
                                            : placement.gpu1[layer].size();
-            for (size_t slab : {tensors.gate_slab, tensors.up_slab, tensors.down_slab}) {
+            for (size_t slab : {tensors.gate_slab_src, tensors.up_slab_src, tensors.down_slab_src}) {
                 if (count > std::numeric_limits<size_t>::max() / slab) {
                     return fail("expert staging size overflows");
                 }
@@ -784,8 +909,8 @@ bool ModelWeights::load(const GgufLoader & loader, const LoadOptions & options) 
             uint8_t * down_base = static_cast<uint8_t *>(expert_arena_[rank]) + offset;
             offset += ids.size() * tensors.down_slab;
 
-            const auto copy_tensor = [&](const TensorInfo * tensor, size_t slab,
-                                         uint8_t * device_base,
+            const auto copy_tensor = [&](const TensorInfo * tensor, size_t slab_src,
+                                         size_t slab_padded, uint8_t * device_base,
                                          const uint8_t * ExpertRef::*host_member,
                                          uint8_t * ExpertRef::*device_member) -> bool {
                 constexpr size_t io_threads = 24;
@@ -798,31 +923,56 @@ bool ModelWeights::load(const GgufLoader & loader, const LoadOptions & options) 
                         for (size_t slot = begin; slot < end; ++slot) {
                             const auto & expert = experts_[layer][ids[slot]];
                             const uint8_t * source = expert.*host_member;
-                            advise_range(source, slab, MADV_WILLNEED);
-                            std::memcpy(staging.get() + slot * slab, source, slab);
+                            advise_range(source, slab_src, MADV_WILLNEED);
+                            std::memcpy(staging.get() + slot * slab_src, source, slab_src);
                         }
                     });
                 }
                 for (auto & worker : workers) {
                     worker.join();
                 }
-                if (cudaMemcpy(device_base, staging.get(), ids.size() * slab,
+                const auto qtype = static_cast<quant::QuantType>(tensor->type);
+                const auto traits_ = quant::traits(qtype);
+                const size_t rows = static_cast<size_t>(ids.size()) *
+                                    static_cast<size_t>(tensor->ne[1]);
+                const size_t blocks_per_row = static_cast<size_t>(tensor->ne[0]) / traits_.block_size;
+                const size_t src_pitch = tensor->row_bytes;
+                const size_t dst_pitch = quant::padded_row_bytes(qtype, tensor->ne[0]);
+                void * scratch = nullptr;
+                if (cudaMalloc(&scratch, ids.size() * slab_src) != cudaSuccess) {
+                    rank_fail(cuda_error(cudaGetLastError()) +
+                              " while allocating expert scratch");
+                    return false;
+                }
+                if (cudaMemcpy(scratch, staging.get(), ids.size() * slab_src,
                                cudaMemcpyHostToDevice) != cudaSuccess) {
+                    cudaFree(scratch);
                     rank_fail(cuda_error(cudaGetLastError()) + " while copying " + tensor->name);
                     return false;
                 }
+                repack_rows_kernel<<<static_cast<unsigned int>(rows), 256>>>(
+                    static_cast<const uint8_t *>(scratch), device_base, rows, blocks_per_row,
+                    src_pitch, dst_pitch, traits_.block_bytes,
+                    quant::padded_block_bytes(qtype));
+                if (cudaGetLastError() != cudaSuccess || cudaDeviceSynchronize() != cudaSuccess) {
+                    cudaFree(scratch);
+                    rank_fail(cuda_error(cudaGetLastError()) + " while repacking " +
+                              tensor->name);
+                    return false;
+                }
+                cudaFree(scratch);
                 for (size_t slot = 0; slot < ids.size(); ++slot) {
                     auto & expert = experts_[layer][ids[slot]];
-                    expert.*device_member = device_base + slot * slab;
+                    expert.*device_member = device_base + slot * slab_padded;
                 }
                 return true;
             };
 
-            if (!copy_tensor(tensors.gate, tensors.gate_slab, gate_base,
+            if (!copy_tensor(tensors.gate, tensors.gate_slab_src, tensors.gate_slab, gate_base,
                              &ExpertRef::host_gate, &ExpertRef::device_gate) ||
-                !copy_tensor(tensors.up, tensors.up_slab, up_base,
+                !copy_tensor(tensors.up, tensors.up_slab_src, tensors.up_slab, up_base,
                              &ExpertRef::host_up, &ExpertRef::device_up) ||
-                !copy_tensor(tensors.down, tensors.down_slab, down_base,
+                !copy_tensor(tensors.down, tensors.down_slab_src, tensors.down_slab, down_base,
                              &ExpertRef::host_down, &ExpertRef::device_down)) {
                 return;
             }

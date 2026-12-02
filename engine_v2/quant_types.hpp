@@ -1111,4 +1111,20 @@ inline constexpr int8_t kvalues_iq4nl[16] = {
 -127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113,
 };
 
+
+// リパック後のブロックサイズ。内部レイアウトは変更せず末尾へパディングを付け、
+// 1 ブロックを 16 バイト境界に揃える。
+inline constexpr size_t padded_block_bytes(QuantType type) {
+    const size_t b = traits(type).block_bytes;
+    if (traits(type).block_size <= 1) return b;
+    return (b + 15) & ~size_t(15);
+}
+
+inline constexpr size_t padded_row_bytes(QuantType type, int64_t ne0) {
+    const auto info = traits(type);
+    if (info.block_size == 1) return quant_row_bytes(type, ne0);
+    const size_t blocks = static_cast<size_t>(ne0) / info.block_size;
+    return blocks * padded_block_bytes(type);
+}
+
 } // namespace ds41::quant

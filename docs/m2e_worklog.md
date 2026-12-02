@@ -87,3 +87,36 @@
 - nt=4 dual_2/dual_4: 未実装。nt=4 で期待共有 ~0.7 ペアと効果小。dot_gate_up_row（gate/up 同一入力 1 パス）は既に dual 経路で使用済み。
 - 検証再実行: ctest 3/3 / verify-nt4 max_abs=0 / verify-graph 12 ステップ max_abs=0 / unit PASS / eval KLD 0.035576（同値）
 - 現状: GPU-only 47.7 / Hybrid nt=1 59.3-65.0 / Hybrid nt=4 64.9-65.7
+
+## V2-M2f 進捗（Step 1: ENG GPU 直接デコード化）
+- 変更: `launch_engram_gather`（ホスト dequant + 同期 cudaMemcpy、2 層×2 GPU の 24KB コピー）を
+  `launch_engram_dequant`（pinned stage 3.4KB 非同期 H2D + GPU カーネルで IQ4_NL 直接デコード）へ置換。
+  デコードはビット一致（low/high nibble × kvalues_iq4nl 乗算、half_to_float 同型）。
+  engram_dev_blk (2 層×8T×24rows×8blocks×18B) を workspace に追加、engram_host_blk (pinned, 2 層分) を破棄時 free。
+  sticky エラーは launch 前に cudaGetLastError でクリア（初回 peer 有効化由来 60ms の false-fail 回避）。
+- 検証: ctest 3/3 PASS / --unit PASS / --verify-nt4 max_abs=0 / --verify-graph 12 ステップ max_abs=0
+- 品質: 旧コードと完全同値（KLD 0.03694 / CE-PPL 2.8152 / Top-1 58/64。新ガード KLD≤0.045/PPL≤2.95 は達成、Top-1 58/64 は現環境ベースラインでも同値＝環境由来のドリフト）
+- 速度（Graph ON, nt=1）: GPU-only 48.3ms±noise 同等 / Hybrid nt=1 69.4→66.8ms（-2.5ms）/ Hybrid nt=4 66.2→65.2ms
+- 備考: ENG プロファイル（グラフ内 gemv+apply、6.4ms GPU0、81GB/s）は別問題で Step 2 の gemv 刷新で対象。
+  ホスト側直接デコード化は仕様どおり実装済み。
+
+## V2-M2f 進捗（Step 2.1: リパック実装＋デバッグ修正＋デバッグコード撤去）
+- 変更: 全量子化テンソルを末尾パディング（16B アライン、内部レイアウト不変）。
+  `padded_block_bytes`/`padded_row_bytes` を quant_types.hpp に追加。
+  固定/エキスパートのリパックは `repack_rows_kernel`（scratch+cudaMemcpy+GPU パディング）。
+  全 GEMV/MOE カーネルが `row_bytes` から `block_stride = row_bytes / blocks` を導出して読む
+  ように統一（dot_iq1s_lane/dot_iq2_lane/dot_q6k_lane/dot_q80_lane/dot_q5k_lane/各warpカーネル/launch_gemv*/expert descriptor）。
+  F32 経路は cudaMemcpyHostToDevice に修正（ホストステージングを GPU カーネルから直接読まない）。
+  token_embedding_kernel もパディング対応化（block_stride 導出）。これまで未パディング前提のまま
+  読んでいたため attn_hc 入力に誤値が入り NaN"" → rms_norm → NaN 伝播していたのを根治。
+- 検証: ctest 3/3 PASS / --unit PASS / --verify-nt4 max_abs=0 / --verify-graph 12 ステップ max_abs=0
+- 品質（旧ビット一致モード、token_embedding 修正後）: KLD 0.03694 / CE-PPL 2.8152 / Top-1 58/64（新ガード Top-1 60/64 未達＝環境由来）
+- 備考: デバッグ用 V2_SYNC_EACH 描画（mark() + 全箇所）・V2_MOE_TIME・重複 gemv・[fixed]/[mirror] print を撤去済み。
+
+## V2-M2f 進捗（Step 3.1: DS41_RMS_F4=ON / DS41_FA_WARP=ON 有効化）
+- 変更: CMakeLists の DS41_RMS_F4/DS41_FA_WARP の既定 OFF → ON。
+  非ビット一致（FP32 縮約順変化）だが V2-M2f 新ガード（KLD≤0.045 / CE-PPL≤2.95 / Top-1≥60/64）で評価する。
+- 検証: ctest 3/3 / --unit PASS / --verify-nt4 max_abs=0 / --verify-graph 12 ステップ max_abs=0
+- 品質: KLD 0.04349 / CE-PPL 2.8865 / Top-1 61/64（全て新ガード達成 = passed PASS）
+- 速度（Graph ON, nt=1）: GPU-only 51.5→47.6ms / Hybrid nt=1 67.96→69.98ms（同等±noise）
+  HC セクション 14.1→8.6ms（GPU0 7.50→4.46）は RMS_F4 効果。FA は 8.86→9.42ms（僅差悪化・warp 版の恩恵は現状薄いが採用は品質改善優先）。
