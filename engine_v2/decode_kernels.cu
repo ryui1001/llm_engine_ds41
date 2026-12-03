@@ -40,9 +40,10 @@ static MmvqDenseMode mmvq_dense_mode() {
     return MMVQ_DENSE_ALL;
 }
 static bool mmvq_dense_enabled_for(quant::QuantType type) {
-    // T7 Q6_K / Q5_K は採用済み（既定で MMVQ 経路）。Q8_0 は採否確定までは
-    // env var V2_MMVQ_DENSE（q8_0 / all）で型単位に限定して有効化する。
-    if (type == quant::QuantType::Q6_K || type == quant::QuantType::Q5_K) return true;
+    // T7 Q6_K / Q5_K / Q8_0 は採用済み（既定で MMVQ 経路）。
+    // env var V2_MMVQ_DENSE（all）は Q8_0 までの旧路を退回する際のデバッグ用逃げ道として残る。
+    if (type == quant::QuantType::Q6_K || type == quant::QuantType::Q5_K ||
+        type == quant::QuantType::Q8_0) return true;
     const auto mode = mmvq_dense_mode();
     if (mode == MMVQ_DENSE_OFF) return false;
     if (mode == MMVQ_DENSE_ALL) return true;

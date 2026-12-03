@@ -1454,3 +1454,16 @@ outside_top20（summary、seq=2）:
   - `--verify-nt4`（gpu-only/hybrid elements=517120 mismatches=0 max_abs=0）/ `--verify-nt4-strict`（logits/KV IDs mismatches=0）/ `--verify-graph`（nt=1 steps 0-11 max_abs=0）— 全 PASS。
 - 採用判定: gpu-only で両隣 control に勝ち（26.683 < 27.092/27.136）、hyb1 は両隣の間（ベストコントロール比 +0.48% ≤ 1.5%）、品質・決定性ゲート全 PASS → **採用**。ディスパッチを Q5_K 既定 ON に、コミット、次の型 Q8_0 へ。
 - 環境確認: GPU0 free 48518 MiB / GPU1 48524 MiB / GPU2 (maya-ik2) 3815 MiB free、MemAvailable 112 GiB、全 GPU < 85℃。
+
+## 14. 2026-12-04 T7 Phase 3 — Q8_0（Dense MMVQ 自己完結移植）— 採用
+
+- 実装: `engine_v2/mmvq_dense.cuh` の Q8_0（`vec_dot_q8_0_q8_1_impl_vmmq`、`V_DR=2`、d/s 2 半精度）。`decode_kernels.cu` の specialized 分岐に Q8_0 MMVQ パス（`launch_mmvq_typed<Q8_0>`）落とし、既定 ON に変更（Q6_K / Q5_K / Q8_0 のすべてが既定 MMVQ）。
+- 単体一致（`--unit`）: 旧 generic path / specialized=false vs new MMVQ の max_abs ≤ 1e-3 テスト（Q8_0 × nt=1,2,4 × rows=1,9）— PASS（max_abs=0）。
+- 交互計測（hyb1 nt=1、8 サンプル中央値）: control #1 48.092 → candidate（V2_MMVQ_DENSE=q8_0） 47.680 → control #2 47.822（|c1−c2|/c1 = 0.56% → 有効）。candidate < min(control1, control2)（47.822）で採用条件を満たす。
+- 交互計測（gpu-only nt=1 Graph ON、8 サンプル中央値）: control #1 26.826 → candidate 26.651 → control #2 26.946（|c1−c2|/c1 = 0.45% → 有効）。candidate < min(control1, control2)（26.826）で採用条件を満たす。
+- 品質・決定性（V2_MMVQ_DENSE=q8_0 V2_Q8K_EXPERTS=1 EVAL_TAG=_t7_q8_0）:
+  - exact_delta_nll = -0.0009387（≤ +0.005）、Top-1 = 62/64（≥ 61）、avg_top10_kld = 0.0276（≤ 0.040）。
+  - logits_hash_all = 50bfcdc535f70b4a — control（既定 Q6_K/Q5_K のみ）と完全同一（Q8_0 MMVQ はビット一致）。
+  - `--verify-nt4`（gpu-only/hybrid mismatches=0）/ `--verify-nt4-strict`（logits/KV IDs mismatches=0）/ `--verify-graph`（nt=1 steps 0-11 max_abs=0）— 全 PASS。
+- 採用判定: hyb1/gpu-only 両モード両隣 control に勝ち、品質・決定性ゲート全 PASS → **採用**。ディスパッチを Q8_0 既定 ON に、コミット、Phase 4 へ。
+- 環境確認: GPU0 free 48518 MiB / GPU1 48524 MiB / GPU2 (maya-ik2) 3815 MiB free、MemAvailable 112 GiB、全 GPU < 85℃。
