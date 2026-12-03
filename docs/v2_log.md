@@ -1395,6 +1395,7 @@ outside_top20（summary、seq=2）:
 - 実配置 JSON（`models/UD-IQ1_M/ds41_expert_placement.json`）は train 上位 312 と **40/40 層で完全一致**（同点昇順検証済み）。
 - ヒストグラム由来近似値: val_mixed 2,289 CPU ヒット / 718 tok = 3.188/tok（GPU ヒット率 98.67%）、unseen_real 33,225 / 3,400 tok = 9.772/tok（GPU ヒット率 95.93%）、train_mixed 6,042 / 11,339 tok = 0.533/tok（GPU ヒット率 99.78%）。
 - 和集合 k=0/1/3 の厳密値は records 不在のため取得不能（推測禁止）。train/val 系列重複（assert_independent）も未検証。
+- records 生成は実装まで進めた（`DS41_LOG_RECORD`/`DS41_LOG_DOC`、埋め込みリポジトリ `third_party/llama.cpp/src/ds41-hybrid-moe.cpp`、unverified で既定無効）が実行不成立: デフォルト（`-ngl 99 -ts 40,40,20`）は GPU2（RTX 3090 / `maya-ik2`）を割当し S2 違反で CUDA2 alloc 失敗（`allocating 21672.97 MiB on device 2`）。GPU0/GPU1 のみ（`-ts 40,48`）は `allocating 63781.16 MiB on device 1: out of memory`（GPU 常駐部約 110 GiB は 2 台では載らない）。層数削減代替は非 GPU 残留層の CPU 側 custom op（fun 未定義）経路でクラッシュしうる静的確認済み。
 
 **Step 3: T6 共通部実機（`DS41_PHYSICAL_CORE_PIN=1`）— 不採用**
 - `build_v2/v2-test-loader --unit`: cpu topology PASS + unit PASS。合成 sysfs 単体テスト済み。

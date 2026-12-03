@@ -31,6 +31,9 @@ def run_routing_log(
     out_routing_json: str,
     n_gpu_exp: int = 312,
     n_predict: int = 128,
+    record_json: str = "",
+    record_doc: str = "mixed",
+    ts: str = "40,40,20",
 ) -> None:
     os.makedirs(os.path.dirname(out_routing_json), exist_ok=True)
     prompt_tmp = out_routing_json + ".prompt.txt"
@@ -41,13 +44,16 @@ def run_routing_log(
     env["DS41_GPU_EXPERTS"] = str(n_gpu_exp)
     env["DS41_THREADS"] = "32"
     env["DS41_LOG_ROUTING"] = out_routing_json
+    if record_json:
+        env["DS41_LOG_RECORD"] = record_json
+        env["DS41_LOG_DOC"] = record_doc
 
     cmd = [
         "numactl", "--interleave=all",
         cli_bin,
         "-m", model_path,
         "-ngl", "99",
-        "-ts", "40,40,20",
+        "-ts", ts,
         "-ot", "per_layer_token_embd\\.weight=CPU",
         "-t", "8", "--poll", "0",
         "-lm", "mmap", "-lzm", "on",
@@ -106,6 +112,12 @@ def main() -> None:
     parser.add_argument("--val-routing-json", default="logs/routing_val_mixed.json")
     parser.add_argument("--out-placement", default="models/UD-IQ1_M/ds41_expert_placement.json")
     parser.add_argument("--skip-collect", action="store_true")
+    parser.add_argument("--train-records-json", default="",
+                        help="records JSON output path for train (optional)")
+    parser.add_argument("--ts", default="40,40,20",
+                        help="tensor-split ratios across GPU0/GPU1/GPU2 (default 40,40,20 = 3-GPU config required for -ngl 99; GPU2 must be free)")
+    parser.add_argument("--val-records-json", default="",
+                        help="records JSON output path for val (optional)")
     args = parser.parse_args()
 
     train_files = [
@@ -121,10 +133,12 @@ def main() -> None:
 
     if not args.skip_collect:
         train_prompt = build_mixed_prompt(train_files, max_chars_per_file=10000)
-        run_routing_log(args.cli, args.model, train_prompt, args.train_routing_json, args.n_gpu_experts, n_predict=128)
+        run_routing_log(args.cli, args.model, train_prompt, args.train_routing_json, args.n_gpu_experts, n_predict=128,
+                        record_json=args.train_records_json, record_doc="train_mixed", ts=args.ts)
 
         val_prompt = build_mixed_prompt(val_files, max_chars_per_file=10000)
-        run_routing_log(args.cli, args.model, val_prompt, args.val_routing_json, args.n_gpu_experts, n_predict=128)
+        run_routing_log(args.cli, args.model, val_prompt, args.val_routing_json, args.n_gpu_experts, n_predict=128,
+                        record_json=args.val_records_json, record_doc="val_mixed", ts=args.ts)
 
     with open(args.train_routing_json, "r", encoding="utf-8") as f:
         train_counts = json.load(f)

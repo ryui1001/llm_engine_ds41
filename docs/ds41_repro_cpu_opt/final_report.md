@@ -142,7 +142,11 @@
 - `scripts/analyze_layer_placement.py`、`scripts/gen_layer_hot_placement.py`、`docs/ds41_repro_cpu_opt/t4_placement_analysis.md`
 
 ### 残課題
-- レコード形ルートログ（`{doc, token, layers: {layer: [expert, ...]}}`）の持ち込み。それが揃わなければ、層別期待 CPU ヒット数・和集合サイズ k=0/1/3 は厳密評価不能。
+- レコード形ルートログ生成: 本セッションで実装（`DS41_LOG_RECORD`/`DS41_LOG_DOC`、`third_party/llama.cpp/src/ds41-hybrid-moe.cpp` の embedded repo に unverified なまま残す）まで進めたが、実行は不成立:
+  - デフォルト（`-ngl 99 -ts 40,40,20`）は GPU2（RTX 3090 / `maya-ik2` 占有中）を割当し S2 違反で CUDA2 alloc 失敗。
+  - GPU0/GPU1 のみ（`-ts 40,48`）は `allocating 63781.16 MiB on device 1: cudaMalloc failed: out of memory`（GPU 常駐部約 110 GiB は 2 台では載らない）。
+  - 層数を減らす代替案は非 GPU 残留層が CPU 側 custom op（`fun` 未定義）経路に入りクラッシュしうることが静的確認済みで採用不能。
+  - よって records ベースの厳密値（和集合 k=0/1/3、`assert_independent()` 系列重複）の取得は本セッション不成立。histogram 由来の厳密算術のみが記録値として有効。
 
 ### 次回方針
 - 配置用・評価用の records ログを揃えた後、analyze_layer_placement.py を実行し、T5 の配置枠を決める。
