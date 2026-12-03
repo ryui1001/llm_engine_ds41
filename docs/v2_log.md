@@ -1467,3 +1467,50 @@ outside_top20（summary、seq=2）:
   - `--verify-nt4`（gpu-only/hybrid mismatches=0）/ `--verify-nt4-strict`（logits/KV IDs mismatches=0）/ `--verify-graph`（nt=1 steps 0-11 max_abs=0）— 全 PASS。
 - 採用判定: hyb1/gpu-only 両モード両隣 control に勝ち、品質・決定性ゲート全 PASS → **採用**。ディスパッチを Q8_0 既定 ON に、コミット、Phase 4 へ。
 - 環境確認: GPU0 free 48518 MiB / GPU1 48524 MiB / GPU2 (maya-ik2) 3815 MiB free、MemAvailable 112 GiB、全 GPU < 85℃。
+
+## 15. Phase 4（2026-12-04）— T7 採否確定後の final 検証・記録
+
+### fresh 実行（全既定 ON：Q6_K / Q5_K / Q8_0 MMVQ）
+- `ctest --test-dir build_v2`: 3/3 PASS（loader-smoke / unit / verify-nt4、28.7 s）
+- `python3 -m unittest discover -s tests`: 31/31 PASS（pytest 不在のため unittest 代替）
+- `--unit`: PASS
+- `--verify-nt4`: gpu-only/hybrid とも elements=517120 mismatches=0 max_abs=0
+- `--verify-nt4-strict`: logits positions=4 / elements=517120 mismatches=0 max_abs=0 / KV IDs layers=38 compared=152 mismatches=0
+- `--verify-graph`: nt=1 steps 0–11 max_abs=0
+- 日時点: GPU0 43℃ / 48518 MiB free / GPU1 40℃ / 48524 MiB free / GPU2 (maya-ik2) 71℃ / 3908 MiB free / MemAvailable 113 GiB
+
+### 最終ベンチ（各 8 サンプル中央値）
+| 経路 | 値 |
+|---|---|
+| Hybrid nt=1（hyb1）Graph OFF | **47.748 ms/tok**（min 47.126 / max 48.482） |
+| Hybrid nt=4（hyb4）Graph OFF | **47.576 ms/tok**（min 46.969 / max 48.017） |
+| GPU-only nt=1（gpu1）Graph ON | **26.704 ms/tok**（min 26.442 / max 27.062） |
+| GPU-only nt=1（gpu1）Graph OFF | **28.840 ms/tok**（min 28.528 / max 29.090） |
+| MOE_CPU_EXPOSURE（hyb1 profile ×2） | **21.46 / 21.97 ms/tok** |
+| プール壁時計（hyb1）/ 実効 DRAM 帯域 | 26.63–26.88 ms/tok / 23.35–23.58 GB/s |
+| tok/s（hyb1 / gpu1 ON） | 20.7–21.2 / 36.95–37.8 |
+
+### 最終品質 eval（ref_exact.json 厳密基準）
+- コマンド: `V2_Q8K_EXPERTS=1 EVAL_TAG=_final python3 scripts/eval_v2_pure.py`
+- exact_delta_nll = **−0.0009387**（≤ +0.005）、exact_ppl = 3.135182（ref 3.138128、−0.094%）、Top-1 = **62/64**（≥ 61）、avg_top10_kld = **0.0276**（≤ 0.040）、cand_ppl = 3.0296（旧式基準 pass=false — pre-existing、control と同一）
+- logits_hash_all = `50bfcdc535f70b4a` — Phase 3 Q5_K / Q8_0 候補と同一（決定的）。2 プロセスハッシュ一致 PASS（ハーネス内蔵）
+- harness の `passed`: false（旧式基準のため pre-existing）
+- `ldd build_v2/v2-test-decode`: llama/ggml 依存なし（NEEDED = libcudart.so.13 / libstdc++.so.6 / libm.so.6 / libgcc_s.so.1 / libc.so.6 / libdl / libpthread / librt）、S4 遵守
+
+### 定量目標判定（Phase 4 実測値）
+| 目標 | 実測 | 判定 |
+|---|---|---|
+| Hybrid nt=1 ≤ 35.0 ms/tok | 47.748 ms/tok | ❌ 未達 |
+| GPU-only nt=1 Graph ON ≤ 20.0 ms/tok | 26.704 ms/tok | ❌ 未達 |
+| MOE_CPU_EXPOSURE ≤ 10.0 ms/tok | 21.46–21.97 ms/tok | ❌ 未達 |
+| exact_delta_nll ≤ +0.005 | −0.0009387 | ✅ 達成 |
+| Top-1 ≥ 61/64 | 62/64 | ✅ 達成 |
+| avg_top10_kld ≤ 0.040 | 0.0276 | ✅ 達成 |
+| 2 プロセスハッシュ一致 | PASS | ✅ 達成 |
+| verify-nt4 / verify-nt4-strict / verify-graph | 全 PASS | ✅ 達成 |
+
+### Phase 1〜3 完了判定
+- T1（ハーネス）: 完了 / T2（F4×WARP）: 不採用記録あり（未再計測）/ T3（CPU 律速判定）: 完了（経路なし）/ T4（配置解析）: 部分対応 / T5（配置）: 部分対応
+- T6（物理コア・B-1 hugepage・B-2 mbind）: **全不採用**
+- T7（Q6_K / Q5_K / Q8_0）: **全採用**（commit `33f1be7` / `39898e1` / `f55fee3`）
+- T8（Graph 内 mailbox）/ T9（M4 事前実験）: 未着手

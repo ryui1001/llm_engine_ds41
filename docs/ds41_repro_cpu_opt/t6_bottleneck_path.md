@@ -111,3 +111,27 @@ done
 - 32 worker に対し 24 物理コアのため `worker_index % 24` で worker 24〜31 は cpu0〜7 に再割当される。
 - 現行 `% 48` は論理 CPU 固定で SMT 兄弟を同時に使用し得る（cpuX と cpuX+24 が同一コア）。
 - `V2_CPU_THREADS` 既定は 32（変更なし、R4 遵守）。
+
+---
+
+## 2026-12-03〜2026-12-04 追記: 経路 B-1（hugepage 移設）・B-2（NUMA mbind）・物理コアの最終判定
+
+T6 は T3 の CPU 律速結論（経路なし：露出 CPU > 10 ms）に従い、経路 B の探索を実施した（2026-12-04）。
+
+### B-1: 匿名 hugepage 移設（不採用）
+- 実装: `V2_CPU_HUGEPAGE=1`（既定 OFF）で CPU エキスパートを層ごと `mmap(MAP_ANONYMOUS|MAP_PRIVATE)` + `madvise(MADV_HUGEPAGE)` + memcpy で移設し、ポインタ差し替え・元領域に DONTNEED。移設中 MemAvailable < 20 GiB で即中止。
+- 実測: 4 KB 境界（未修正）では AnonHugePages ~0.95 → ~3.9 GiB と緩慢成長（プロセス `D` 状態、MemAvailable 113→100 GB へ低下）。2 MiB 境界修正後も停滞（~0.87 GiB / `D` 状態、MemAvailable 112.8→110.5 GB へ低下）。閾値（< 30 GiB）不達（実測 AnonHugePages ~0.9 GiB、閾値 30 GiB に対し 32 倍未達）。`/proc/sys/vm/nr_hugepages = 0`、`HugePages_Total = 0` でプール未予約・`enabled = always [madvise] never`（madvise 有効）だが、メモリ圧下で kernel は同期アロケーションを完了せず、4 KB フォールバックで実効値が達成されない。
+- 判定: **不採用**。実装は revert 済み。
+
+### B-2: 4 NUMA ノード mbind（不採用）
+- 実装（未コミット・既定 OFF に回復済み）: `V2_CPU_NUMA_BIND=1` で CPU エキスパートを gate/up 各 4×576 行、down 各 4×1280 行に分割して層ごとノード別匿名領域へ移設、`syscall(SYS_mbind, MPOL_BIND|MPOL_MF_MOVE|MPOL_MF_STRICT)` でノード固定。ノード別タスクキュー（各ノード 4096/4 = 1024 タスク上限）、claim は自ノード優先 + work-steal、ワーカー 32 本（各ノード 8 本、sysfs cpulist にピン留め）。境界は kFullGateChunkRows=32 / kFullDownChunkRows=64 に整合（576=18×32、1280=20×64）。
+- 検証: `--unit` PASS（22 tests）、ctest 3/3 PASS。`V2_CPU_NUMA_BIND=1 --verify-nt4`: gpu-only/hybrid とも elements=517120 mismatches=0 max_abs=0。
+- 交互計測（`V2_BENCH_MODE=hyb1` nt=1、8 サンプル中央値、control = `numactl --interleave=all`、candidate = `V2_CPU_NUMA_BIND=1`）: control #1 48.414 / candidate 48.147 / control #2 47.829（|c1−c2|/c1 = 1.3% ≤ 2% → 有効）。
+- 採用条件 `candidate < min(control1, control2)`（47.829）未達。プール壁時計 26.71 → 24.44 → 26.55（−8.1%）、実効 DRAM 帯域 23.86 → 26.08 → 23.65 GB/s（+9.4%）、gate+up+down 合算 721.4 → 642.0 → 711.9 ms/tok（−10.9%）、MOE_CPU_EXPOSURE 20.96 → 18.51 ms/tok（−11.8%）は改善するが、総 ms/tok は不改善（49.284 → 49.475 ms/tok、+0.2 ms/tok）。CPU 側の短縮が総 ms/tok に伝播しない（総時間は GPU 側並列処理が律速）。
+- 判定: **不採用**。実装は revert 済み（git checkout）、未コミット。
+
+### 物理コア pinning（不採用 — 既存）
+- `DS41_PHYSICAL_CORE_PIN=1`: control 49.926 → candidate 78.518 (+57.3%) → control 後 49.517（0.82%）。24 物理コアと 32 worker の過剰割当のため worker 24〜31 が cpu0〜7 に再割当され性能悪化。**不採用**（`% 48` 既定維持、`DS41_PHYSICAL_CORE_PIN` 既定不使用）。
+
+### 最終 T6 スペック
+- 露出 CPU 遅延（FINAL, Phase 4 実測）: **21.46–21.97 ms/tok**（目標 ≤ 10.0 ms/tok 未達）。T6 全経路不採用。総 ms/tok は GPU 側並列処理が律速で T6 経路の短縮は伝播しない。

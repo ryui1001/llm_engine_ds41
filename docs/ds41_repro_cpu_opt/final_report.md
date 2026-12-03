@@ -6,7 +6,7 @@
 - 起点コミット：`67d505a3e7499bb0208522e53cb1337542505be5`
 - 成果ブランチ：`ds41-repro-cpu-opt`
 - 2026-12-03 の再検証（本元 checkout / `feat/v2-native-engine`、HEAD `d300dad`）: T1 は実測済み（fresh build・ctest・2 プロセス eval ハッシュ照合・参照 JSON 生成）。T2〜T9 は未実測（下記各節を参照）。
-- マイルストーン現在値（引用：`docs/v2_log.md:1165-1186`）：Hybrid nt=1 48.021 ms/tok（目標 ≤35）、GPU-only nt=1 Graph ON 27.489 ms/tok（目標 ≤25）、露出 CPU 22.5073 ms/tok（目標 ≤10）。いずれも未達。
+- マイルストーン現在値（2026-12-04 Phase 4 実測、全既定 ON・MMVQ Q6_K/Q5_K/Q8_0 採用）：Hybrid nt=1 **47.748 ms/tok**（目標 ≤35.0）、Hybrid nt=4 47.576 ms/tok、GPU-only nt=1 Graph ON **26.704 ms/tok**（目標 ≤20.0）/ Graph OFF 28.840 ms/tok、露出 CPU 21.46–21.97 ms/tok（目標 ≤10.0）。いずれも未達。（Phase 3 採用時点では GPU-only nt=1 Graph ON 26.651–27.103 ms/tok、MOE_CPU_EXPOSURE 20.96–21.97 ms/tok。）
 
 ---
 
@@ -318,3 +318,42 @@
 | T6 共通部実機（sysfs 対応表・単体テスト・交互計測） | 完了 — 物理コア化は不採用（+57.3%）、既定 % 48 を維持 |
 | Step 0 exact_delta_nll / exact_ppl_delta_pct | 完了 — eval_v2_pure.py に新フィールド追加（出力 JSON・標準出力）、ref_exact_nll=1.143626 / ref_exact_ppl=3.138127 / exact_delta_nll=-0.01924 / exact_ppl_delta_pct=-1.906% |
 | T6 採否判定（control → candidate → control） | 不採用 — candidate 78.518 ms vs control 49.926/49.517（差 0.82%）、既定を維持 |
+
+---
+
+## Phase 3/4: T7 Dense MMVQ 自己完結移植（2026-12-04）— 実測完了
+
+### 変更点
+- `engine_v2/mmvq_dense.cuh`（新規、423 行、MIT 表記）: llama.cpp `mmvq.cu`/`vecdotq.cuh` GENERIC パスを DS41 layout に特化した自己完結カーネル。Q6_K/Q5_K/Q8_0 の3型を実装。
+- `engine_v2/decode_kernels.cu`: `launch_gemv_q8_1` specialized 分岐に MMVQ パス追加（成功例 true 返却、不適合時は従来 fallback）。Q6_K/Q5_K/Q8_0 は採用済みで**既定 ON**。
+- `engine_v2/tests/test_decode.cu`: `test_mmvq_dense_parity()` 追加（Q6_K/Q5_K/Q8_0 × nt=1,2,4 × rows=1,9、max_abs ≤ 1e-3）。
+
+### 検証結果
+- 単体一致: `--unit` PASS（max_abs=0、misaligned address なし、210B 非パディング含む）
+- 交互計測（control → candidate → control、各 8 サンプル中央値）:
+  - Q6_K: hyb1 47.977/47.790/47.828（0.15%）/ gpu-only 27.103/27.068/27.173（0.26%）→ 両モード両隣勝ち
+  - Q5_K: hyb1 48.398/47.904/47.665（1.55%）— gpu-only 27.092/26.683/27.136（0.16%）→ gpu-only 両隣勝ち・hyb1 悪化 +0.48%（≤1.5%）
+  - Q8_0: hyb1 48.092/47.680/47.822（0.56%）/ gpu-only 26.826/26.651/26.946（0.45%）→ 両モード両隣勝ち
+- 品質・決定性（Q8_0 候補、既定 ON 状態）: exact_delta_nll = −0.0009387（≤ +0.005）、Top-1 = 62/64（≥ 61）、avg_top10_kld = 0.0276（≤ 0.040）。2 プロセスハッシュ一致 PASS（hash `50bfcdc535f70b4a`，control と同一 = Q8_0 MMVQ はビット一致）。
+- verify-nt4: gpu-only/hybrid elements=517120 mismatches=0 max_abs=0。verify-nt4-strict: logits/KV IDs mismatches=0。verify-graph: nt=1 steps 0-11 max_abs=0。
+- Phase 4 fresh: ctest 3/3 PASS（loader-smoke / unit / verify-nt4、28.7 s）、unittest 31/31 PASS（pytest 不在で unittest 代替）、--unit PASS、ldd（llama/ggml 依存なし）、環境制約 S1（GPU0/1 free 48518/48524 MiB ≥ 2501 MiB）/ S2（GPU2 maya-ik2 新規割当 0、free 3908 MiB）/ S3（MemAvailable 113 GiB ≥ 16 GiB）/ 温度 < 85℃（GPU0 43℃、GPU1 40℃、GPU2 71℃）すべて満たし。
+
+### 採否
+- Q6_K / Q5_K / Q8_0: **すべて採用**（commit `33f1be7` / `39898e1` / `f55fee3`）。旧カーネルは採否確定後も採用時点では削除せず、ディスパッチは既定 ON（既存経路は MMVQ 失敗時 fallback として残存）。
+
+### 最終ベンチ（Phase 4、8 サンプル中央値）
+| 経路 | 値（ms/tok） | 目標 | 判定 |
+|---|---|---|---|
+| Hybrid nt=1（hyb1） | **47.748** | ≤ 35.0 | ❌ 未達 |
+| Hybrid nt=4（hyb4） | 47.576 | ― | 参考値 |
+| GPU-only nt=1 Graph ON（gpu1） | **26.704** | ≤ 20.0 | ❌ 未達 |
+| GPU-only nt=1 Graph OFF（gpu1） | 28.840 | ― | 参考値 |
+| MOE_CPU_EXPOSURE（hyb1 profile ×2） | **21.46 / 21.97** | ≤ 10.0 | ❌ 未達 |
+| 実効 DRAM 帯域（hyb1） | 23.35–23.58 GB/s | ― | 参考値 |
+| プール壁時計（hyb1） | 26.63–26.88 ms/tok | ― | 参考値 |
+
+### 採否の正直なまとめ
+- T6 全経路（物理コア / B-1 hugepage / B-2 mbind）は**不採用**。露出 CPU 遅延は 21.46–21.97 ms/tok で目標 ≤ 10.0 に届かず、T3 経路なし結論（合計律速は GPU 側並列処理）は T7/T6 の完了後も変わらず。
+- T7 採用は Q6_K/Q5_K/Q8_0 の dense GEMV 経路に限定され、総 ms/tok の改善は限定的（~1% 程度）。Phase 2 hybrid nt=1 47.748 ms/tok は Step 0〜3（T1〜T6）の結果の継続として記録。
+- 未着手タスク: T8（Graph 内 mailbox）・T9（M4 事前実験）。両者は本セッションでは実施していない（旧方針どおり）。
+- 定量目標: Hybrid nt=1 ≤ 35.0 / GPU-only nt=1 Graph ON ≤ 20.0 / MOE_CPU_EXPOSURE ≤ 10.0 ともに**未達**。厳密品質ゲート（exact_delta_nll ≤ +0.005、Top-1 ≥ 61、avg_top10_kld ≤ 0.040、2 プロセスハッシュ一致、verify 全 PASS）は**達成**。

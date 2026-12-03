@@ -3,7 +3,7 @@
 - 判定日：2026-12-03（Asia/Tokyo）
 - 起点コミット：`67d505a3e7499bb0208522e53cb1337542505be5`
 - 本表は隔離 worktree で作成したもの。実機検証（fresh build・モデルロード・ベンチ）は未実施。
-- 2026-12-03 の T1 の再検証（元 checkout / `feat/v2-native-engine`、HEAD `d300dad`）：T1 は実測済み（下記 T1 行）。T2〜T9 は再計測・実機計測なし。
+- 2026-12-03 の T1 の再検証（元 checkout / `feat/v2-native-engine`、HEAD `d300dad`）：T1 は実測済み（下記 T1 行）。T2 は未再計測。T3〜T6 は実機計測済み（下記）。T7 は 2026-12-04 実機計測・採用済み（下記 T7 行）。T8〜T9 は未実測。
 
 | タスクID | 内容 | 判定 | 証跡（コミット／worklog 行／計測値） | 実施範囲 |
 |---|---|---|---|---|
@@ -12,8 +12,8 @@
 | T3 | CPU 律速判定実験 | **完了 — CPU 律速（経路なし）** | microbench（IQ1_S hot 2003.37 / cold 3884.30 cycles/row、cold/hot 1.94）、IQ2_XXS hot 1530.13 / cold 2695.70、V1 とも比較（IQ1_S hot 2053.62）。smaps 捕捉（5 .gguf マッピング 244,535,508 kB、FilePmdMapped=0、AnonHugePages=0 の 4 KB ページ）。bench 実測（smaps 捕捉 run）: D2H 10.1099 ms、GPU 区間 HC+QKV+FA+WO+AR1+COMP+ENG=34.3442 ms、露出 CPU 25.0486 ms > 10 ms。判定（`scripts/analyze_cpu_bound.py` judge()）: CPU 律速（経路なし）。前景 run も同結論（露出 CPU 49.5042 ms、D2H 9.3563 ms）。 | microbench + bench + smaps + 解析スクリプトの全実行 |
 | T4 | ルート記録のオフライン解析 | **部分対応（厳密値はレコード形欠落のため取得不能）** | 入力（train/val/unseen）はヒストグラム形式（`{layer: [384 カウント]}`）で records 形を要求する `analyze_layer_placement.py` はそのまま実行不能。実配置 JSON は train 上位312と40/40層で完全一致（検証済み）。実測（ヒストグラム由来）: val 期待 CPU ヒット 2,289 / tok 3.188、unseen ヒット 33,225 / tok 9.772、train 0.533 / tok。配置用・評価用の系列重複（assert_independent）は未検証（records 不在）。records 生成は本セッションで実装（env opt-in、unverified で embedded repo に残留）したが、GPU2 非割当（S2）・GPU 常駐部約 110 GiB（2 GPU では載らない）のため実行不成立。 | ヒストグラム由来近似値を正直に記録。records ログ生成は GPU2 空き環境での別途計測が前提 |
 | T5 | 層別ホット配置の実装 | 部分対応 | 外部 JSON による配置・容量計算は既存：`17fa555`、`a2611ad`。`scripts/gen_layer_hot_placement.py` を追加 | 配置生成ツールのみ。実配置への適用・品質ゲート・交互計測は実機検証待ち |
-| T6 | 律速別最適化と物理コア割当 | **完了（共通部、経路 A/B 未実装、物理コア割当不採用）** | 実機トポロジ確定（1 pkg × 4 NUMA × 24 物理コア × 2 SMT）。sysfs 対応表実測済み。`v2-test-loader --unit` PASS（cpu topology + unit）。control → candidate → control（hyb1、nt=1、8 サンプル中央値）: control pre **49.926 ms/tok** → candidate(`DS41_PHYSICAL_CORE_PIN=1`) **78.518 ms/tok**(+57.3%) → control post **49.517 ms/tok**(差 0.82% ≤ 2%)。**不採用**（24 物理コアと 32 worker の過剰割当のため、worker 24〜31 が cpu0〜7 に再割当され性能悪化）。経路 A/B は T3 の CPU 律速結論（経路なし）に従い未実装。 | 実機対応表 + 単体テスト PASS + 実機交互計測（24サンプル） |
-| T7 | Dense MMVQ の自己完結移植 | 未着手 | 静的確認：`engine_v2/` に libllama / libggml の include とリンクなし。`docs/v2_log.md:1162-1163` に `readelf -d` の結果あり | 依存確認と移植計画の記録のみ。ビルド検証なしでの移植は保留 |
+| T6 | 律速別最適化と物理コア割当 | **完了（共通部、物理コア・経路 B-1・経路 B-2 すべて不採用）** | 実機トポロジ確定（1 pkg × 4 NUMA × 24 物理コア × 2 SMT）。sysfs 対応表実測済み。`v2-test-loader --unit` PASS。物理コア: control 49.926 → candidate 78.518 (+57.3%) → control 49.517（0.82%）— 不採用。経路 B-1（巨大ページ移設）: 実測 AnonHugePages ~0.9–3.9 GiB（閾値 30 GiB 不達）— 不採用。経路 B-2（NUMA mbind）: control 48.414 → candidate 48.147（numactl --interleave=all）→ control 47.829（1.3%）— candidate 未満で総 ms/tok 採用条件未達; 壁時計/帯域/露出遅延は改善（26.71→24.44 / 23.86→26.08 GB/s / 20.96→18.51 ms/tok）も総 ms/tok 不改善 — 不採用。 | 実機対応表 + 単体テスト PASS + 実機交互計測（12サンプル×3系列） |
+| T7 | Dense MMVQ の自己完結移植 | **完了（Q6_K / Q5_K / Q8_0 すべて採用）** | `33f1be7`（Q6_K 採用）・`39898e1`（Q5_K 採用）・`f55fee3`（Q8_0 採用）。単体一致 PASS（max_abs=0）、交互計測両モード両隣勝ち（Q5_K は hyb1 他方間＋ gpu-only 両隣勝ち）、品質ゲート全 PASS（exact_delta_nll ≤ +0.005、Top-1 62/64、avg_top10_kld ≤ 0.040、2 プロセスハッシュ一致、verify-nt4/strict/graph 全 PASS）。Phase 4 実測: hyb1 47.748、hyb4 47.576、gpu1 Graph ON 26.704 / OFF 28.840 ms/tok（目標 ≤ 35.0 / ≤ 20.0 ともに未達）。MOE_CPU_EXPOSURE 21.46–21.97 ms/tok（目標 ≤ 10.0 未達）。T6 全経路不採用。 | fresh build + ctest 3/3 + unittest 31/31 + unit/verify 全 PASS + 2 プロセス hash 照合 |
 | T8 | Graph 内 mailbox | 後回し（着手しない） | ― | 他タスク完了後の別途判断。`t8_deferred.md` に理由を記録 |
 | T9 | M4 事前実験（投機デコード投資判定） | 未着手 | `scripts/analyze_speculative_gate.py` と単体テスト（合成データ）。既存 M4 ログは `benchmarks/results/m4_ab_*.json` | 評価ロジックのみ。nt=4 再計測・位置別受理率の実測・ゲート判定は実機検証待ち |
 
