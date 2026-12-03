@@ -51,6 +51,14 @@ void dot_iq1_m_single_2(const uint8_t * weights, const quant::block_q8_K * input
 void dot_iq1_m_single_4(const uint8_t * weights, const quant::block_q8_K * input,
                        size_t blocks, float * output);
 
+struct CpuPoolTiming {
+    // 計時が有効な場合に累積する値。エンジンが取得する。
+    int64_t gate_ns = 0;          // gate/up + SwiGLU（全ワーカー合算）
+    int64_t mid_ns = 0;           // mid 量子化（全ワーカー合算）
+    int64_t down_ns = 0;          // down（全ワーカー合算）
+    int64_t first_claim_ns = 0;   // 直近バッチ: 投入 → 最初のワーカー取得（ns）
+};
+
 struct CpuMoeRequest {
     const uint8_t * gate = nullptr;
     const uint8_t * up = nullptr;
@@ -90,6 +98,11 @@ public:
     void submit_full_experts(const std::vector<CpuMoeRequest> & experts);
     bool wait_idle();
     void stop();
+
+    // 計時は既定で無効。有効にすると run_gate/量子化/run_down の所要時間を累積する。
+    void set_timing_enabled(bool enabled);
+    void reset_timing();
+    CpuPoolTiming timing() const;
 
 private:
     struct Impl;

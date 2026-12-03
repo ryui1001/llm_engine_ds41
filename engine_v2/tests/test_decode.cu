@@ -2143,6 +2143,40 @@ void test_nt4_strict_entry() {
     require(id_mismatches == 0, "selected KV IDs differ between nt=4 and nt=1 x 4");
 }
 
+void print_cpu_timing(const ds41::CpuTimingReport & timing, const char * mode, uint32_t nt) {
+    if (timing.tokens == 0) return;
+    const double tokens = static_cast<double>(timing.tokens);
+    const auto per_token = [&](double sum) { return sum / tokens; };
+    const double s6_down = per_token(timing.s6_down_sum);
+    const double s6_host = per_token(timing.s6_host_accumulate_h2d);
+    const double wall = per_token(timing.wall_span);
+    const double experts_per_token = static_cast<double>(timing.experts) / tokens;
+    const double bytes_per_token = static_cast<double>(timing.bytes) / tokens;
+    // 実効 DRAM 帯域: 読出しバイト数 / プール実行スパン（ミリ秒 → 秒）。
+    const double effective_gb_s = timing.wall_span > 0.0
+        ? static_cast<double>(timing.bytes) * 1000.0 / timing.wall_span / 1e9
+        : 0.0;
+    std::printf("[cpu-moe-breakdown] mode=%s nt=%u tokens=%llu batches=%llu experts=%llu "
+                "bytes=%llu MB (%.1f MB/tok) experts/tok=%.2f\n",
+                mode, nt, static_cast<unsigned long long>(timing.tokens),
+                static_cast<unsigned long long>(timing.batches),
+                static_cast<unsigned long long>(timing.experts),
+                static_cast<unsigned long long>(timing.bytes / (1024.0 * 1024.0)),
+                bytes_per_token / (1024.0 * 1024.0), experts_per_token);
+    std::printf("  %-34s %12s\n", "区間 (ms/tok)", "値");
+    std::printf("  %-34s %12.4f\n", "(i) router_ready→D2H 完了", per_token(timing.s1_router_to_copy_done));
+    std::printf("  %-34s %12.4f\n", "(ii) CPU 入力準備（q8_k+タスク構築）", per_token(timing.s2_input_prep));
+    std::printf("  %-34s %12.4f\n", "(iii) 投入→最初のワーカー開始", per_token(timing.s3_wakeup));
+    std::printf("  %-34s %12.4f\n", "(iv) gate+up+SwiGLU（合算）", per_token(timing.s4_gate_sum));
+    std::printf("  %-34s %12.4f\n", "(v) mid quantize_q8_k（合算）", per_token(timing.s5_mid_sum));
+    std::printf("  %-34s %12.4f\n", "(vi-a) down（合算）", s6_down);
+    std::printf("  %-34s %12.4f\n", "(vi-b) 固定順合算→H2D（ホスト）", s6_host);
+    std::printf("  %-34s %12.4f\n", "(vi) down+合算→H2D（合算）", s6_down + s6_host);
+    std::printf("  %-34s %12.4f\n", "プール壁時計（submit→wait_idle）", wall);
+    std::printf("  %-34s %12.2f\n", "実効 DRAM 帯域 (GB/s)", effective_gb_s);
+    std::printf("  %-34s %12.2f\n", "  （目安: EPYC 実測 67.5 GB/s）", 67.5);
+}
+
 void print_profile(const ds41::ProfileData & profile, const char * mode, uint32_t nt) {
     if (profile.tokens == 0) return;
     const double tokens = static_cast<double>(profile.tokens);
@@ -2224,6 +2258,9 @@ void test_bench_entry(bool profile) {
                         cpu_moe ? "hybrid" : "gpu-only", nt, iterations,
                         ms_per_token, 1000.0 / ms_per_token);
             if (profile) print_profile(engine.profile(), cpu_moe ? "hybrid" : "gpu-only", nt);
+            if (std::getenv("V2_CPU_TIMING") != nullptr) {
+                print_cpu_timing(engine.cpu_timing(), cpu_moe ? "hybrid" : "gpu-only", nt);
+            }
         }
     }
 }

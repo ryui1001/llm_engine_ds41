@@ -811,6 +811,13 @@ namespace {
 // フルエキスパート投入時の行チャンク幅。32 スレッドで 6*nt エキスパートが
 // 同時に走るとき、1 タスクが 1 エキスパートの全行を担当するようにして
 // 出力バッファの false sharing を避ける。
+// 計時用: steady_clock の ns 差。計時無効時は絶対に呼ばない。
+static int64_t now_ns() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
 constexpr size_t kFullGateChunkRows = 32;
 constexpr size_t kFullDownChunkRows = 64;
 
@@ -877,6 +884,15 @@ struct CpuMoePool::Impl {
     std::atomic<size_t> pending{0};
     std::atomic<bool> failed{false};
     std::atomic<bool> stop{false};
+
+    // 計時（既定無効）。run_full_gate_task/run_full_down_task が累積し、
+    // engine が timing() で取得する。
+    bool timing_enabled = false;
+    std::atomic<int64_t> gate_ns{0};
+    std::atomic<int64_t> mid_ns{0};
+    std::atomic<int64_t> down_ns{0};
+    std::atomic<int64_t> batch_start_ns{0};
+    std::atomic<int64_t> first_claim_ns{0};
 
     std::mutex work_mutex;   // 投入と、眠る前の判定だけが取る
     std::condition_variable work_cv;
@@ -1061,9 +1077,14 @@ struct CpuMoePool::Impl {
     void run_full_gate_task(const Task & task) {
         FullExpert & expert = experts[task.expert];
         const CpuMoeRequest & base = expert.base;
+        const bool timings = timing_enabled;
+        int64_t t_gate = timings ? now_ns() : 0;
         run_gate(base, task.begin, task.end, base.activation);
+        if (timings) gate_ns.fetch_add(now_ns() - t_gate, std::memory_order_relaxed);
         if (expert.gate_remaining.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+            int64_t t_mid = timings ? now_ns() : 0;
             quantize_q8_k(base.activation, base.mid, base.mid_blocks);
+            if (timings) mid_ns.fetch_add(now_ns() - t_mid, std::memory_order_relaxed);
             expert.ready.store(true, std::memory_order_release);
         }
         complete_one();
@@ -1081,7 +1102,10 @@ struct CpuMoePool::Impl {
             }
             _mm_pause();
         }
+        const bool timings = timing_enabled;
+        int64_t t_down = timings ? now_ns() : 0;
         run_down(expert.base, task.begin, task.end);
+        if (timings) down_ns.fetch_add(now_ns() - t_down, std::memory_order_relaxed);
         expert.down_remaining.fetch_sub(1, std::memory_order_acq_rel);
         complete_one();
     }
@@ -1117,6 +1141,13 @@ struct CpuMoePool::Impl {
             size_t index = 0;
             if (claim(index)) {
                 idle_spins = 0;
+                if (timing_enabled) {
+                    int64_t expected = 0;
+                    const int64_t elapsed = now_ns() - batch_start_ns.load(std::memory_order_relaxed);
+                    first_claim_ns.compare_exchange_strong(expected, elapsed,
+                                                           std::memory_order_acq_rel,
+                                                           std::memory_order_acquire);
+                }
                 run_task(index, scratch_buffer);
                 continue;
             }
@@ -1200,6 +1231,10 @@ struct CpuMoePool::Impl {
     void submit_full(const std::vector<CpuMoeRequest> & requests) {
         bool notify = false;
         bool inline_fallback = false;
+        if (timing_enabled) {
+            first_claim_ns.store(0, std::memory_order_release);
+            batch_start_ns.store(now_ns(), std::memory_order_release);
+        }
         {
             std::lock_guard<std::mutex> lock(work_mutex);
             if (pending.load(std::memory_order_relaxed) == 0) {
@@ -1298,6 +1333,29 @@ void CpuMoePool::submit_full_experts(const std::vector<CpuMoeRequest> & experts)
         return;
     }
     impl_->submit_full(experts);
+}
+
+void CpuMoePool::set_timing_enabled(bool enabled) {
+    if (impl_ != nullptr) impl_->timing_enabled = enabled;
+}
+
+void CpuMoePool::reset_timing() {
+    if (impl_ == nullptr) return;
+    impl_->gate_ns.store(0, std::memory_order_relaxed);
+    impl_->mid_ns.store(0, std::memory_order_relaxed);
+    impl_->down_ns.store(0, std::memory_order_relaxed);
+    impl_->first_claim_ns.store(0, std::memory_order_relaxed);
+    impl_->batch_start_ns.store(0, std::memory_order_relaxed);
+}
+
+CpuPoolTiming CpuMoePool::timing() const {
+    CpuPoolTiming result;
+    if (impl_ == nullptr) return result;
+    result.gate_ns = impl_->gate_ns.load(std::memory_order_relaxed);
+    result.mid_ns = impl_->mid_ns.load(std::memory_order_relaxed);
+    result.down_ns = impl_->down_ns.load(std::memory_order_relaxed);
+    result.first_claim_ns = impl_->first_claim_ns.load(std::memory_order_relaxed);
+    return result;
 }
 
 bool CpuMoePool::wait_idle() {

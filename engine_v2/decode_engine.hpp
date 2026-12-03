@@ -60,6 +60,30 @@ struct ProfileData {
     uint64_t overflow = 0;
 };
 
+// V2_CPU_TIMING=1 有効時に CPU MoE 経路の 6 区間を累積したレポート。
+// 値は全 forward の累積で、ms/tok は tokens で割って表示する。
+// 区間（ms）:
+//   s1 router_ready→D2H 完了（ホスト観測の近似）
+//   s2 CPU 入力準備（quantize_q8_k + タスク構築 + submit 呼出）
+//   s3 投入 → 最初のワーカー開始
+//   s4 gate+up+SwiGLU（全ワーカー合算）
+//   s5 mid quantize_q8_k（全ワーカー合算）
+//   s6 down（全ワーカー合算）+ ホスト側固定順加算→H2D 完了
+struct CpuTimingReport {
+    double s1_router_to_copy_done = 0.0;
+    double s2_input_prep = 0.0;
+    double s3_wakeup = 0.0;
+    double s4_gate_sum = 0.0;
+    double s5_mid_sum = 0.0;
+    double s6_down_sum = 0.0;
+    double s6_host_accumulate_h2d = 0.0;
+    double wall_span = 0.0;   // submit → wait_idle 完了（ms）
+    uint64_t experts = 0;     // CPU 担当エキスパート総数
+    uint64_t bytes = 0;       // gate/up/down 読出し概算バイト数
+    uint64_t batches = 0;     // 投入バッチ総数
+    uint64_t tokens = 0;      // profile.tokens と同一
+};
+
 struct DecodeResult {
     std::vector<uint32_t> token_ids;
     std::vector<float> logits;
@@ -83,6 +107,8 @@ public:
     bool reset_sequence();
     const ProfileData & profile() const;
     bool reset_profile();
+    // 計時有効時に CPU MoE の 6 区間累積レポートを返す（無効時は全 0）。
+    CpuTimingReport cpu_timing() const;
     const std::string & error() const;
 
 private:

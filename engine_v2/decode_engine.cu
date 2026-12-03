@@ -500,6 +500,7 @@ struct RuntimeFlags {
     bool q8k_experts = false;
     bool device_moe = true;
     bool type_inventory = false;
+    bool cpu_timing = false;
     bool inject_enabled = false;
     int32_t inject_layer = -1;
     std::string inject_dir;
@@ -520,6 +521,7 @@ struct RuntimeFlags {
         // ホストループ（top id を CPU に読み戻す経路）へフォールバックする。
         device_moe = !present("V2_HOST_MOE");
         type_inventory = present("V2_TYPE_INVENTORY");
+        cpu_timing = present("V2_CPU_TIMING");
         const char * dump = std::getenv("V2_DUMP_DIR");
         dump_dir = dump != nullptr ? dump : "";
         const char * layer = std::getenv("V2_INJECT_LAYER");
@@ -602,6 +604,18 @@ struct DecodeEngine::Impl {
     bool profiling = false;
     std::array<RankProfiler, 2> profilers;
     ProfileData profile_data;
+
+    // CPU MoE 計時（V2_CPU_TIMING=1 有効時のみ累積）。s4/s5/s6_down は
+    // cpu_pool 側の累積（ns）を取得時に ms へ変換する。
+    double cpu_timing_s1 = 0.0;      // ms: router_ready → D2H 完了（ホスト観測）
+    double cpu_timing_s2 = 0.0;      // ms: D2H 完了 → submit 呼出開始
+    double cpu_timing_s3 = 0.0;      // ms: 投入 → 最初のワーカー開始
+    double cpu_timing_s6_host = 0.0; // ms: wait_idle 完了 → H2D 記録
+    double cpu_timing_wall = 0.0;    // ms: submit → wait_idle 完了
+    uint64_t cpu_timing_experts = 0;
+    uint64_t cpu_timing_bytes = 0;
+    uint64_t cpu_timing_batches = 0;
+    uint64_t cpu_timing_tokens = 0;
 
     ~Impl() {
         // 並行投入のホストスレッドは CPU プールを参照するので、プール停止前に join する。
@@ -1036,6 +1050,7 @@ struct DecodeEngine::Impl {
             error = "CPU MoE pool start failed";
             return false;
         }
+        if (flags.cpu_timing) cpu_pool.set_timing_enabled(true);
         if (options.enable_cpu_moe) {
             // rank 0 専用の並行投入経路: copy stream / events / pinned バッファ / ホストスレッド。
             // 数値演算は従来経路と同一（同じ量子化・投入順序・固定順加算）。
@@ -1286,6 +1301,12 @@ struct DecodeEngine::Impl {
 
     void cpu_host_loop() {
         cudaSetDevice(0);
+        // 計時のヘルパー: steady_clock の ms 差。計時無効時は絶対に呼ばない。
+        auto ms_between = [](std::chrono::steady_clock::time_point a,
+                             std::chrono::steady_clock::time_point b) {
+            return static_cast<double>(std::chrono::duration_cast<std::chrono::nanoseconds>(b - a).count())
+                / 1e6;
+        };
         for (;;) {
             uint64_t generation;
             uint32_t nt;
@@ -1299,13 +1320,18 @@ struct DecodeEngine::Impl {
                 layer = cpu_host_layer;
                 cpu_host_go = false;
             }
+            const bool timing = flags.cpu_timing;
+            const auto t_wake = timing ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
             auto & data = ranks[0];
             auto & ws = data.workspace;
             // D2H 完了待ち（IDs/weights/hidden が pinned バッファに書き込まれる）。
             if (cudaEventSynchronize(copy_done_event) != cudaSuccess) {
+                if (timing) cpu_timing_s1 += ms_between(t_wake, std::chrono::steady_clock::now());
                 finish_cpu_host_task(generation, 0, "CPU MoE D2H wait failed");
                 continue;
             }
+            const auto t_d2h_done = std::chrono::steady_clock::now();
+            if (timing) cpu_timing_s1 += ms_between(t_wake, t_d2h_done);
             const auto * pinned_top_ids = data.pinned_top_ids;
             const auto * pinned_top_weights = data.pinned_top_weights;
             const auto * pinned_cur = data.pinned_cur;
@@ -1325,6 +1351,8 @@ struct DecodeEngine::Impl {
             cpu_requests.clear();
             cpu_slots.clear();
             cpu_mid.resize(nt * 6 * 9);
+            uint64_t batch_bytes = 0;
+            uint64_t batch_experts = 0;
             for (uint32_t token = 0; token < nt; ++token) {
                 std::fill(pinned_cpu_output + token * kEmbedding,
                           pinned_cpu_output + (token + 1) * kEmbedding, 0.0f);
@@ -1355,17 +1383,41 @@ struct DecodeEngine::Impl {
                     // row_begin/row_end は 0 のまま（チャンク分割なし）
                     cpu_requests.push_back(request);
                     cpu_slots.push_back(token * 6 + k);
+                    ++batch_experts;
+                    batch_bytes += static_cast<uint64_t>(request.gate_rows) * request.input_blocks *
+                                   quant::block_bytes(request.gate_type) +
+                                   static_cast<uint64_t>(request.gate_rows) * request.input_blocks *
+                                   quant::block_bytes(request.up_type) +
+                                   static_cast<uint64_t>(request.down_rows) * request.mid_blocks *
+                                   quant::block_bytes(request.down_type);
                 }
             }
             const int slots = static_cast<int>(cpu_slots.size());
+            const auto t_prep_done = std::chrono::steady_clock::now();
+            if (timing) cpu_timing_s2 += ms_between(t_d2h_done, t_prep_done);
             if (slots == 0) {
+                if (timing) {
+                    cpu_timing_bytes += batch_bytes;
+                    cpu_timing_experts += batch_experts;
+                }
                 finish_cpu_host_task(generation, 0, "");
                 continue;
             }
+            const auto t_submit = std::chrono::steady_clock::now();
             cpu_pool.submit_full_experts(cpu_requests);
             if (!cpu_pool.wait_idle()) {
+                if (timing) cpu_timing_wall += ms_between(t_submit, std::chrono::steady_clock::now());
                 finish_cpu_host_task(generation, 0, "CPU MoE timeout");
                 continue;
+            }
+            const auto t_wait_done = std::chrono::steady_clock::now();
+            const auto pool_timing = cpu_pool.timing();
+            if (timing) {
+                cpu_timing_s3 += static_cast<double>(pool_timing.first_claim_ns) / 1e6;
+                cpu_timing_wall += ms_between(t_submit, t_wait_done);
+                cpu_timing_experts += batch_experts;
+                cpu_timing_bytes += batch_bytes;
+                cpu_timing_batches += 1;
             }
             // 固定順加算（k=0..5）。決定性維持のため順序を変えない。
             for (const uint32_t slot : cpu_slots) {
@@ -1379,9 +1431,11 @@ struct DecodeEngine::Impl {
                                 static_cast<size_t>(nt) * kEmbedding * sizeof(float),
                                 cudaMemcpyHostToDevice, copy_stream) != cudaSuccess ||
                 cudaEventRecord(cpu_ready_event, copy_stream) != cudaSuccess) {
+                if (timing) cpu_timing_s6_host += ms_between(t_wait_done, std::chrono::steady_clock::now());
                 finish_cpu_host_task(generation, slots, "CPU MoE H2D failed");
                 continue;
             }
+            if (timing) cpu_timing_s6_host += ms_between(t_wait_done, std::chrono::steady_clock::now());
             finish_cpu_host_task(generation, slots, "");
         }
     }
@@ -2377,6 +2431,7 @@ struct DecodeEngine::Impl {
             std::copy_n(local[1].data() + token * (kVocabSize - offset1), kVocabSize - offset1,
                         result.logits.data() + token * kVocabSize + offset1);
         }
+        cpu_timing_tokens += nt;
         finalize_profile(nt);
         result.forward_ms = 0.0;
         return true;
@@ -2396,6 +2451,25 @@ bool DecodeEngine::initialize(const GgufLoader & loader, const ModelWeights & we
 bool DecodeEngine::forward(const std::vector<uint32_t> & tokens, uint32_t position,
                            DecodeResult & result) {
     return impl_ != nullptr && impl_->forward(tokens, position, result);
+}
+
+CpuTimingReport DecodeEngine::cpu_timing() const {
+    CpuTimingReport result;
+    if (impl_ == nullptr) return result;
+    result.s1_router_to_copy_done = impl_->cpu_timing_s1;
+    result.s2_input_prep = impl_->cpu_timing_s2;
+    result.s3_wakeup = impl_->cpu_timing_s3;
+    result.s6_host_accumulate_h2d = impl_->cpu_timing_s6_host;
+    result.wall_span = impl_->cpu_timing_wall;
+    result.experts = impl_->cpu_timing_experts;
+    result.bytes = impl_->cpu_timing_bytes;
+    result.batches = impl_->cpu_timing_batches;
+    const auto pool_timing = impl_->cpu_pool.timing();
+    result.s4_gate_sum = static_cast<double>(pool_timing.gate_ns) / 1e6;
+    result.s5_mid_sum = static_cast<double>(pool_timing.mid_ns) / 1e6;
+    result.s6_down_sum = static_cast<double>(pool_timing.down_ns) / 1e6;
+    result.tokens = impl_->cpu_timing_tokens;
+    return result;
 }
 
 const ProfileData & DecodeEngine::profile() const {
