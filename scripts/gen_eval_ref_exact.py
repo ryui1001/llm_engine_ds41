@@ -2,7 +2,7 @@
 """参照側の eval-seq JSON から厳密 target_nll / target_rank / top_probs を生成する。
 
 参照侧で同一 token ID 列を逐次 decode・TP=1 で実行し、全語彙 softmax の
-logits を --eval-seq 形式で保存しておく。本书はその JSON を既存 ref JSON へ
+logits を --eval-seq 形式で保存しておく。本書はその JSON を既存 ref JSON へ
 マージし、欠落位置があれば非 0 終了する（0.0 補完しない）。
 """
 
