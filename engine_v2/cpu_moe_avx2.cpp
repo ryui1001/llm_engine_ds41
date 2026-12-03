@@ -13,6 +13,10 @@
 #include <mutex>
 #include <thread>
 #include <vector>
+#include <pthread.h>
+#include <sched.h>
+#include <cstring>
+#include <cstdlib>
 
 namespace ds41::cpu {
 namespace {
@@ -885,6 +889,8 @@ struct CpuMoePool::Impl {
     std::atomic<bool> failed{false};
     std::atomic<bool> stop{false};
 
+    // アイドルスレッドを 1 物理コア 1 スレッドで固定する（V2_CPU_PIN 時のみ）。
+    bool pinned = false;
     // 計時（既定無効）。run_full_gate_task/run_full_down_task が累積し、
     // engine が timing() で取得する。
     bool timing_enabled = false;
@@ -1132,6 +1138,12 @@ struct CpuMoePool::Impl {
     }
 
     void worker_main(size_t worker_index) {
+        if (pinned) {
+            cpu_set_t set;
+            CPU_ZERO(&set);
+            CPU_SET(static_cast<size_t>(worker_index) % 48, &set);
+            pthread_setaffinity_np(pthread_self(), sizeof(set), &set);
+        }
         Scratch & scratch_buffer = scratch[worker_index];
         int idle_spins = 0;
         for (;;) {
@@ -1313,6 +1325,10 @@ bool CpuMoePool::start(uint32_t threads) {
     }
     impl_ = std::make_unique<Impl>();
     const size_t count = std::max<size_t>(1, std::min<size_t>(64, threads));
+    // 既定はピン留め（同一プロセスのプールスレッドを 1 物理コア 1 スレッドに固定）。
+    // V2_CPU_PIN=0 で無効化。
+    const char * pin_env = std::getenv("V2_CPU_PIN");
+    impl_->pinned = pin_env == nullptr || std::strcmp(pin_env, "0") != 0;
     impl_->scratch.resize(count);
     impl_->workers.reserve(count);
     for (size_t i = 0; i < count; ++i) {
