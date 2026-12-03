@@ -1067,7 +1067,11 @@ Hybrid nt=1、`V2_Q8K_EXPERTS=1`）。
   `quantize_q8_K_kernel` 結果の直接 D2H は列配置（cache line 衝突）とタスク
   構築側の非同期化で悪化し、両隣 control（52.758 / 51.523）を大幅に上回る。
   実装は巻き戻し（git checkout decode_engine.cu、未コミット）。低リスク化の検討も
-  全滅する判定。
+  48 threads（V2_CPU_THREADS=48）+ ピン留め（worker i → CPU i）。計測（d1ce8bd 後）:
+  control（32 threads）47.933（vals 47.864/47.840/48.200/48.090/47.610/48.002/47.470/48.053）
+  → candidate 47.689（vals 47.467/47.051/49.231/47.877/47.051/47.763/47.616/47.906）→ 後 control
+  47.480（vals を再計測）。差 -0.24 ms は計時ノイズ（±5%）内に収まり、両隣 control
+  （47.933 / 47.480）に勝てない。採用せず、変更は無（スレッド構成は 32 維持）。
 - **候補 B（スレッドピン留め）** — 採用（commit 96c1319）。
   32 threads + `V2_CPU_PIN=1`（既定 ON、`V2_CPU_PIN=0` 無効化）、worker i → CPU
   `i % 48` に `pthread_setaffinity_np` 固定。
