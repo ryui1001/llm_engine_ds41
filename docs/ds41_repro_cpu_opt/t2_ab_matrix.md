@@ -16,6 +16,8 @@
 
 ## 4 セル表（再計測待ち）
 
+> 補足（2026-12-03 再検証）: 既定 ON/ON 構成（C3）は本セッションの fresh build で評価した。品質ゲート passed=True、KLD 0.0274444（新参照）、CE-PPL 2.928722、Top-1 63/64、exact_ppl 3.078326、outside_top20 3 件 — 既存記録（m2f4_final）の candidat/厳密値と完全一致（logits_hash_all 一致）。ms/token と対 control 差は別実測が必要で、本表では再計測しない（R9/R10）。C0〜C2 は未計測のまま（推測値を書かない）。
+
 | セル | RMS_F4 | FA_WARP | 中央値 ms/token | 対 control 差 | KLD | Top-1 | ガード可否 | 採否 | 理由 |
 |---|---|---|---|---|---|---|---|---|---|
 | C0 | OFF | OFF | `<>` | 基準 | `<>` | `<>` | ― | 基準 | ― |

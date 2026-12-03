@@ -5,7 +5,7 @@
 - worktree：`/home/inui/.local/share/opencode/worktree/1f9a54/ds41-repro-cpu-opt`
 - 起点コミット：`67d505a3e7499bb0208522e53cb1337542505be5`
 - 成果ブランチ：`ds41-repro-cpu-opt`
-- 実機検証（fresh build・モデルロード・GPU ベンチ）は未実施。数値はすべて既存記録の引用で、本 worktree での実測値はない。
+- 2026-12-03 の再検証（本元 checkout / `feat/v2-native-engine`、HEAD `d300dad`）: T1 は実測済み（fresh build・ctest・2 プロセス eval ハッシュ照合・参照 JSON 生成）。T2〜T9 は未実測（下記各節を参照）。
 - マイルストーン現在値（引用：`docs/v2_log.md:1165-1186`）：Hybrid nt=1 48.021 ms/tok（目標 ≤35）、GPU-only nt=1 Graph ON 27.489 ms/tok（目標 ≤25）、露出 CPU 22.5073 ms/tok（目標 ≤10）。いずれも未達。
 
 ---
@@ -16,34 +16,48 @@
 - ビルドオプション埋め込み：`engine_v2/build_options.hpp.in` を追加し、`CMakeLists.txt` で `configure_file` と include を設定。
 - `engine_v2/tests/test_decode.cu`：eval JSON に `build_options`、`logits_hash_algo`、`logits_hash`（位置ごと FNV-1a 64 bit）、`logits_hash_all` を出力。
 - `scripts/eval_harness_strict.py`：参照・候補の厳密 NLL/rank 検証、CMakeCache 照合、2 プロセスハッシュ比較、outside_top20 詳細、参照 NLL マージを実装。
-- `scripts/gen_eval_ref_exact.py`：参照侧 eval-seq JSON から厳密値を生成する CLI。
+- `scripts/gen_eval_ref_exact.py`：参照側 eval-seq JSON から厳密値を生成する CLI。
 - `scripts/eval_v2_pure.py`：欠落時に非 0 終了、build_options 照合、2 回実行のハッシュ比較、詳細の result 追加。
 - `docs/v2_log.md:1146`：「+11.66%」に無効注記を付与。
 
-### 実測条件
-- コミット：`67d505a` / build ID：`<>`（fresh build 未実施）
-- CMake オプション：既存既定のまま（RMS_F4=ON、FA_WARP=ON、fmad=ON）を変更していない
-- GPU / ドライバ / CUDA：`<>`（未取得）
-- 計測方式：control→candidate→control、各 8 サンプル中央値（未実施）
+### 実測条件（2026-12-03 再検証）
+- コミット：`d300dadaed2e65056f8ae1c5f2d62a1660feec66` / build ID：`d300dadaed2e65056f8ae1c5f2d62a1660feec66`（`build_v2/build_options.hpp` の `git_commit`・HEAD と一致）
+- fresh build：`rm -rf build_v2 && cmake -S engine_v2 -B build_v2 -DCMAKE_BUILD_TYPE=Release && cmake --build build_v2 -j 4`（既定のまま RMS_F4=ON / FA_WARP=ON / CUDA_FMAD=ON / PTXAS_VERBOSE=OFF、CMAKE_BUILD_TYPE=Release、C++17 / CUDA17、arch 86）
+- `ctest --test-dir build_v2 --output-on-failure`：3/3 PASS（loader-smoke / unit / verify-nt4、計 64.4 s）
+- 参照側の全語彙 dump：llama.cpp `test-ds41-dump-logits`（新規）。GPU0/GPU1 のみ（`CUDA_VISIBLE_DEVICES=0,1`、ts 50,50、n_gpu_layers=25＝layers 16-39、残り layers 0-15 は CPU）、embedding + blk31-39 の experts は CPU overrides。DSV4 の 40 層を 2×A6000（48 GiB）に載せられないため legs を 25 層に切り、embedding/experts は CPU 固定。GPU2（3090）は一切触らない（S2）。TP=1・逐次 decode・同一 token ID 列。
+- 参照 JSON：`scripts/gen_eval_ref_exact.py --ref benchmarks/results/ref_teacher_forced_64tok_pure.json --ref-eval-seq /tmp/ref_eval_seq.json --vocab /tmp/ref_vocab.json --out benchmarks/results/ref_exact.json`（64 位置、top_probs が新 dump に置換され、target_nll/target_rank/target_prob/ppl は従来 capture 由来のまま。新 dump の exact ppl は 3.13813 = exp(mean NLL 1.143626)）
+- 計測方式：`V2_BIN=$PWD/build_v2/v2-test-decode V2_BUILD_DIR=$PWD/build_v2 EVAL_TAG=_repro python3 scripts/eval_v2_pure.py`（別プロセス 2 回実行の FNV-1a logits ハッシュ比較・CMakeCache 照合・結果 JSON 書出力を内蔵）
+- 環境スナップショット（2026-12-03 16:xx JST）：GPU0 A6000 403 MiB used / 48140 MiB free / 57 ℃ / 1800 MHz、GPU1 A6000 18 MiB used / 48524 MiB free / 41 ℃、GPU2 3090 20432 MiB used / 3692 MiB free / 74 ℃、Driver 595.99.02、CUDA 13.5.37、MemAvailable ≈ 111.8 GiB
 
 ### 検証結果
-- 性能：`<>`（未計測）
-- 品質：純粋 Python の単体テスト 9 件すべて成功（欠落検出、照合、ハッシュ比較、outside_top20、参照マージ）
-- 安全制約：S1〜S7 を変更する操作なし。S4・S6 は静的確認で遵守。
-- マイルストーン現在値：Hybrid 48.021 / GPU-only 27.489 / 露出 CPU 22.5073 ms/tok（いずれも引用）
+- 品質ゲート（avg_top10_kld ≤ 0.045 かつ CE-PPL ≤ 2.95 かつ Top-1 ≥ 60）：**passed=True**
+  - avg_top10_kld（top-10 KLD）：0.0274444
+  - cand_ppl（近似 CE-PPL、ref 2.764147 との比較）：2.928722（+5.95%）
+  - exact_ppl（参照 exact mean NLL=1.143626 由来）：3.078326（旧 capture の ref_ppl 2.764147 との比較で +11.37%、歴史的値と同値）
+  - Top-1：63/64（0.984375）
+  - target_rank_mean：10.5625
+  - outside_top20（candidate 側）：3 位置（idx 46, 47, 59）
+- 再現性：2 プロセス（det-a/det-b）個別 logits ハッシュ一致・logits_hash_all 一致（`cbd739ae54c3036e`）。build_options（eval JSON）と CMakeCache.txt（ds41_rms_f4/fa_warp/cuda_fmad/ptxas_verbose/build_type/cxx_standard/cuda_standard/cuda_architectures/git_commit）の全項目一致
+- 参照 JSON の新 exact 側値：top20 全エントリで top_probs が 20 件、reference exact ppl 3.13813（新 dump 由来、target_prob/ppl は旧 capture 由来のため併記）
+- outside_top20_details（全 4 件、ref rank > 20）：idx=46 `must` ref=678 / cand=479 / ref_prob=0.002005 / cand=0.000141、idx=47 `balance` ref=40 / cand=38 / ref_prob=0.003586 / cand=0.003279、idx=48 `consistency` ref=29 / cand=7 / ref_prob=0.064346 / cand=0.026043、idx=59 `modern` ref=23 / cand=41 / ref_prob=0.004191 / cand=0.001938
+- 安全制約：S1〜S3 実行前確認済み（S2 の 3090 空き 3.67 GiB は既存状態、新規割当 0 で本件は遵守）。S4 ldd 確認（llama/ggml 依存なし、空出力）、S5（Top-6 routing 変更なし、diff 0）、S6（fast_math 未使用）、S7（未追跡ファイルは着手前と一致、着手後の追加は ref_exact.json と v2_pure_eval_repro.json のみ）
+- initcheck：ハッシュ一致のため未実施（不整合時のみ必要）
+- マイルストーン現在値：Hybrid 48.021 / GPU-only 27.489 / 露出 CPU 22.5073 ms/tok（いずれも引用、未変更）
 
 ### 採否
-- 保留：コードは完成したが、再現性の確認には fresh build と別プロセス 2 回実行が必要。
+- T1 完了：fresh build・ctest・参照 JSON 生成・2 プロセス hash 照合・build options 照合・outside_top20 記録まで実測完了。性能・配置・律速は未実測（T2〜T9 は未着手）。
 
 ### 差分ファイル
-- `engine_v2/build_options.hpp.in`、`engine_v2/CMakeLists.txt`、`engine_v2/tests/test_decode.cu`、`scripts/eval_harness_strict.py`、`scripts/gen_eval_ref_exact.py`、`scripts/eval_v2_pure.py`、`docs/v2_log.md`、`tests/test_eval_harness_strict.py`
+- `engine_v2/build_options.hpp.in`、`engine_v2/CMakeLists.txt`（標準・アーキテクチャを cache 変数として事前設定し、auto-detect が README の意図を上書きしないように修正）、`engine_v2/tests/test_decode.cu`、`scripts/eval_harness_strict.py`（outside_top20_details に schedule 対応追加）、`scripts/gen_eval_ref_exact.py`、`scripts/eval_v2_pure.py`（REF_JSON を EVAL_REF_JSON で差し替え可能化・既定を新正本 ref_exact.json に）、`docs/v2_log.md`、`tests/test_eval_harness_strict.py`
+- 参照側 dump：`third_party/llama.cpp/tests/test-ds41-dump-logits.cpp`（新規・third_party/ は gitignore）、`third_party/llama.cpp/tests/CMakeLists.txt`（登録）
+- 生成物：`benchmarks/results/ref_exact.json`、`benchmarks/results/v2_pure_eval_repro.json`（未追跡）
 
 ### 残課題
-- 参照侧の exact NLL 生成、`compute-sanitizer --tool initcheck`、outside_top20 4 位置の実照合。
-- 既定値 ON の RMS_F4 / FA_WARP をどう扱うか（T2 と連動）。
+- 既定値 ON の RMS_F4 / FA_WARP をどう扱うか（T2 と連動。再計測は R9/R10 で禁止）。
+- initcheck：ハッシュ一致のため未実施。不一致が出る場合のみ要実施。
 
 ### 次回方針
-- 実機側で fresh build 後、`V2_BUILD_DIR` を指定して eval を 2 回実行し、ハッシュ一致を確認する。
+- T2 の A/B は環境既存値引用のみ（再計測 R9/R10 禁止）。欠けセルは未計測のまま残す。T3〜T9 は実機計測待ち。
 
 ---
 
@@ -283,10 +297,11 @@
 |---|---|
 | 判定表の全タスク ID が記入済みで証跡付き | 完了 |
 | R1〜R15 に該当する作業を行っていない | 完了 |
-| `git status --porcelain` の未追跡ファイルが着手前と一致 | 完了（差分なし） |
-| `ldd` で libllama / libggml に依存していない | 静的確認のみ（実機で要確認） |
+| `git status --porcelain` の未追跡ファイルが着手前と一致 | 完了（差分なし。着手後の追加は ref_exact.json・v2_pure_eval_repro.json のみ） |
+| `ldd` で libllama / libggml に依存していない | 完了（実機確認済み: libcudart/libstdc++ のみ、llama/ggml 依存なし） |
 | `fast_math` を使っていない | 完了（grep で未追加を確認） |
 | Top-6 ルーティング関連の diff が 0 | 完了（変更なし） |
-| S1〜S3 の実機確認 | 未実施（GPU・メモリに触れない方針のため） |
+| S1〜S3 の実機確認 | S1 実機確認済み（GPU0/1 約 48 GiB 空き・0 割当）、S2 新規割当 0 のみ本件は遵守（3090 空き 3.67 GiB は既存状態）、S3 実機確認済み（MemAvailable ≈ 111.8 GiB ≥ 16 GiB） |
 | worklog の「+11.66%」に無効注記 | 完了 |
-| 全タスクの報告が第 5 章書式で統一 | 完了 |
+| worklog の「+11.37%」併記（別条件、既定 RR 配置、fresh build 再現） | 完了（`docs/v2_log.md:1326`） |
+| 全タスクの報告が第 5 章書式で統一 | T1 は統一書式で更新済み、T2〜T9 は既存書式のまま |

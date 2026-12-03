@@ -3,10 +3,11 @@
 - 判定日：2026-12-03（Asia/Tokyo）
 - 起点コミット：`67d505a3e7499bb0208522e53cb1337542505be5`
 - 本表は隔離 worktree で作成したもの。実機検証（fresh build・モデルロード・ベンチ）は未実施。
+- 2026-12-03 の T1 の再検証（元 checkout / `feat/v2-native-engine`、HEAD `d300dad`）：T1 は実測済み（下記 T1 行）。T2〜T9 は再計測・実機計測なし。
 
 | タスクID | 内容 | 判定 | 証跡（コミット／worklog 行／計測値） | 実施範囲 |
 |---|---|---|---|---|
-| T1 | 評価ハーネス修正・再現性確認 | 部分対応 | コード：`engine_v2/build_options.hpp.in`、`engine_v2/tests/test_decode.cu`（hash と build_options）、`scripts/eval_harness_strict.py`、`scripts/eval_v2_pure.py`。既存記録：`docs/v2_log.md:1146` の +11.66% に無効注記 | コード変更済み・未実行。fresh build・2 プロセス実行・initcheck・交互計測は実機検証待ち |
+| T1 | 評価ハーネス修正・再現性確認 | **完了（T1 部分）** | fresh build（d300dad、3/3 テスト PASS）、参照側全語彙 dump + `gen_eval_ref_exact.py` で `ref_exact.json` 生成、2 プロセス eval hash 照合通過、build_options 照合 PASS、outside_top20 4 件記録。環境：initcheck 不要（ハッシュ一致） | T1 実測済み。T2〜T9 は再計測 R9/R10 禁止・未実測 |
 | T2 | RMS_F4 × FA_WARP の 2×2 A/B | 対応済みの可能性大：確認のみ | `docs/m2e_worklog.md:14-15,42-43`、`docs/v2_log.md:819-820`。F4 単独 KLD 0.04187 / PPL 2.955、WARP 単独 KLD 0.0394 / PPL 2.84。両方とも不採用の記録あり | worklog 既存値の再確認のみ。欠けているセルの計測は実機検証待ち |
 | T3 | CPU 律速判定実験 | 未着手 | 判定基準を `t3_cpu_bound_criteria.md` に固定。既存ログ：`docs/v2_log.md:1188-1192`（D2H 9.4843 ms/tok、露出 CPU 22.5073 ms/tok） | 基準固定とログ解析ロジックのみ。microbench・smaps 取得は実機検証待ち |
 | T4 | ルート記録のオフライン解析 | 部分対応 | `scripts/analyze_layer_placement.py` と単体テスト（合成データ）。入力識別子は未確定 | 解析スクリプト実装済み。実ルート記録での実行・推定値算出は実機検証待ち |

@@ -20,7 +20,9 @@ ROOT = Path(__file__).resolve().parent.parent
 MODEL = ROOT / "models/UD-IQ1_M/DeepSeek-V4.1-Flash-1017-UD-IQ1_M-00001-of-00005.gguf"
 TOKENIZE = ROOT / "third_party/llama.cpp/build/bin/llama-tokenize"
 V2_BIN = Path(os.environ.get("V2_BIN", str(ROOT / "build_v2/v2-test-decode")))
-REF_JSON = ROOT / "benchmarks/results/ref_teacher_forced_64tok_pure.json"
+# 参照側の正本は参照 dump 由来の ref_exact.json（全語彙 softmax、ts 50,50、CPU overrides）。
+# 詳細は docs/ds41_repro_cpu_opt/final_report.md を参照。old キャプチャ（server 由来）は残すが使わない。
+REF_JSON = Path(os.environ.get("EVAL_REF_JSON", str(ROOT / "benchmarks/results/ref_exact.json")))
 
 EVAL_TEXTS = [
     (
@@ -295,7 +297,7 @@ def main() -> int:
         "build_options": cand.get("build_options", {}),
         "logits_hash_algo": cand.get("logits_hash_algo"),
         "logits_hash_all": cand.get("logits_hash_all"),
-        "outside_top20_details": strict.outside_top20_details(ref_results, cand_sequences),
+        "outside_top20_details": strict.outside_top20_details(ref_results, cand_sequences, schedule),
         "avg_top10_kld": avg_kld,
         "top1_match": top1_matches / len(klds) if klds else 0.0,
         "top1_count": top1_count,

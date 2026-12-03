@@ -5,8 +5,7 @@
 - 作成日：2026-12-03（Asia/Tokyo）
 - worktree：`/home/inui/.local/share/opencode/worktree/1f9a54/ds41-repro-cpu-opt`（ブランチ `ds41-repro-cpu-opt`、起点 `67d505a`）
 - 目的：実機検証中の作業を侵害せずに完了できる範囲を明示する。
-- 実行したものは純粋 Python の単体テストのみ（22 件、すべて成功）。fresh build、
-  モデルロード、GPU アクセス、ベンチマーク、`nvidia-smi` の状態変更は行っていない。
+- 初回は純粋 Python の単体テスト（9 件の T1 テストを含む）を実行。2026-12-03 の再検証では T1 の実機検証（fresh build・ctest・参照側全語彙 dump・2 プロセス eval hash 照合）を実施。モデルロード・GPU アクセスは GPU0/GPU1 のみで行い、3090（GPU2）には割当てない。
 
 | ID | 指示書から抽出したやるべき作業 | 実機を侵害せずに実施した内容 | 種別 | 実機検証待ち（未実施） | 判定 | 証跡 |
 |---|---|---|---|---|---|---|
@@ -22,7 +21,7 @@
 | C10 | 実施順序の遵守 | 0 → T1 → T2 → T3 → T4 → T5 → T6 → T7 → T9 → T8 の順で実施 | 手順 | なし | 実施済み | 本書の構成 |
 | C11 | 第 5 章書式の報告 | 全タスクを統一書式で報告 | 文書 | なし | 実施済み | `final_report.md` |
 | C12 | 終了時チェックリスト | 項目ごとに実施／保留を明記 | 確認 | S1〜S3 の実機確認 | 一部実施 | `final_report.md` |
-| T1 | ハーネス修正・再現性確認 | build_options 埋め込み、FNV-1a logits ハッシュ、厳格バリデータ、参照 NLL 生成スクリプト、+11.66% の無効注記を実装 | **コード変更済み・未実行** | fresh build、2 プロセス実行、initcheck、outside_top20 の実照合、交互計測 | 部分対応 | `build_options.hpp.in`、`test_decode.cu`、`eval_harness_strict.py`、`eval_v2_pure.py`、`gen_eval_ref_exact.py`、テスト 9 件成功 |
+| T1 | ハーネス修正・再現性確認 | build_options 埋め込み、FNV-1a logits ハッシュ、厳格バリデータ、参照 NLL 生成スクリプト、+11.66% の無効注記を実装 | **T1 実測完了**（2026-12-03）: fresh build（d300dad、3/3 テスト PASS）、参照側全語彙 dump + `gen_eval_ref_exact.py` で `ref_exact.json`（64 位置）生成、2 プロセス eval hash 照合通過、build_options 照合、outside_top20 4 件記録、initcheck 不要（ハッシュ一致） | T2〜T9 は未着手 | 完了（T1 部分） | `build_options.hpp.in`、`test_decode.cu`、`eval_harness_strict.py`、`eval_v2_pure.py`、`gen_eval_ref_exact.py`、`test-ds41-dump-logits.cpp`、テスト 9 件成功 |
 | T2 | RMS_F4 × FA_WARP の 2×2 A/B | worklog 既存値を引用し、4 セル表と既定値の食い違いを記録 | 確認のみ | 4 セルの fresh build と再計測 | 対応済みの可能性大：確認のみ | `t2_ab_matrix.md` |
 | T3 | CPU 律速判定実験 | 判定基準を計測前に固定。ログ解析・smaps 解析・4 区分判定を実装し単体テスト | **解析スクリプト・テスト実行済み** | microbench（hot/cold）、cycles/row、smaps 実取得、GPU 区間の実測 | 未着手（基準固定のみ） | `analyze_cpu_bound.py`、`t3_cpu_bound_criteria.md`、テスト 5 件成功 |
 | T4 | ルート記録のオフライン解析 | 層別頻度・期待ヒット・和集合・入力分離チェックを実装し、手計算と照合 | **解析スクリプト・テスト実行済み** | 実ルート記録での実行と推定値の算出 | 部分対応 | `analyze_layer_placement.py`、`t4_placement_analysis.md`、テスト 4 件成功 |

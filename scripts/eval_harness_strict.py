@@ -146,21 +146,39 @@ def validate_determinism(run_a: Dict[str, Any], run_b: Dict[str, Any]) -> None:
 def outside_top20_details(
     ref_entries: Sequence[Dict[str, Any]],
     cand_sequences: Sequence[Dict[str, Any]],
+    schedule: Optional[Sequence] = None,
     limit: int = 4,
 ) -> List[Dict[str, Any]]:
-    """参照が top20 外とする位置の rank と確率を参照・候補の双方で記録する。"""
+    """参照が top20 外とする位置の rank と確率を参照・候補の双方で記録する。
+
+    参照エントリーはスケジュール順の schedule に位置ずれなく対応する。
+    schedule を渡すと (seq_index, step) で候補ステップを引く。省略した場合は
+    フラットインデックスで対応する（単体テスト用。本文では常に schedule を渡す）。
+    """
+    lookup: Dict[Tuple[int, int], Dict[str, Any]] = {}
+    for seq_index, sequence in enumerate(cand_sequences):
+        for step_index, step in enumerate(sequence.get("steps", [])):
+            lookup[(seq_index, step_index)] = step
     flat = flatten_steps(cand_sequences)
     details: List[Dict[str, Any]] = []
     for index, ref in enumerate(ref_entries):
-        if index >= len(flat):
-            break
         rank = ref.get("target_rank")
         outside = rank is not None and int(rank) > 20
         if rank is None:
             outside = ref.get("target_token") not in ref.get("top_probs", {})
         if not outside:
             continue
-        step = flat[index][2]
+        if schedule is not None:
+            if index >= len(schedule):
+                break
+            seq_index, step_index = schedule[index][1], schedule[index][2]
+            step = lookup.get((seq_index, step_index))
+        else:
+            if index >= len(flat):
+                break
+            step = flat[index][2]
+        if step is None:
+            raise HarnessError(f"outside_top20 position {index}: candidate step not found")
         cand_rank = step.get("target_rank")
         cand_nll = step.get("target_nll")
         if cand_rank is None or cand_nll is None:

@@ -1143,7 +1143,7 @@ Hybrid nt=1、`V2_Q8K_EXPERTS=1`）。
 | ref_ppl（参照） | 2.7641474591594624 |
 | cand_ppl（近似 CE-PPL） | 2.9826583101087816（+7.91%） |
 | exact_mean_nll | 1.126998753569986 |
-| exact_ppl | 3.0863796002000092（+11.66%）— **無効（ハーネス不備により比較不能）**。参照侧に厳密 `target_nll` / `target_rank` が無く、欠落値を 0.0 で補完した比較のため、以後の比較基準に使用しない（T1-9） |
+| exact_ppl | 3.0863796002000092（+11.66%）— **無効（ハーネス不備により比較不能）**。参照側に厳密 `target_nll` / `target_rank` が無く、欠落値を 0.0 で補完した比較のため、以後の比較基準に使用しない（T1-9） |
 | target_rank_mean | 13.484375 |
 | outside_top20 | 4 トークン |
 | n_evaluated | 64 / sequences 3 |
@@ -1361,3 +1361,12 @@ outside_top20（summary、seq=2）:
   ビット一致は正直に報告しない。
 - tracker-safety: `benchmarks/results/v2_pure_eval.json`（tracked）は上書きせず、
   `v2_pure_eval_m2f4_final.json`（EVAL_TAG）に記録。
+
+### 9.10 T1 の fresh build 検証（2026-12-03 再検証）
+- HEAD `d300dad`（`d300dadaed2e65056f8ae1c5f2d62a1660feec66`）。`rm -rf build_v2 && cmake -S engine_v2 -B build_v2 -DCMAKE_BUILD_TYPE=Release && cmake --build build_v2 -j 4`。既定 ON/ON 構成（RMS_F4=ON / FA_WARP=ON / fmad=ON / arch 86 / C++17 / CUDA17）。ctest 3/3 PASS（loader-smoke / unit / verify-nt4、64.4 s）。
+- 参照側全語彙 dump（llama.cpp `test-ds41-dump-logits.cpp` 新規追加）: GPU0/GPU1 のみ（`CUDA_VISIBLE_DEVICES=0,1`、ts 50,50、n_gpu_layers=25、embedding + blk31-39 experts は CPU overrides）、TP=1 逐次 decode で 64 位置出力。DSV4 の 40 層を 2×A6000 に載せられないため GPU は 25 層に切り、残り 16 層は CPU。3090 は一切触らない（S2）。
+- 参照 JSON 生成: `python3 scripts/gen_eval_ref_exact.py --ref benchmarks/results/ref_teacher_forced_64tok_pure.json --ref-eval-seq /tmp/ref_eval_seq.json --vocab /tmp/ref_vocab.json --out benchmarks/results/ref_exact.json`（64 位置・全エントリ top_probs 20 件）。
+- 評価 (`EVAL_TAG=_repro`): passed=True / avg_top10_kld=0.0274444 / CE-PPL=2.928722（+5.95%）/ exact_ppl=3.078326（+11.37%）/ Top-1 63/64 / outside_top20 3 件（candidate 側）/ 2 プロセス logits ハッシュ一致（`cbd739ae54c3036e`）/ build_options 照合 PASS。
+- 既存 m2f4_final（v2_log 9.6）と candidat/厳密値が完全同一（exact_ppl、CE-PPL、Top-1、outside_top20、target_rank_mean 一致）。avg_top10_kld のみ変動（0.039783 → 0.0274444）: 候補は同一バイナリ・同一入力で決定的、参照側の top_probs が旧 server capture（10 件の text キー）から新 dump（20 件）へ置換されたため。
+- ref_exact.json の target_prob / ref_ppl / chosen は従来 capture（server・旧配置）由来のまま。新 dump の exact 側のみが新規由来（reference exact ppl 3.13813、mean NLL 1.143626）。厳密側のみも併記し、比較基準は v2_log 9.6 の旧式値ではなく新式値とする。
+- 安全制約: S1〜S3 実機確認済み、S4（ldd: llama/ggml 依存なし）/ S5（diff 0）/ S6（fast_math 未使用）/ S7（未追跡ファイルは着手前と一致、追加は ref_exact.json と v2_pure_eval_repro.json のみ）。initcheck はハッシュ一致のため未実施（不一致時のみ要）。

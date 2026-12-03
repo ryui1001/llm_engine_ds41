@@ -1,4 +1,11 @@
 cmake_minimum_required(VERSION 3.24)
+
+# project() の auto-detect で標準・アーキテクチャが上書きされないよう、
+# キャッシュ変数として事前に設定する。現在の GPU（A6000 2枚 + 3090）は全て SM 8.6。
+set(CMAKE_CXX_STANDARD 17 CACHE STRING "C++ standard")
+set(CMAKE_CUDA_STANDARD 17 CACHE STRING "CUDA C++ standard")
+set(CMAKE_CUDA_ARCHITECTURES 86 CACHE STRING "CUDA architectures")
+
 project(ds41_engine_v2 LANGUAGES CXX CUDA)
 
 # ビルド種別が未指定なら Release を既定にする。Release では CUDA に -O3 が付くが、
@@ -7,11 +14,8 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type (Debug/Release/RelWithDebInfo)" FORCE)
 endif()
 
-set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CUDA_STANDARD 17)
 set(CMAKE_CUDA_STANDARD_REQUIRED ON)
-set(CMAKE_CUDA_ARCHITECTURES 86)
 
 find_package(CUDAToolkit REQUIRED)
 find_package(Threads REQUIRED)
