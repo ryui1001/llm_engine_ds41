@@ -175,6 +175,7 @@ def main() -> int:
     target_ranks = []
     outside_top20 = 0
     top1_matches = 0
+    records = []
     for (index, seq_index, step, target, domain), ref_entry in zip(schedule, ref_results):
         step_entry = cand_sequences[seq_index]["steps"][step]
         step_target = step_entry.get("target")
@@ -208,7 +209,27 @@ def main() -> int:
         if top1_text == ref_entry.get("chosen", ""):
             top1_matches += 1
         ref_top = {str(k): float(v) for k, v in ref_entry.get("top_probs", {}).items()}
-        klds.append(calculate_kld(ref_top, cand_top))
+        kld = calculate_kld(ref_top, cand_top)
+        klds.append(kld)
+        target_logprob = float(step_entry.get("target_logprob", 0.0))
+        records.append({
+            "index": index,
+            "seq_index": seq_index,
+            "step": step,
+            "domain": domain,
+            "target": int(target),
+            "target_text": vocab[int(target)] if int(target) < len(vocab) else "",
+            "target_nll": exact_nll,
+            "target_rank": target_rank,
+            "target_prob_v2": math.exp(target_logprob) if target_logprob != 0.0 else None,
+            "tail_prob_v2": target_prob,
+            "top20_rank_v2": next((i for i, (tid, _) in enumerate(probs20) if tid == target), None),
+            "kld": kld,
+            "ref_target_prob": float(ref_entry.get("target_prob", 0.0)),
+            "ref_target_token": ref_entry.get("target_token", ""),
+            "ref_chosen": ref_entry.get("chosen", ""),
+            "top1_text": top1_text,
+        })
 
     avg_kld = sum(klds) / len(klds) if klds else 0.0
     cand_ppl = math.exp(-sum(logprobs) / len(logprobs)) if logprobs else 0.0
@@ -220,6 +241,30 @@ def main() -> int:
     top1_count = round((top1_matches / len(klds) if klds else 0.0) * 64)
     # V2-M2f 品質ガード: V1 水準（KLD 0.0417〜0.064 / CE-PPL ≤ 2.95 / Top-1 60/64）と同等以上
     passed = avg_kld <= 0.045 and cand_ppl <= 2.95 and top1_count >= 60
+
+    if os.environ.get("EVAL_DUMP_BREAKDOWN") == "1":
+        def fmt(rec):
+            v2p = rec["target_prob_v2"]
+            v2s = f"{v2p:.6f}" if v2p is not None else "n/a"
+            rank = rec["target_rank"]
+            rnk = f"{rank}" if rank > 0 else "n/a"
+            pos_in_seq = rec["step"] + 1
+            return (f"idx={rec['index']} seq={rec['seq_index']} ({rec['domain']}) pos={pos_in_seq} "
+                    f"target={rec['target']}({rec['target_text']!r}) "
+                    f"V2:rank={rnk} prob={v2s} nll={rec['target_nll']:.4f} kld={rec['kld']:.4f} "
+                    f"ref_prob={rec['ref_target_prob']:.6f} ref_token={rec['ref_target_token']!r}")
+        outside = [r for r in records if r["top20_rank_v2"] is None]
+        top_nll = sorted(records, key=lambda r: -r["target_nll"])[:10]
+        top_kld = sorted(records, key=lambda r: -r["kld"])[:10]
+        print("=== outside_top20 (V2 does not rank target in top20) ===", file=sys.stderr)
+        for rec in outside:
+            print(fmt(rec), file=sys.stderr)
+        print("=== top 10 by target_nll ===", file=sys.stderr)
+        for rec in top_nll:
+            print(fmt(rec), file=sys.stderr)
+        print("=== top 10 by KLD ===", file=sys.stderr)
+        for rec in top_kld:
+            print(fmt(rec), file=sys.stderr)
 
     result = {
         "passed": passed,
@@ -237,6 +282,7 @@ def main() -> int:
         "n_evaluated": len(klds),
         "sequences": len(sequences),
         "per_step_kld": klds,
+        "records": records,
     }
     print(json.dumps(result, indent=2))
     (ROOT / f"benchmarks/results/v2_pure_eval{suffix}.json").write_text(json.dumps(result, indent=2))

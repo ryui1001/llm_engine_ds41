@@ -19,6 +19,7 @@
 #include <fstream>
 #include <iomanip>
 #include <stdexcept>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -1979,6 +1980,36 @@ void test_verify_ref_entry() {
     std::puts("v2-test-decode 40-layer finite PASS");
 }
 
+void test_dump_logits_entry(const char * out_path) {
+    ds41::GgufLoader loader;
+    require(loader.open(decode_model_paths("models/UD-IQ1_M")), "dump-logits model open failed");
+    ds41::LoadOptions load_options;
+    load_options.placement_json = "models/UD-IQ1_M/ds41_expert_placement.json";
+    ds41::ModelWeights weights;
+    require(weights.load(loader, load_options), "dump-logits weight load failed: " + weights.error());
+    ds41::DecodeOptions options;
+    options.use_graph = false;
+    options.enable_cpu_moe = true;
+    options.max_seq_len = 204800;
+    ds41::DecodeEngine engine;
+    require(engine.initialize(loader, weights, options), "dump-logits engine init failed: " + engine.error());
+    const std::vector<uint32_t> tokens = {24414, 31759, 3977, 2231};
+    require(engine.reset_sequence(), "dump-logits reset failed");
+    std::vector<float> all;
+    for (uint32_t p = 0; p < tokens.size(); ++p) {
+        ds41::DecodeResult result;
+        require(engine.forward({tokens[p]}, p, result),
+                "dump-logits decode failed at pos " + std::to_string(p) + ": " + engine.error());
+        require(result.logits.size() == 129280, "dump-logits shape mismatch at pos " + std::to_string(p));
+        all.insert(all.end(), result.logits.begin(), result.logits.end());
+    }
+    std::ofstream out(out_path, std::ios::binary);
+    require(out.is_open(), "dump-logits output open failed: " + std::string(out_path));
+    out.write(reinterpret_cast<const char *>(all.data()),
+              static_cast<std::streamsize>(all.size() * sizeof(float)));
+    std::fprintf(stderr, "[dump-logits] wrote %zu logits to %s\n", all.size(), out_path);
+}
+
 void test_verify_seq_entry() {
     const char * directory = std::getenv("V2_SEQ_DIR");
     require(directory != nullptr, "V2_SEQ_DIR is not set");
@@ -2296,13 +2327,36 @@ void test_bench_entry(bool profile) {
             options.profile = profile;
             ds41::DecodeEngine engine;
             require(engine.initialize(loader, weights, options), "bench engine init failed: " + engine.error());
-            const std::vector<uint32_t> tokens = nt == 1
-                ? std::vector<uint32_t>{19923}
-                : std::vector<uint32_t>{24414, 31759, 3977, 2231};
+            // V2_BENCH_TOKENS="id1,id2,..." で未見プロンプトを指定できる（nt=1 用）。
+            // 未設定の場合は標準プロンプトを使う。
+            std::vector<uint32_t> tokens;
+            const char * env_tokens = std::getenv("V2_BENCH_TOKENS");
+            if (env_tokens != nullptr && nt == 1) {
+                std::istringstream entry(env_tokens);
+                std::string part;
+                while (std::getline(entry, part, ',')) {
+                    const std::string trimmed = [&]() {
+                        size_t begin = part.find_first_not_of(" \t");
+                        if (begin == std::string::npos) return std::string();
+                        size_t end = part.find_last_not_of(" \t");
+                        return part.substr(begin, end - begin + 1);
+                    }();
+                    if (trimmed.empty()) continue;
+                    tokens.push_back(static_cast<uint32_t>(std::stoul(trimmed)));
+                }
+                if (tokens.empty()) {
+                    tokens = std::vector<uint32_t>{19923};
+                }
+            } else {
+                tokens = nt == 1
+                    ? std::vector<uint32_t>{19923}
+                    : std::vector<uint32_t>{24414, 31759, 3977, 2231};
+            }
             const int iterations = nt == 1 ? 10 : 5;
+            const size_t tokens_per_iteration = nt == 1 ? tokens.size() : nt;
             for (int i = 0; i < 2; ++i) {
                 require(engine.reset_sequence(), "bench reset failed");
-                for (uint32_t p = 0; p < nt; ++p) {
+                for (size_t p = 0; p < tokens_per_iteration; ++p) {
                     ds41::DecodeResult ignored;
                     require(engine.forward({tokens[p]}, p, ignored), "bench warmup failed: " + engine.error());
                 }
@@ -2310,14 +2364,14 @@ void test_bench_entry(bool profile) {
             const auto begin = std::chrono::steady_clock::now();
             for (int i = 0; i < iterations; ++i) {
                 require(engine.reset_sequence(), "bench reset failed");
-                for (uint32_t p = 0; p < nt; ++p) {
+                for (size_t p = 0; p < tokens_per_iteration; ++p) {
                     ds41::DecodeResult ignored;
                     require(engine.forward({tokens[p]}, p, ignored), "bench decode failed: " + engine.error());
                 }
             }
             const auto end = std::chrono::steady_clock::now();
             const double seconds = std::chrono::duration<double>(end - begin).count();
-            const double ms_per_token = seconds * 1000.0 / (iterations * nt);
+            const double ms_per_token = seconds * 1000.0 / (iterations * tokens_per_iteration);
             std::printf("[bench] mode=%s nt=%u iters=%d ms/tok=%.3f tok/s=%.2f\n",
                         cpu_moe ? "hybrid" : "gpu-only", nt, iterations,
                         ms_per_token, 1000.0 / ms_per_token);
@@ -2453,6 +2507,10 @@ int main(int argc, char ** argv) {
         }
         if (argc == 2 && std::string(argv[1]) == "--verify-ref") {
             test_verify_ref_entry();
+            return 0;
+        }
+        if (argc == 3 && std::string(argv[1]) == "--dump-logits") {
+            test_dump_logits_entry(argv[2]);
             return 0;
         }
         if (argc == 2 && std::string(argv[1]) == "--verify-graph") {

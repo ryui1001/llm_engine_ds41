@@ -48,6 +48,13 @@ struct LoadOptions {
     size_t safety_bytes = 1536ULL * 1024 * 1024;
     uint64_t ram_guard_bytes = 16ULL * 1024 * 1024 * 1024;
     std::string placement_json;
+    // ホット優先配置（routing ログから頻度降順順序を生成）。
+    // 既定では logs/routing_train_mixed.json を使用。無効化するには
+    // hot_placement_enabled = false（または環境変数 V2_HOT_PLACEMENT=0）。
+    // パス切替は hot_placement_json（または V2_HOT_PLACEMENT_PATH）。
+    std::string hot_placement_json;
+    bool hot_round_robin = true;  // GPU0/GPU1 へ交互配分（V2_HOT_ROUND_ROBIN=0 で無効）
+    bool hot_placement_enabled = true;
     bool apply_huge_pages = true;
 };
 

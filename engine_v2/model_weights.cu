@@ -334,15 +334,73 @@ bool ModelWeights::load(const GgufLoader & loader, const LoadOptions & options) 
     if (!check_ram_guard(options.ram_guard_bytes, available)) {
         return fail("MemAvailable is below the V2 RAM guard");
     }
-    if (options.placement_json.empty()) {
-        return fail("placement JSON path is empty");
+    // ホット優先配置: 既定で logs/routing_train_mixed.json を使用して、頻度降順で
+    // GPU0/GPU1 へラウンドロビン配分する。無効化は hot_placement_enabled=false または
+    // 環境変数 V2_HOT_PLACEMENT=0/off/false/no/disabled（その場合は legacy ID 昇順配分）。
+    // パス切替は hot_placement_json / V2_HOT_PLACEMENT_PATH。ラウンドロビン無効は
+    // V2_HOT_ROUND_ROBIN=0/off/false/no/disabled（その場合は legacy 降順配分）。
+    const char * env_toggle = std::getenv("V2_HOT_PLACEMENT");
+    bool hot_enabled = options.hot_placement_enabled;
+    if (env_toggle != nullptr) {
+        const std::string t(env_toggle);
+        hot_enabled = !(t == "0" || t == "off" || t == "false" || t == "no" || t == "disabled");
     }
+    const char * env_path = std::getenv("V2_HOT_PLACEMENT_PATH");
+    std::string hot_path = options.hot_placement_json;
+    if (env_path != nullptr && *env_path != '\0') {
+        hot_path = env_path;
+    }
+    const char * env_rr = std::getenv("V2_HOT_ROUND_ROBIN");
+    bool round_robin = options.hot_round_robin;
+    if (env_rr != nullptr) {
+        const std::string t(env_rr);
+        round_robin = !(t == "0" || t == "off" || t == "false" || t == "no" || t == "disabled");
+    }
+    const bool hot_path_explicit = !hot_path.empty();
+    if (hot_path.empty() && hot_enabled) {
+        hot_path = "logs/routing_train_mixed.json";
+    }
+    const auto file_exists = [](const std::string & path) {
+        std::ifstream stream(path, std::ios::binary);
+        return stream.good();
+    };
 
     PlacementPlan placement;
-    try {
-        placement = load_placement_json(options.placement_json);
-    } catch (const std::exception & e) {
-        return fail(e.what());
+    bool hot_plan_loaded = false;
+    if (hot_enabled && !hot_path.empty() && file_exists(hot_path)) {
+        try {
+            placement = load_hot_routing_json(hot_path);
+            hot_plan_loaded = true;
+        } catch (const std::exception & routing_error) {
+            // ラウティング統計（各レイヤ 384 個の頻度カウント）ではなく静的スナップショット
+            // （各レイヤの順位済み ID 列）の場合は従来の配置ローダーで読む。
+            try {
+                placement = load_placement_json(hot_path);
+                hot_plan_loaded = true;
+            } catch (const std::exception & legacy_error) {
+                return fail(std::string("hot placement JSON (") + hot_path + "): routing counts parse failed: " +
+                            routing_error.what() + "; placement snapshot parse failed: " + legacy_error.what());
+            }
+        }
+    } else if (hot_enabled && hot_path_explicit) {
+        return fail(std::string("hot placement JSON path missing: ") + hot_path);
+    }
+    if (!hot_plan_loaded) {
+        if (hot_enabled) {
+            // 既定ルーティングログが無い場合は従来の静的 snapshot にフォールバックする。
+            if (options.placement_json.empty()) {
+                return fail("placement JSON path is empty");
+            }
+            try {
+                placement = load_placement_json(options.placement_json);
+            } catch (const std::exception & e) {
+                return fail(e.what());
+            }
+        } else {
+            // legacy ID 昇順配置（ホット順序なし: GPU0=ID 昇順 0..N-1）。
+            PlacementPlan legacy;
+            placement = legacy;
+        }
     }
 
     for (uint32_t rank = 0; rank < 2; ++rank) {
@@ -741,7 +799,11 @@ bool ModelWeights::load(const GgufLoader & loader, const LoadOptions & options) 
     const auto capacity = compute_capacities(capacity_input);
     stats_.resident_counts = capacity.counts;
     try {
+        if (hot_plan_loaded && round_robin) {
+        assign_placement_round_robin(placement, stats_.resident_counts[0], stats_.resident_counts[1]);
+    } else {
         assign_placement(placement, stats_.resident_counts[0], stats_.resident_counts[1]);
+    }
     } catch (const std::exception & e) {
         return fail(e.what());
     }

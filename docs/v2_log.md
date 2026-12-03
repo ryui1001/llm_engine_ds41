@@ -1224,3 +1224,140 @@ Hybrid nt=1、`V2_Q8K_EXPERTS=1`）。
   （24 ピン留め/48/40 追補は後 control に勝てなかった）。
 - 品質ガード（KLD ≤ 0.045 / CE-PPL ≤ 2.95 / Top-1 ≥ 60）も未達のため、採用構成の合格宣言はしない。
   単体の Hybrid nt=1 約 47.8 ms/tok と厳密評価の件数一致（passed=False）が最終状態。
+
+## 9. 2026-12-03 V2-M2f-4（ホットエキスパート優先 GPU 配置 + 品質・ドリフト切り分け）
+
+目的: M2f-3 の CPU MoE 露出遅延（22.51 ms/tok）を削減するため、層ごとのエキスパート
+頻度（`logs/routing_train_mixed.json` 40 層 × 384 頻度カウント、総 2,721,360）降順で
+GPU0/GPU1 に交互（ラウンドロビン）配分するホット配置を既定化した。併行して HEAD の
+品質（`exact_ppl` / `outside_top20`）を再計測し、M2d→HEAD の品質ドリフトを切り分け、
+SWA 幅仕様を三者一致確認した。
+
+### 9.1 実装
+- `engine_v2/placement.cpp/hpp`: `load_hot_routing_json()`（routing counts パーサ、
+  頻度降順・同票は ID 昇順）と `assign_placement_round_robin()`（順位 0,2,4,…→GPU0
+ （上限 118）、順位 1,3,5,…→GPU1（上限 127）、上限到達で残り枠へ配分、双方満杯は CPU）。
+- `engine_v2/model_weights.cu/hpp`: 既定 = logs/routing_train_mixed.json（存在すれば）
+  → 頻度降順 → ラウンドロビン（既定 ON）。無効化は `V2_HOT_PLACEMENT=0/off/false/no/disabled`
+  （→ legacy ID 昇順 ID-ascending）。パス切替 `V2_HOT_PLACEMENT_PATH`（存在しない明示パスは
+  fail）。ラウンドロビン無効は `V2_HOT_ROUND_ROBIN=0/off/false/no/disabled`
+  （→ 同領域の頻度降順直接配分）。snapshot フォールバック（routing log 欠如時）は legacy
+  snapshot へ退避。
+- `tests/test_decode.cu`: `--bench` に `V2_BENCH_TOKENS`（nt=1 のみ、未見プロンプト用）。
+- `scripts/eval_v2_pure.py`: records を JSON 出力に追加（従来は stderr のみ）、
+  `EVAL_DUMP_BREAKDOWN=1` で outside_top20/top10 NLL/KLD を stderr 出力。
+
+### 9.2 Step 1: ホット配置計測（交互 control→candidate→control、8 サンプル中央値）
+- 条件: `numactl --interleave=all`、`V2_Q8K_EXPERTS=1`、Hybrid nt=1/4・GPU-only nt=1/4、
+  unseen nt=1（16 トークン `{671,3980,294,17117,12122,538,270,14661,27728,8126,294,270,66766,6683,1407,270}`、
+  `V2_BENCH_TOKENS`）。各 arm 8 サンプル。
+
+| 条件 | control（ID 昇順） | candidate（RR） | control2（ID 昇順） | 判定 |
+| --- | --- | --- | --- | --- |
+| Hybrid nt=1 | 57.954 ms/tok / exp 37.20 / 106.0 experts/tok | 50.648 ms/tok / exp 25.48 / 77.0 | 56.511 ms/tok / exp 35.51 / 106.0 | **WIN**（両 control に勝）: ms/tok −12.6%/−10.6%、experts/tok −27.4% |
+| Hybrid nt=4 | 56.276 ms/tok / exp 31.79 / 110.25 experts/tok | 49.677 ms/tok / exp 29.16 / 83.75 | 56.077 ms/tok / exp 40.04 / 110.25 | **WIN**: ms/tok −11.7%/−11.4%、experts/tok −24.0% |
+| GPU-only nt=1 | 30.089 ms/tok | 31.072 ms/tok | 30.011 ms/tok | **LOSE**（+3.2%、ノイズ外の逆転） |
+| GPU-only nt=4 | 28.937 ms/tok | 29.401 ms/tok | 28.922 ms/tok | **LOSE**（+1.6%） |
+| Unseen Hybrid nt=1 | 57.046 ms/tok / exp 30.36 / 115.56 experts/tok / wall 34.91 | 54.975 ms/tok / exp 30.35 / 106.94 / 34.95 | 56.923 ms/tok / exp 29.99 / 115.56 / 34.54 | **WIN**: ms/tok −3.7%/−3.4%、experts/tok −7.4% |
+
+- ビット一致: 配置間で出力は**一致しません**（dump-logits hybrid nt=1 {24414,31759,3977,2231}
+  計測: control_id vs control_snap max_abs=8.20/mean=1.19、cand_rr vs control_id 9.10/1.32、
+  cand_rr vs control_snap 9.60/1.22）。同配置 deterministic（--verify-nt4 max_abs=0）。
+  配置を変えると出力が変わるため、配置間 max_abs=0 の検証は成立しない。
+  正直な結論: 採用は Hybrid 経路（既定）。GPU-only 経路は回帰（+3.2%/+1.6%）で不採用の
+  誠意ログを残す。
+
+### 9.3 Step 2a: HEAD 品質計測（legacy snapshot 配置、EVAL_DUMP_BREAKDOWN=1）
+- 配置: `V2_HOT_PLACEMENT_PATH=models/UD-IQ1_M/ds41_expert_placement.json` +
+  `V2_HOT_ROUND_ROBIN=0`（a2611ad 〜 67d505a の比較正規化用）。
+- 結果（`EVAL_TAG=_m2f4_check`、`v2_pure_eval_m2f4_check.json`）: passed=False、
+  avg KLD=0.045845、Top-1 61/64（0.953125）、CE-PPL=2.96979（+7.44%）、
+  exact_mean_nll=1.139872、exact_ppl=3.12637（+13.10%）、target_rank_mean=16.031、
+  outside_top20=3（summary 領域）。
+- outside_top20（summary、seq=2）:
+  - idx=46 pos=3 `must`: V2 rank=810 prob=0.000133 nll=8.9255 kld=0.3671（ref 0.002005）
+  - idx=47 pos=4 `balance`: V2 rank=57 prob=0.002018 nll=6.2059 kld=0.4028（ref 0.003586）
+  - idx=59 pos=16 `modern`: V2 rank=37 prob=0.003223 nll=5.7374 kld=0.0872（ref 0.004191）
+- top10 by target_nll: idx46(8.93), 47(6.21), 59(5.74), 0(5.71), 36(5.25), 48(3.97),
+  56(3.31), 57(3.16), 60(3.11), 61(2.66)
+- top10 by KLD: 48(0.5062), 47(0.4028), 46(0.3671), 1(0.2925), 0(0.1310), 61(0.1102),
+  7(0.1007), 59(0.0872), 23(0.0854), 53(0.0826)
+
+### 9.4 Step 2b: M2d→HEAD ドリフト切り分け
+同一環境・同一参照 JSON（sha256 `01ec1759…`、`EVAL_ADD_BOS` 無し）・同一 V2_* 環境で
+legacy snapshot 配置を固定し、git bisect した。
+
+| commit | KLD | CE-PPL | exact_ppl | top1 | outside_top20 | 注記 |
+| --- | --- | --- | --- | --- | --- | --- |
+| a2611ad（M2d） | 0.035475 | 2.85299 | n/a | 61/64 | n/a | 記録 M2d 0.02974 は再現しない（環境差） |
+| 1a3da13（M2e） | 0.035475 | 2.85299 | n/a | 61/64 | n/a | a2611ad と**完全同一** → M2e は品質中立 |
+| a4039dc（M2f-2 性能作） | 0.045845 | 2.96979 | n/a | 61/64 | n/a | FA 正規化並列 + warp GEMV 16warp + Q5_K 8B |
+| 6749258（ID-001/002/003） | 0.045845 | 2.96979 | n/a | 61/64 | n/a | a4039dc と**完全同一**（per-step max abs 0.0） |
+| 67d505a（HEAD） | 0.045845 | 2.96979 | 3.1264 | 61/64 | 3 | perf 変更で確定、ID-fix/ドキュメント群は中立 |
+
+- M2d 記録（KLD 0.02974 / CE-PPL 2.77866 / 61/64）は現在環境では再現しないことを
+  許容（環境差、`docs/v2_log.md` 冒頭の「env 由来」の注釈どおり）。fresh build では
+  a2611ad 〜 1a3da13 が環境板状態（KLD 0.03547）に安定して並び、M2f-2 の性能作 a4039dc で初めて 0.04585 に昇る（実コード由来のドリフト）。
+- ドリフト分: 環境由来（0.02974 → 0.03547、M2e 記録 0.035576 と一致）＋コード由来
+  （0.03547 → 0.04585、a4039dc 由来）。
+- per-step KLD 差分（a2611ad vs recorded M2d）: mean +0.0057、max +0.123 (step 48, summary)。
+- a4039dc 時点 docs は「eval KLD 0.0435（pass）維持」との note だが、記録主観（ID 昇順
+  配置・別環境）であり、本計測（ID 昇順 legacy）の同コード 0.04585 が正本。
+- トークン列・BOS・参照 JSON ハッシュ・`V2_*` 環境変数はいずれも同一。per_step_kld を
+  直接突合して切り分け確定。
+
+### 9.5 SWA 幅仕様照合（単一原則）
+- GGUF `deepseek41.attention.sliding_window = 128`（gguf-py reader で実値確認）。
+- llama.cpp `third_party/llama.cpp/src/llama-hparams.h`: `is_masked_swa(STANDARD)` で
+  `p1 - p0 >= n_swa`（=128）→ masked。`==`/`>` の意味対応: valid = `position - key_position < 128`。
+- llama.cpp `deepseek4.cpp`: `n_swa = LLM_KV_ATTENTION_SLIDING_WINDOW`（=128）、
+  `swa_type = LLAMA_SWA_TYPE_STANDARD`、`set_swa_pattern(0)`（全層 SWA）。
+- engine（`gather_raw_k_kernel` / SWA マスク）: `valid = (position - key_position) < 128`。
+- raw cache cells = 256（`kRawCells`、`position & 255`）、window 128（≤ cells）。
+- 三者一致（GGUF 128 / llama.cpp STANDARD マスク / engine `<128`）を記録。
+
+### 9.6 最終品質評価（既定ラウンドロビン配置、`EVAL_TAG=_m2f4_final`）
+| 指標 | 値 | ガード | 判定 |
+| --- | ---: | ---: | --- |
+| passed | True | KLD ≤ 0.045 かつ CE-PPL ≤ 2.95 かつ Top-1 ≥ 60 | **PASS** |
+| avg_top10_kld | 0.039783 | ≤ 0.045 | クリア |
+| CE-PPL | 2.928722（+5.95%） | ≤ 2.95 | クリア |
+| exact_mean_nll | 1.124386 | — | — |
+| exact_ppl | 3.078326（+11.37%） | — | — |
+| Top-1 | 63/64（0.984375） | ≥ 60 | クリア |
+| target_rank_mean | 10.5625 | — | — |
+| outside_top20 | 3（summary、seq=2） | — | — |
+
+outside_top20（summary、seq=2）:
+- idx=46 pos=3 `must`: V2 rank=479 prob=0.000141 nll=8.87 kld=0.6357（ref 0.002005）
+- idx=47 pos=4 `balance`: V2 rank=38 prob=0.003279 nll=5.72 kld=0.2175（ref 0.003586）
+- idx=59 pos=16 `modern`: V2 rank=41 prob=0.001938 nll=6.25 kld=0.1392（ref 0.004191）
+
+### 9.7 検証スイート（最終 HEAD、既定ラウンドロビン配置）
+- `ctest`: 3/3 PASS（loader-smoke / unit / verify-nt4）
+- `--unit`: PASS（Q8_K quantizer parity 含む）
+- `--verify-nt4`: gpu-only / hybrid elements=517120, mismatches=0, max_abs=0
+- `--verify-nt4-strict`: logits 517120 elements mismatches=0 max_abs=0 + 選択 KV ID
+  152/152（38 layers × 4 positions）
+- `--verify-graph`: 12 ステップ max_abs=0
+- `readelf -d`: NEEDED = libcudart.so.13 / libstdc++.so.6 / libm.so.6 / libgcc_s.so.1 / libc.so.6
+  （libllama / libggml 非依存）
+
+### 9.8 環境（計測前後）
+- GPU0 60℃ / 403 MiB（Free 48140）、GPU1 52℃ / 18 MiB（Free 48524）、GPU2
+  （RTX 3090, maya-ik2）65℃ / 20513 MiB（新規割当 0）
+- MemAvailable 111 GiB（ガード 16 GiB 維持）
+- アイドル時 CPU 実質 0%維持（割当変更なし）
+
+### 9.9 判定（正直な記載）
+- **Step 1（ホット配置）採用**: Hybrid 経路（既定）で ms/tok −10.6%〜−12.6%、
+  experts/tok −24%〜−27%、unseen 経路 −3.4%〜−3.7%。GPU-only 経路は回帰
+  （+3.2%/+1.6%）で不採用の誠意ログを残す。品質ガードをクリア（KLD 0.03978 /
+  CE-PPL 2.92872 / Top-1 63/64）。
+- **Step 2（品質・ドリフト・SWA）採用**: ドリフト切り分けで a4039dc（FA 並列 + warp GEMV
+  16warp + Q5_K 8B）が真の性能由来ドリフト源と確定（その後の ID-fix / ドキュメント作は
+  中立）。HEAD 品質（legacy 配置）passed=False、既定 RR 配置は passed=True。
+- 配置間 max_abs=0 は成立しない（配置を変えると出力が変わる）ので、横配置の
+  ビット一致は正直に報告しない。
+- tracker-safety: `benchmarks/results/v2_pure_eval.json`（tracked）は上書きせず、
+  `v2_pure_eval_m2f4_final.json`（EVAL_TAG）に記録。
