@@ -1405,3 +1405,39 @@ outside_top20（summary、seq=2）:
 
 - 環境確認（2026-12-03 計測後）: GPU0 58℃ / 403 MiB（Free 48140）、GPU1 48℃ / 18 MiB（Free 48524）、GPU2（maya-ik2）50℃ / 20545 MiB（新規割当 0）。MemAvailable 117,374,704 kB（≥16 GiB）。
 - 次の段: 経路 A/B 不実装（CPU 律速）。T7 Dense MMVQ 移植は fresh build + ctest + unittest + 参照ハーネスで採否する具体的な着手案として整理（実装は保留）。
+
+## 10. 2026-12-03 T6 経路 B-1（匿名 hugepage 移設）— 不採用
+
+- 実装: `engine_v2/model_weights.cu` / `.hpp` に `V2_CPU_HUGEPAGE=1`（既定 OFF）で CPU エキスパートを層ごと匿名領域（`mmap(MAP_ANONYMOUS|MAP_PRIVATE)` + `madvise(MADV_HUGEPAGE)` + `memcpy`）へ移設し、ポインタ差し替え・元領域に `POSIX_MADV_DONTNEED` する経路を追加。移設中 MemAvailable < 20 GiB で即中止・munmap・失敗返し。実機計測中断と同時に revert 済み（既定 OFF に回復、コミットなし）。
+- 計測（B-1 候補は hugepage 閾値不達のため採否判定できないが、再現性のある最小限測定を記録）:
+  - 未修正（4 KB 境界）: `V2_CPU_HUGEPAGE=1` + `numactl --interleave=all` の `--verify-nt4` 起動。GPU コピー完了（~29 s）後の移設は AnonHugePages が ~0.95 GiB → ~3.9 GiB（+~0.9 GiB / 120 s 程度）と緩慢成長。プロセスは `D` 状態（wchan `vm_mmap_pgoff`）に遷移し、MemAvailable は 113,270,360 → 100,398,660 kB へ低下。
+  - アライメント修正後（領域を 2 MiB 境界に揃え、領域サイズを 2 MiB 倍数に合わせた 1 回修正）: `V2_CPU_HUGEPAGE=1`（numactl 無し）`--verify-nt4`。GPU コピー完了後、移設中は AnonHugePages ~0.87 GiB（2.5 min 時点）で停滞、プロセスは `D` 状態（wchan `folio_wait_bit_common`）に遷移し、MemAvailable は 112,783,424 → 110,535,652 kB へ低下。
+- 系統的制約: `/proc/sys/vm/nr_hugepages = 0`（予約 hugepage プールなし）、`HugePages_Total = 0`。`/sys/kernel/mm/transparent_hugepage/enabled = always [madvise] never`（madvise 有効）だが、メモリ圧（MemFree ~2.06 GiB）下で kernel は hugepage 割当を同期アロケーションでは完了せず、page-fault 時の compaction 停滞・4 KB フォールバックで実効 AnonHugePages が ~30 GiB に達しない。
+- 判定: **不採用**。30 GiB 閾値 `< 30 GiB` と停滞が再現性を持って観測され、T6 経路 B の hugepage 打破は本環境では成立しない。1 回のアライメント修正でも閾値未達のため追加探索は行わない（規律）。実装は revert 済み、既定 OFF に回復。
+- 環境確認: GPU0 48518 MiB / GPU1 48524 MiB / GPU2 (maya-ik2) 4005 MiB free、MemAvailable 118,967,548 kB。プロセスは停止済み（git status tracked clean）。
+
+## 11. 2026-12-04 T6 経路 B-2（4 NUMA ノード mbind）— 不採用
+
+- 実装（元から切り離して未コミット・既定 OFF に回復済み）: `V2_CPU_NUMA_BIND=1`（既定 OFF）で CPU エキスパートを gate/up 各 4×576 行、down 各 4×1280 行に分割して層ごとノード別匿名領域へ移設し、`syscall(SYS_mbind, ..., MPOL_BIND, MPOL_MF_MOVE|MPOL_MF_STRICT, maxnode=8)` でノードに固定。ノード別タスクキュー（各ノード 4096/4 = 1024 タスク上限、`state=(published<<32)|next`）、claim は自ノード優先＋work-steal、ワーカー 32 本は各ノード 8 本（各ノード先頭 8 論理 CPU の sysfs `cpulist` にピン留め）。CPU 領域境界は kFullGateChunkRows=32/kFullDownChunkRows=64 と整合（576=18×32、1280=20×64）、k=0..5 固定順合算・結果バイト列・決定性は従来どおり維持。
+- 検証: `--unit` PASS（22 個）、ctest 3/3 PASS。`V2_CPU_NUMA_BIND=1 --verify-nt4`: gpu-only/hybrid 両モード elements=517120 mismatches=0 max_abs=0。
+- 交互計測（`V2_BENCH_MODE=hyb1` nt=1、8 サンプル中央値、control = `numactl --interleave=all`、candidate = `V2_CPU_NUMA_BIND=1`（numactl 無し）、V2_CPU_TIMING=1）:
+  - ms/tok: control #1 48.414 / candidate 48.147 / control #2 47.829（|c1−c2|/c1 = 1.3% ≤ 2% → 計測有効）。採用条件 `candidate < min(control1, control2)`（= 47.829）未達。
+  - プール壁時計: control #1 26.71 / candidate 24.44 / control #2 26.55 ms/tok（−8.1%）
+  - 実効 DRAM 帯域: control #1 23.86 / candidate 26.08 / control #2 23.65 GB/s（+9.4%）
+  - gate+up+down 合算: control #1 721.4 / candidate 642.0 / control #2 711.9 ms/tok（−10.9%）
+  - profile（1 run）: MOE_CPU_EXPOSURE 20.96 → 18.51 ms/tok（−2.4 ms/tok、−11.8%）。ms/tok は 49.284 → 49.475 ms/tok（+0.2 ms/tok）。
+- 判定: **不採用**（総 ms/tok で採用条件未達）。CPU 側（壁時計・帯域・露出遅延）は改善するが、総 ms/tok は不改善 — 総時間はGPU 側（router/FA/HC 等）の並列処理が律速で、CPU MoE の短縮が総 ms/tok に伝播しない。環境: GPU0 48140 MiB / GPU1 48524 MiB / GPU2 (maya-ik2) 3846 MiB free、MemAvailable 112 GiB、温度 ≤ 67℃。
+- 実装は revert 済み（git checkout）、既定 OFF に回復、コミットなし。Phase 3（T7 Dense MMVQ 移植）に進む。
+
+## 12. 2026-12-04 T7 Phase 3 — Q6_K（Dense MMVQ 自己完結移植）— 採用
+
+- 実装（`engine_v2/mmvq_dense.cuh` 新規、llama.cpp `mmvq.cu` + `vecdotq.cuh` GENERIC パスの sm_86 特化コピー）: Q6_K（Q5_K / Q8_0 は採否確定までは env var で型限定）を `launch_mmvq_typed` 経由で自己完結カーネル（`mmvq_dense_kernel<Q6_K, nt, rpb>`、grid (⌈n_output/rpb⌉,1,1)、block (32,nwarps)、shared reduction、shfl_xor warp_reduce_sum）で実行。DS41 layout（token-major output `dst[j*n_output + row]`）・MIT 表記. `decode_kernels.cu` の `launch_gemv_q8_1` specialized 分岐に MMVQ パス追加（成功例 true 返却、不適合時は従来 warp 注入 fallback）。
+- 単体一致（`--unit`）: 旧 `gemv_q8_1_kernel` generic path / specialized=false と new MMVQ 経路（`launch_mmvq_typed`）の max_abs ≤ 1e-3 テスト（Q6_K × nt=1,2,4 × rows=1,9、per_row_blocks=1,2；非パディング 210B 含む）— PASS（max_abs=0）。misaligned address なし。
+- 交互計測（hyb1 nt=1、8 サンプル中央値）: control #1 47.977 → candidate（V2_MMVQ_DENSE=q6_k） 47.790 → control #2 47.828（|c1−c2|/c1 = 0.15% ≤ 2% → 有効）。candidate < min(control1, control2)（47.828）で採用条件を満たす。
+- 交互計測（gpu-only nt=1 Graph ON、8 サンプル中央値）: control #1 27.103 → candidate 27.068 → control #2 27.173（|c1−c2|/c1 = 0.26% ≤ 2% → 有効）。candidate < min（27.103）で採用条件を満たす。
+- 品質・決定性（V2_MMVQ_DENSE=q6_k V2_Q8K_EXPERTS=1 EVAL_TAG=_t7_q6_k scripts/eval_v2_pure.py）:
+  - exact_delta_nll = 7.07e-05（≤ +0.005）、Top-1 = 62/64（≥ 61）、avg_top10_kld = 0.0269（≤ 0.040）。logits_hash_all = 87c3f5650ac410c7。control（MMVQ 無し）でも同一ハッシュ 87c3f5650ac410c7・全指標同一（ビット一致、MMVQ 起因ではない）。別プロセス 2 回実行のハッシュ一致 PASS（ハーネス内蔵）。
+  - ※ ハーネスの `passed` フィールドは旧式基準（avg_top10_kld ≤ 0.045 & cand_ppl ≤ 2.95 & top1_count ≥ 60）で false だが、control（旧 kernel）でも同一 false の pre-existing 条件（cand_ppl 3.025、exact_delta_nll は厳密基準上 7.07e-05）であり、T7 の厳密ゲートは基準どおり PASS。
+  - `--unit` PASS / `--verify-nt4`（gpu-only/hybrid elements=517120 mismatches=0 max_abs=0）/ `--verify-nt4-strict`（positions=4 elements=517120 mismatches=0 max_abs=0、selected KV IDs mismatches=0）/ `--verify-graph`（nt=1 steps 0-11 max_abs=0）— 全 PASS。
+- 採用判定: hyb1/gpu-only のいずれかで両隣 control に勝ち、他方は改善（悪化 0%）で採用条件を満たし、品質・決定性ゲート全 PASS → **採用**。ディスパッチを Q6_K 既定 ON に変更してコミット、次の型 Q5_K へ。
+- 環境確認: GPU0 free 48518 MiB / GPU1 48524 MiB / GPU2 (maya-ik2) 3815 MiB free（新規割当 0）、MemAvailable 112 GiB、全 GPU < 85℃。

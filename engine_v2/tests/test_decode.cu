@@ -2,6 +2,7 @@
 #include "cpu_moe_avx2.hpp"
 #include "decode_engine.hpp"
 #include "decode_kernels.cuh"
+#include "mmvq_dense.cuh"
 #include "kv_cache_dsv4.hpp"
 #include "p2p_allreduce.hpp"
 #include "quant_types.hpp"
@@ -1080,6 +1081,104 @@ void test_typed_gemv_parity() {
         require(maximum <= 1e-3, "typed q8_1 GEMV parity mismatch");
     }
     require_cuda(cudaStreamDestroy(stream), "typed gemv stream destroy failed");
+}
+
+
+void test_mmvq_dense_parity() {
+    using ds41::quant::QuantType;
+    using ds41::mmvq_dense::launch_mmvq_typed;
+    cudaStream_t stream = nullptr;
+    require_cuda(cudaStreamCreate(&stream), "mmvq parity stream create failed");
+    const std::array<QuantType, 3> types = {
+        QuantType::Q6_K, QuantType::Q5_K, QuantType::Q8_0};
+    for (QuantType type : types) {
+        const auto traits = ds41::quant::traits(type);
+        const size_t block_size = traits.block_size;
+        const size_t block_bytes = traits.block_bytes;
+        const std::array<uint32_t, 3> nts = {1u, 2u, 4u};
+        const std::array<size_t, 2> row_counts = {1u, 9u};
+        for (uint32_t nt : nts) {
+            for (size_t per_row_blocks : {1u, 2u}) {
+                const size_t n = block_size * per_row_blocks;
+                for (size_t rows : row_counts) {
+                    std::vector<uint8_t> weights(rows * per_row_blocks * block_bytes);
+                    for (size_t i = 0; i < weights.size(); ++i) {
+                        weights[i] = static_cast<uint8_t>((i * 37 + 5) & 0xff);
+                    }
+                    const uint16_t scale = 0x2400;
+                    for (size_t b = 0; b < rows * per_row_blocks; ++b) {
+                        uint8_t * block = weights.data() + b * block_bytes;
+                        *reinterpret_cast<uint16_t *>(block) = scale;
+                        if (type == QuantType::Q5_K) {
+                            *reinterpret_cast<uint16_t *>(block + 2) = scale;
+                        }
+                        if (type == QuantType::Q6_K) {
+                            *reinterpret_cast<uint16_t *>(block + 208) = scale;
+                        }
+                    }
+                    const size_t blocks32 = n / 32;
+                    std::vector<ds41::quant::block_q8_1> q81(nt * blocks32);
+                    for (size_t t = 0; t < nt; ++t) {
+                        for (size_t b = 0; b < blocks32; ++b) {
+                            auto & block = q81[t * blocks32 + b];
+                            block.d = __half_as_ushort(__float2half(0.25f));
+                            block.s = 0;
+                            for (size_t i = 0; i < 32; ++i) {
+                                block.qs[i] = static_cast<int8_t>((i * 29 + b * 7) % 255 - 127);
+                            }
+                        }
+                    }
+                    DeviceBuffer<uint8_t> d_weights(weights.size());
+                    DeviceBuffer<ds41::quant::block_q8_1> d_q81(q81.size());
+                    DeviceBuffer<float> old_output(nt * rows);
+                    DeviceBuffer<float> mmvq_output(nt * rows);
+                    d_weights.upload(weights.data());
+                    d_q81.upload(q81.data());
+                    TensorInfo source;
+                    source.type = static_cast<uint32_t>(type);
+                    source.ne = {static_cast<int64_t>(n), static_cast<int64_t>(rows), 1, 1};
+                    DeviceTensor descriptor;
+                    descriptor.source = &source;
+                    descriptor.data = d_weights.data();
+                    descriptor.ne = source.ne;
+                    descriptor.row_bytes = block_bytes * per_row_blocks;
+                    descriptor.nbytes = weights.size();
+                    require(ds41::launch_gemv_q8_1(descriptor, reinterpret_cast<const float *>(d_q81.data()), d_q81.data(),
+                                                   old_output.data(), nt, stream, false),
+                            "old generic q8_1 launch failed");
+                    bool launched = false;
+                    if (type == QuantType::Q6_K) {
+                        launched = launch_mmvq_typed<QuantType::Q6_K>(
+                            d_weights.data(), descriptor.row_bytes, d_q81.data(),
+                            mmvq_output.data(), n, rows, nt, stream);
+                    } else if (type == QuantType::Q5_K) {
+                        launched = launch_mmvq_typed<QuantType::Q5_K>(
+                            d_weights.data(), descriptor.row_bytes, d_q81.data(),
+                            mmvq_output.data(), n, rows, nt, stream);
+                    } else {
+                        launched = launch_mmvq_typed<QuantType::Q8_0>(
+                            d_weights.data(), descriptor.row_bytes, d_q81.data(),
+                            mmvq_output.data(), n, rows, nt, stream);
+                    }
+                    require(launched, "mmvq launch failed");
+                    require_cuda(cudaStreamSynchronize(stream), "mmvq parity sync failed");
+                    std::vector<float> old_vals(nt * rows);
+                    std::vector<float> mmvq_vals(nt * rows);
+                    old_output.download(old_vals.data());
+                    mmvq_output.download(mmvq_vals.data());
+                    double maximum = 0.0;
+                    for (size_t i = 0; i < old_vals.size(); ++i) {
+                        maximum = std::max(maximum,
+                                           std::fabs(double(old_vals[i]) - double(mmvq_vals[i])));
+                    }
+                    std::printf("[mmvq] type=%u nt=%u n=%zu rows=%zu max_abs=%.9g\n",
+                                static_cast<uint32_t>(type), nt, n, rows, maximum);
+                    require(maximum <= 1e-3, "MMVQ parity mismatch");
+                }
+            }
+        }
+    }
+    require_cuda(cudaStreamDestroy(stream), "mmvq parity stream destroy failed");
 }
 
 void test_gemv_f32_warp() {
@@ -2509,6 +2608,7 @@ int main(int argc, char ** argv) {
             test_q8_k_quantizer();
             test_q8_k_quantizer_parity();
             test_typed_gemv_parity();
+            test_mmvq_dense_parity();
             test_gemv_f32_warp();
             test_cpu_moe_dots();
             test_cpu_moe_pool();

@@ -1,5 +1,6 @@
 #include "decode_kernels.cuh"
 
+#include "mmvq_dense.cuh"
 #include "quant_types.hpp"
 
 #include <cuda_fp16.h>
@@ -8,11 +9,47 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <mutex>
+#include <string>
 
 namespace ds41 {
 namespace {
+
+// T7: dense MMVQ 専用の実行時オプション（環境変数 V2_MMVQ_DENSE で有効化）。
+// 無効時は従来通り warp-per-row GEMV へフォールバックする。
+// V2_MMVQ_DENSE は値を持たず存在で有効になる "all" のほか、
+// "q6_k" / "q5_k" / "q8_0" / "q8_1" で型単位に限定して有効化できる。
+// 型単位の評価・採否（T7）で他型を混ぜないために値付きを区別する。
+// Q6_K（T7 採用済み）も env var で選べるが既定で有効。
+enum MmvqDenseMode : uint8_t {
+    MMVQ_DENSE_OFF = 0,
+    MMVQ_DENSE_Q6_K = 1,
+    MMVQ_DENSE_Q5_K = 2,
+    MMVQ_DENSE_Q8_0 = 3,
+    MMVQ_DENSE_ALL = 4,
+};
+static MmvqDenseMode mmvq_dense_mode() {
+    // Read fresh each call: no caching so env changes take effect immediately.
+    const char * v = std::getenv("V2_MMVQ_DENSE");
+    if (v == nullptr) return MMVQ_DENSE_OFF;
+    if (std::string(v) == "q6_k") return MMVQ_DENSE_Q6_K;
+    if (std::string(v) == "q5_k") return MMVQ_DENSE_Q5_K;
+    if (std::string(v) == "q8_0") return MMVQ_DENSE_Q8_0;
+    return MMVQ_DENSE_ALL;
+}
+static bool mmvq_dense_enabled_for(quant::QuantType type) {
+    // T7 Q6_K は採用済み（既定で MMVQ 経路）。Q5_K / Q8_0 は採否確定までは
+    // env var V2_MMVQ_DENSE（q5_k / q8_0 / all）で型単位に限定して有効化する。
+    if (type == quant::QuantType::Q6_K) return true;
+    const auto mode = mmvq_dense_mode();
+    if (mode == MMVQ_DENSE_OFF) return false;
+    if (mode == MMVQ_DENSE_ALL) return true;
+    if (mode == MMVQ_DENSE_Q6_K) return type == quant::QuantType::Q6_K;
+    if (mode == MMVQ_DENSE_Q5_K) return type == quant::QuantType::Q5_K;
+    return type == quant::QuantType::Q8_0;
+}
 
 constexpr size_t kEmbeddingDim = 5120;
 constexpr size_t kExpertFfnDim = 2304;
@@ -2411,6 +2448,34 @@ bool launch_gemv_q8_1(const DeviceTensor & weight, const float * input,
     const size_t grid_size = static_cast<size_t>(nt) * n_output;
     const size_t block_stride = weight.row_bytes / (n_input / traits.block_size);
     if (specialized) {
+        // T7: Q6_K / Q5_K / Q8_0 の dense MMVQ パス（自己完結移植）。
+        // 失敗した場合は従来の warp-per-row カーネルへフォールバックする。
+        if (nt <= 8 && mmvq_dense_enabled_for(type) &&
+            (type == quant::QuantType::Q6_K || type == quant::QuantType::Q5_K ||
+             type == quant::QuantType::Q8_0)) {
+            bool launched = false;
+            switch (type) {
+                case quant::QuantType::Q6_K:
+                    launched = ds41::mmvq_dense::launch_mmvq_typed<quant::QuantType::Q6_K>(
+                        weight.data, weight.row_bytes, quantized_input, output,
+                        n_input, n_output, nt, stream);
+                    break;
+                case quant::QuantType::Q5_K:
+                    launched = ds41::mmvq_dense::launch_mmvq_typed<quant::QuantType::Q5_K>(
+                        weight.data, weight.row_bytes, quantized_input, output,
+                        n_input, n_output, nt, stream);
+                    break;
+                case quant::QuantType::Q8_0:
+                    launched = ds41::mmvq_dense::launch_mmvq_typed<quant::QuantType::Q8_0>(
+                        weight.data, weight.row_bytes, quantized_input, output,
+                        n_input, n_output, nt, stream);
+                    break;
+                default:
+                    break;
+            }
+            if (launched) return true;
+            // MMVQ 不適合な場合は従来経路へフォールバック
+        }
         const unsigned int warp_grid = static_cast<unsigned int>((n_output + 15) / 16);
         DS41_WARP_Q81_DISPATCH(warp_grid, weight.data, weight.row_bytes, quantized_input,
                                output, n_input, n_output, nt);
