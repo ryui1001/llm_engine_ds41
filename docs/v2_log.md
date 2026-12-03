@@ -991,3 +991,39 @@ HIDEQ 4.48 ms、露出 CPU 遅延 46.26 ms/tok。合計 ms/tok は候補が改�
 - GPU 単体 ≤20.0 ms/tok / Hybrid ≤28.0 ms/tok / CPU 増分 ≤8.0 ms/tok の計画目標は現状未達
   （Hybrid 51.34 ms/tok、GPU0 6区間合計 12.06 ms/tok、露出 CPU 遅延 27.24 ms/tok）。
   このまま報告する。品質ガードも未達のため、採用構成の宣言はしない。
+
+## 7. 2026-12-03 ベースライン計測（HEAD dc49667, 変更なし）
+
+今回は計測対象を V2 ネイティブエンジン（v2-test-decode）のみに限定し、既存 maya-ik2
+サーバー（127.0.0.1:8081, RTX 3090）には触れないこととした。計測は GPU 0/1（A6000）
+のみで行い、RTX 3090 には新規割当てを行わない。
+
+### 7.1 完全モード（as-is・V2_BENCH_MODE 無し）
+
+- `V2_Q8K_EXPERTS=1 ./build_v2/v2-test-decode --bench`（新規ロード 1 回）
+- 記録点: logs/baseline_2026-12-03_full.log
+
+| モード | nt | 計測 (ms/tok) | tok/s |
+| --- | --- | --- | --- |
+| gpu-only | 1 | 30.543 | 32.74 |
+| gpu-only | 4 | 29.124 | 34.34 |
+| hybrid | 1 | 61.042 | 16.38 |
+| hybrid | 4 | 51.828 | 19.29 |
+
+### 7.2 Hybrid nt=1（8 サンプル・中央値、repo のゲート方法論）
+
+- `V2_BENCH_MODE=hyb1 V2_Q8K_EXPERTS=1 ./build_v2/v2-test-decode --bench` × 8
+- 値: 53.769 / 53.451 / 53.207 / 50.077 / 52.375 / 51.268 / 51.647 / 51.823
+- 中央値 **52.10 ms/tok**（平均 52.20、tok/s ≒ 19.2）
+- 参考: 2026-12-03 最終ゲート（HEAD 6fde0df）の中央値 51.34 ms/tok。
+  差 +0.76 ms/tok（約 +1.5%）は A/B ノイズ（±5%）内に収まる。
+
+### 7.3 環境（計測前後）
+
+- GPU0 403 MiB / GPU1 18 MiB / GPU2 20397 MiB（全 GPU 計測後も未新規割当て、3090
+  使用は maya-ik2 のみ）、温度 63 / 61 / 46 ℃、MemAvailable 112 GiB（ガード 16 GiB 維持）
+- 残留プロセスなし（llama-server / engine / decode 全滅、maya-ik2 のみ継続）
+- 備考: Full モードの初回 hybrid nt=1（61.04）はロード直後の 1 回値であり、8 サンプルの
+  中央値 52.10 を参照値とする。
+- 天井（ceiling）は今回算出せず（実測データの未取得による）。example の Ornith 天井は
+  本機・本モデルのものではないため採用しない。
