@@ -1,5 +1,7 @@
 # 完了報告（2026-12-03 / Asia/Tokyo）
 
+> 統合先：`feat/v2-native-engine`（元 checkout）。以下は隔離 worktree で実施した記録をそのまま残したもの。成果は元ブランチへ cherry-pick 済み。
+
 - worktree：`/home/inui/.local/share/opencode/worktree/1f9a54/ds41-repro-cpu-opt`
 - 起点コミット：`67d505a3e7499bb0208522e53cb1337542505be5`
 - 成果ブランチ：`ds41-repro-cpu-opt`

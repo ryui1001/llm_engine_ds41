@@ -1,2 +1,0 @@
-?? untracked_before.txt
-?? untracked_before_worktree.txt

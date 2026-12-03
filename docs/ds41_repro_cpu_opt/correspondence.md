@@ -1,5 +1,7 @@
 # 指示書作業 ↔ 実施内容 対応表
 
+> 成果は `feat/v2-native-engine`（元 checkout）へ cherry-pick 済み。下記の worktree パス・ブランチ名は実施時の記録。
+
 - 作成日：2026-12-03（Asia/Tokyo）
 - worktree：`/home/inui/.local/share/opencode/worktree/1f9a54/ds41-repro-cpu-opt`（ブランチ `ds41-repro-cpu-opt`、起点 `67d505a`）
 - 目的：実機検証中の作業を侵害せずに完了できる範囲を明示する。
