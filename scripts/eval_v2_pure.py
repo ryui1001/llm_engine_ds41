@@ -19,7 +19,7 @@ import eval_harness_strict as strict  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 MODEL = ROOT / "models/UD-IQ1_M/DeepSeek-V4.1-Flash-1017-UD-IQ1_M-00001-of-00005.gguf"
 TOKENIZE = ROOT / "third_party/llama.cpp/build/bin/llama-tokenize"
-V2_BIN = ROOT / "build_v2/v2-test-decode"
+V2_BIN = Path(os.environ.get("V2_BIN", str(ROOT / "build_v2/v2-test-decode")))
 REF_JSON = ROOT / "benchmarks/results/ref_teacher_forced_64tok_pure.json"
 
 EVAL_TEXTS = [
