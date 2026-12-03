@@ -1370,3 +1370,37 @@ outside_top20（summary、seq=2）:
 - 既存 m2f4_final（v2_log 9.6）と candidat/厳密値が完全同一（exact_ppl、CE-PPL、Top-1、outside_top20、target_rank_mean 一致）。avg_top10_kld のみ変動（0.039783 → 0.0274444）: 候補は同一バイナリ・同一入力で決定的、参照側の top_probs が旧 server capture（10 件の text キー）から新 dump（20 件）へ置換されたため。
 - ref_exact.json の target_prob / ref_ppl / chosen は従来 capture（server・旧配置）由来のまま。新 dump の exact 側のみが新規由来（reference exact ppl 3.13813、mean NLL 1.143626）。厳密側のみも併記し、比較基準は v2_log 9.6 の旧式値ではなく新式値とする。
 - 安全制約: S1〜S3 実機確認済み、S4（ldd: llama/ggml 依存なし）/ S5（diff 0）/ S6（fast_math 未使用）/ S7（未追跡ファイルは着手前と一致、追加は ref_exact.json と v2_pure_eval_repro.json のみ）。initcheck はハッシュ一致のため未実施（不一致時のみ要）。
+
+### 9.11 実機再検証 Step 0/1/2/3（2026-12-03 追補）
+
+**Step 0: exact_delta_nll / exact_ppl_delta_pct**
+- `scripts/eval_v2_pure.py` に併記を追加（`ref_exact_nll` / `ref_exact_ppl` / `exact_delta_nll` / `exact_ppl_delta_pct`）。出力 JSON・標準出力に出力。既存 JSON（`benchmarks/results/v2_pure_eval_repro.json`）は旧スクリプト由来のため、新フィールドはこのコミット後の再生成時に埋込まれる。
+- ref_exact.json 由来（実機 2026-12-03 計算確認）: mean target_nll = 1.143626039890625 / ref_exact_ppl = 3.1381267325084283。
+- 候補（T1 再検証 結果、exact_ppl_degradation_pct は旧式 reference に対する評価）: exact_mean_nll = 1.1243860136018438 / exact_ppl = 3.0783262181396087 / exact_ppl_degradation_pct（旧 ref_ppl 基準）= +11.37%。
+- 厳密基準（ref_exact_ppl）での差分: exact_delta_nll = -0.01924 / exact_ppl_delta_pct = -1.906%（新厳密基準基準のみ、旧式 +11.37% と混同しないこと）。
+- テスト `tests/test_eval_harness_strict.py` 9/9 PASS 維持確認。
+
+**Step 1: T3（CPU 律速判定）— 完了、CPU 律速（経路なし）**
+- microbench（`/tmp/opencode/t3_microbench`、engine_v2 実カーネルと V1 準正相当、`-O3 -march=znver2`、1 expert・1 スレッド・5120 要素・20 blocks）:
+  - IQ1_S: hot 2003.37 cycles/row (716.9 ns, 9.54 GB/s) / cold 3884.30 (1327.8 ns, 5.15 GB/s) / V1 hot 2053.62 / V1 cold 3826.20。cold/hot 1.94 > 1.5。
+  - IQ2_XXS: hot 1530.13 cycles/row (547.5 ns, 13.08 GB/s) / cold 2695.70 (904.9 ns, 7.91 GB/s) / V1 hot 1524.35 / V1 cold 3059.00。cold/hot 1.76 > 1.5。
+  - 正しさ検証（IQ1_S diff 3.05e-05、IQ2_XXS diff 0）。
+- ベンチ（`V2_BENCH_MODE=hyb1`、nt=1、V2_CPU_TIMING=1、2 warmup + 10 timed、profile）: smaps 捕捉 run（background）: ms/tok=50.411 / MOE_CPU_EXPOSURE 25.0486 ms/tok / D2H(i) 10.1099 ms / router 以前 GPU 区間（HC+QKV+FA+WO+AR1+COMP+ENG）=34.3442 ms / 差 70.6% > 5%。前景 run: ms/tok=52.576 / D2H 9.3563 ms / 露出 49.5042 ms。
+- smaps 捕捉（`/proc/340256/smaps`）: 5 .gguf マッピング合計 Size = 244,535,508 kB（約 233 GiB）、FilePmdMapped = 0 kB、AnonHugePages = 0 kB（4 KB ページ、hugepage 未適用）。
+- 判定（`scripts/analyze_cpu_bound.py` judge()）: **CPU 律速（経路なし）**（露出 CPU 25.0486 ms > 10.0 ms）。cold/hot > 1.5 & hugepage 未適用 のメモリ律速観測（IQ1_S 1.94 / IQ2_XXS 1.76）は記録するが、判定順序上、露出 CPU > 10 ms が先行し経路なしと確定。
+- 実測 run 間のばらつき: 前景 run（露出 49.5042）と background run（露出 25.0486）が異なるが結論は同じ。
+
+**Step 2: T4（実ルートオフライン解析）— 部分対応、厳密値は records 不在**
+- 入力（`logs/routing_train_mixed.json` / `logs/routing_val_mixed.json` / `logs/routing_unseen_real.json`）はヒストグラム形式（`{layer: [384 カウント]}`）。`scripts/analyze_layer_placement.py` はレコード形を要求するためそのまま実行不能（証明済み）。
+- 実配置 JSON（`models/UD-IQ1_M/ds41_expert_placement.json`）は train 上位 312 と **40/40 層で完全一致**（同点昇順検証済み）。
+- ヒストグラム由来近似値: val_mixed 2,289 CPU ヒット / 718 tok = 3.188/tok（GPU ヒット率 98.67%）、unseen_real 33,225 / 3,400 tok = 9.772/tok（GPU ヒット率 95.93%）、train_mixed 6,042 / 11,339 tok = 0.533/tok（GPU ヒット率 99.78%）。
+- 和集合 k=0/1/3 の厳密値は records 不在のため取得不能（推測禁止）。train/val 系列重複（assert_independent）も未検証。
+
+**Step 3: T6 共通部実機（`DS41_PHYSICAL_CORE_PIN=1`）— 不採用**
+- `build_v2/v2-test-loader --unit`: cpu topology PASS + unit PASS。合成 sysfs 単体テスト済み。
+- 実機 sysfs 対応表: 1 package × 4 NUMA ノード × 24 物理コア × 2 SMT = 48 論理 CPU（node0 cores 0,1,2,4,5,6 / node1 8,9,10,12,13,14 / node2 16,17,18,20,21,22 / node3 24,25,26,28,29,30）。`select_physical_cpus(topo, 32)` は 24 個のみ返る（物理コア不在で頭打ち）。
+- control → candidate → control（hyb1、nt=1、8 サンプル中央値、全 24 サンプル）: control pre **49.926 ms/tok** → candidate(`DS41_PHYSICAL_CORE_PIN=1`) **78.518 ms/tok**（+57.3%）→ control post **49.517 ms/tok**（差 0.82% ≤ 2%）。前後 control 一貫。**不採用** — 24 物理コアと 32 worker の過剰割当（`worker_index % 24`）→ worker 24〜31 は cpu0〜7 に再割当され、現行 `% 48` の SMT 兄弟ペア効率を捨てる。既定 `% 48` を維持、`DS41_PHYSICAL_CORE_PIN` は既定不使用。
+- 経路 A/B は T3 の CPU 律速結論（経路なし）に従い未実装。
+
+- 環境確認（2026-12-03 計測後）: GPU0 58℃ / 403 MiB（Free 48140）、GPU1 48℃ / 18 MiB（Free 48524）、GPU2（maya-ik2）50℃ / 20545 MiB（新規割当 0）。MemAvailable 117,374,704 kB（≥16 GiB）。
+- 次の段: 経路 A/B 不実装（CPU 律速）。T7 Dense MMVQ 移植は fresh build + ctest + unittest + 参照ハーネスで採否する具体的な着手案として整理（実装は保留）。

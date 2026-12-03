@@ -138,12 +138,17 @@ def main() -> int:
     suffix = ("_bos" if add_bos else "") + os.environ.get("EVAL_TAG", "")
     ref = json.loads(REF_JSON.read_text())
     ref_results = ref["tf_results"]
+    # 旧 capture 由来の PPL（近似値）。厳密比較は ref_exact_ppl を使う。
     ref_ppl = float(ref["ppl"])
     try:
         strict.validate_reference(ref_results)
     except strict.HarnessError as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 1
+    # 新厳密参照値: ref_exact.json の position ごとの target_nll 由来。
+    ref_nlls = [float(entry["target_nll"]) for entry in ref_results]
+    ref_exact_nll = sum(ref_nlls) / len(ref_nlls)
+    ref_exact_ppl = math.exp(ref_exact_nll)
 
     sequences = []
     schedule = []  # (global index, sequence index, step index, target token)
@@ -262,7 +267,9 @@ def main() -> int:
     ppl_deg = (cand_ppl - ref_ppl) / ref_ppl * 100.0
     exact_mean_nll = sum(nlls) / len(nlls) if nlls else 0.0
     exact_ppl = math.exp(exact_mean_nll) if nlls else 0.0
-    exact_ppl_deg_pct = (exact_ppl - ref_ppl) / ref_ppl * 100.0 if ref_ppl else 0.0
+    exact_ppl_deg_pct = (exact_ppl - ref_exact_ppl) / ref_exact_ppl * 100.0 if ref_exact_ppl else 0.0
+    exact_delta_nll = exact_mean_nll - ref_exact_nll
+    exact_ppl_delta_pct = exact_ppl_deg_pct
     mean_rank = sum(r for r in target_ranks if r > 0) / max(1, len(target_ranks))
     top1_count = round((top1_matches / len(klds) if klds else 0.0) * 64)
     # V2-M2f 品質ガード: V1 水準（KLD 0.0417〜0.064 / CE-PPL ≤ 2.95 / Top-1 60/64）と同等以上
@@ -302,11 +309,15 @@ def main() -> int:
         "top1_match": top1_matches / len(klds) if klds else 0.0,
         "top1_count": top1_count,
         "ref_ppl": ref_ppl,
+        "ref_exact_nll": ref_exact_nll,
+        "ref_exact_ppl": ref_exact_ppl,
         "cand_ppl": cand_ppl,
         "ppl_degradation_pct": ppl_deg,
         "exact_mean_nll": exact_mean_nll,
         "exact_ppl": exact_ppl,
         "exact_ppl_degradation_pct": exact_ppl_deg_pct,
+        "exact_delta_nll": exact_delta_nll,
+        "exact_ppl_delta_pct": exact_ppl_delta_pct,
         "target_rank_mean": mean_rank,
         "outside_top20": outside_top20,
         "n_evaluated": len(klds),

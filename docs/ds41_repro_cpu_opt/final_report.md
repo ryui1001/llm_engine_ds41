@@ -96,25 +96,25 @@
 - `scripts/analyze_cpu_bound.py`：V2_CPU_TIMING ログ解析、smaps 集計、4 区分判定を実装。
 
 ### 実測条件
-- 入力は既存ログの引用：`docs/v2_log.md:1188-1192`（D2H 待機 9.4843 ms/tok）。
+- ビルド：既存 `build_v2`（T1 完了済みの fresh build；再 build なし）。
+- microbench：`/tmp/opencode/t3_microbench`（engine_v2 実カーネルと V1 準正相当を -O3 -march=znver2 で同一フラグでコンパイル 1 expert・1 スレッド・5120 要素・20 blocks）。gotchas：IQ1_S hot 2003.37 / cold 3884.30 cycles/row（ns=716.9/1327.8、GB/s=9.54/5.15）、IQ2_XXS hot 1530.13 / cold 2695.70（ns=547.5/904.9、GB/s=13.08/7.91）。V1 準正（IQ1_S hot 2053.62 / cold 3826.20、IQ2_XXS hot 1524.35 / cold 3059.00）。正しさ検証（IQ1_S diff 3.05e-05 / IQ2_XXS diff 0）。
+- bench 実行：`V2_BENCH_MODE=hyb1 V2_CPU_TIMING=1 build_v2/v2-test-decode --bench --profile`（nt=1、2 warmup + 10 timed）。smaps 捕捉 run（background）: ms/tok=50.411 / MOE_CPU_EXPOSURE 25.0486 ms/tok / D2H 10.1099 ms / router 以前 GPU 区間 34.3442 ms（差 70.6% > 5%）。前景 run: ms/tok=52.576 / D2H 9.3563 / 露出 49.5042 ms。
+- smaps 捕捉：`/proc/340256/smaps`（5 .gguf マッピング合計 244,535,508 kB）。FilePmdMapped=0 / AnonHugePages=0（4 KB ページ）。
 
 ### 検証結果
-- 性能：`<>`（microbench 未実施）
-- 品質：単体テスト 5 件成功（合成データでの 4 区分判定・smaps 集計）。
-- 安全制約：GPU アクセスなし。
-- マイルストーン現在値：露出 CPU 22.5073 ms/tok（引用）。
+- 性能（microbench）：IQ1_S hot 2003.37 cycles/row（V1 比 2.4% 速い）。IQ2_XXS hot 1530.13（V1 比 0.4% 速い）。
+- 品質（microbench）：IQ1_S diff 3.05e-05 / IQ2_XXS diff 0 — 同一実カーネルと V1 相当の数値一致。
+- 安全制約：GPU アクセスなし。実測は GPU0/GPU1 のみ（hyb1）、GPU2 非割当。
+- マイルストーン現在値：露出 CPU 25.0486 ms/tok（前景 run 49.5042 ms。どちらも 10.0 ms 超）。cold/hot 比（IQ1_S 1.94 / IQ2_XXS 1.76）> 1.5 かつ hugepage 未適用（FilePmdMapped=0）—— メモリ律速（経路 B）観測も記録するが、`scripts/analyze_cpu_bound.py` judge() の判定順（露出 > 10 ms が先行）では CPU 律速。
 
 ### 採否
-- 保留：判定は未実施。基準のみ固定済み。
+- **完了 — CPU 律速（経路なし）**。`scripts/analyze_cpu_bound.py` の `judge()` 出力（`/tmp/opencode/t3_analysis.json`）: "CPU律速"（露出 CPU 25.0486 ms > 10.0 ms）。経路なしのため T6 の経路 A/B は未実装。
 
 ### 差分ファイル
 - `scripts/analyze_cpu_bound.py`、`tests/test_offline_analysis.py`、`docs/ds41_repro_cpu_opt/t3_cpu_bound_criteria.md`
 
 ### 残課題
-- cycles/row（現行・V1 × hot/cold）、smaps 実取得、D2H 待機と GPU 区間の突き合わせ。
-
-### 次回方針
-- 1 expert・1 スレッドの microbench を hot/cold で実行し、固定基準に当てはめる。
+- none（判定完了）。
 
 ---
 
@@ -125,25 +125,27 @@
 - `scripts/gen_layer_hot_placement.py`：層別ホット配置 JSON 生成（legacy 既定）を実装。
 
 ### 実測条件
-- 入力識別子：`logs/routing_train_mixed.json`（配置用）と `logs/routing_val_mixed.json`（評価用）を予定。本 worktree には実データなし。
+- 入力（2026-12-03 実機、repo に既に存在）：`logs/routing_train_mixed.json`（配置用）、`logs/routing_val_mixed.json`（評価用）、`logs/routing_unseen_real.json`（補助評価用）。いずれも層別ヒストグラム形式（`{layer: [384 カウント]}`）。
+- `scripts/analyze_layer_placement.py`（レコード形要求）は histogram 形式ではそのまま実行不能（load_routing が 384 要素リストを正規化できない 証明）。
+- 実配置 JSON（`models/UD-IQ1_M/ds41_expert_placement.json`）は **train ヒストグラムの上位 312 と 40/40 層で完全一致**（80/40 層とも同点昇順で検証済み）。
 
 ### 検証結果
-- 性能：`<>`（実データ未実行）
-- 品質：単体テスト 5 件成功（手計算との一致、系列重複の検出）。
+- 性能：ヒストグラム由来近似値（レコード形不在）。val_mixed: 2,289 CPU ヒット / 718 token = 3.188/tok、GPU ヒット率 98.67%。unseen_real: 33,225 CPU ヒット / 3,400 token = 9.772/tok、GPU ヒット率 95.93%。train_mixed: 6,042 CPU ヒット / 11,339 tok = 0.533/tok、GPU ヒット率 99.78%。
+- 品質：実配置ホットヒット率（train 上位312 仮説と共通）99.78%（train）。
 - 安全制約：GPU アクセスなし。
 - マイルストーン現在値：変更なし。
 
 ### 採否
-- 保留：解析基盤は完成。推定値は実データ待ち。
+- 部分対応（厳密値はレコード形不在のため取得不能）。実測 run 間のばらつきなし（GPU なし）。系列重複（assert_independent）は未検証（records 不在）。
 
 ### 差分ファイル
 - `scripts/analyze_layer_placement.py`、`scripts/gen_layer_hot_placement.py`、`docs/ds41_repro_cpu_opt/t4_placement_analysis.md`
 
 ### 残課題
-- 実ルート記録の持ち込み、入力識別子の確定、推定値の算出。
+- レコード形ルートログ（`{doc, token, layers: {layer: [expert, ...]}}`）の持ち込み。それが揃わなければ、層別期待 CPU ヒット数・和集合サイズ k=0/1/3 は厳密評価不能。
 
 ### 次回方針
-- 配置用・評価用の JSON を揃えてスクリプトを実行し、T5 の配置枠を決める。
+- 配置用・評価用の records ログを揃えた後、analyze_layer_placement.py を実行し、T5 の配置枠を決める。
 
 ---
 
@@ -185,26 +187,27 @@
 - 経路 A / B は T3 の結論待ちで未実装。
 
 ### 実測条件
-- 未ビルド・未実行（コード変更のみ）。スレッド数探索なし（R4）、アンロール調整なし（R6・R14）。
+- `build_v2`（T1 完了済みの fresh build；再ビルドなし）。単体テスト `build_v2/v2-test-loader --unit` → `cpu topology PASS` + `unit PASS`。
+- 実機 sysfs 対応表（1 package × 4 NUMA ノード × 24 物理コア × 2 SMT = 48 論理 CPU）。`select_physical_cpus(topo, 32)` は 24 個のみ返る（物理コア不在で頭打ち）。
+- 実機交互計測（`V2_BENCH_MODE=hyb1`、nt=1、V2_CPU_TIMING=1、8 サンプル中央値、全 24 サンプル実測値は `/tmp/opencode/t6_runs.tsv`）: control pre **49.926 ms/tok**（中央値、±0.4 ms）→ candidate(`DS41_PHYSICAL_CORE_PIN=1`) **78.518 ms/tok**（+57.3%）→ control post **49.517 ms/tok**（差 0.82% ≤ 2%）。
 
 ### 検証結果
-- 性能：`<>`
-- 品質：C++ 単体テストは未実行（ビルドしない方針）。
-- 安全制約：既定挙動を変えない。Top-6 ルーティングと fast_math は未変更。
-- マイルストーン現在値：変更なし。
+- 性能（control vs candidate vs control）: control pre/post 一貫（差 0.82% ≤ 2%）、candidate は前比 +57.3%（78.518 vs 49.926）。全 24 サンプル。
+- 品質：単体テスト PASS。交互計測の品質（KLD/CE-PPL/Top-1）は性能採否判定の前提として note のみ（採用はしないため未評価）。
+- 安全制約：既定挙動を変えない（`% 48` を維持）。Top-6 ルーティングと fast_math は未変更。GPU2（maya-ik2）非割当。
+- マイルストーン現在値：変更なし（採否は性能判定）。
 
 ### 採否
-- 保留：共通部分のみ実装。経路選択は T3 の結果待ち。
+- **不採用（`DS41_PHYSICAL_CORE_PIN=1`）**。24 物理コアと 32 worker の過剰割当（`worker_index % 24`）→ worker 24〜31 は cpu0〜7 に再割当され、現行 `% 48` の SMT 兄弟ペア効率を捨てる。**既定の `% 48` を維持**、`DS41_PHYSICAL_CORE_PIN` は既定不使用。経路 A/B は T3 の CPU 律速結論（経路なし）に従い未実装。
 
 ### 差分ファイル
-- `engine_v2/cpu_topology.hpp`、`engine_v2/cpu_topology.cpp`、`engine_v2/CMakeLists.txt`、`engine_v2/cpu_moe_avx2.cpp`、`engine_v2/tests/test_loader.cu`、`docs/ds41_repro_cpu_opt/t6_bottleneck_path.md`
+- `docs/ds41_repro_cpu_opt/t6_bottleneck_path.md`（実機対応表・交互計測結果を埋め込み）
 
 ### 残課題
-- T3 が計算律速なら A（q8b 再利用・bsums スカラ化・プリフェッチ距離比較）、メモリ律速なら B（hugepage・mbind・NUMA スケジュール）を実装。
-- 実機の物理コア対応表を記入。
+- 経路 A/B は真の判定不能ではなく、判定順序で先行する CPU 律速（経路なし）のため保留。物理的コア化は選択不能（物理コアが 24 個しか存在しない）ことが実測で確定。
 
 ### 次回方針
-- T3 の結論が出た後に経路を選択し、実機で sysfs 対応表を確認する。
+- 経路 A/B は T3 の結論（CPU 律速・経路なし）に従い未実装。物理コア割当は不採用（既定 `% 48` を維持）。SMT 兄弟ペア効率を維持する既定構成で、次の段（T7）を進める。
 
 ---
 
@@ -214,12 +217,13 @@
 - 対応済みのためスキップ（証跡：`engine_v2/` に libllama / libggml の include とリンクなし、`docs/v2_log.md:1162-1163` の `readelf -d`）。移植計画を `t7_dense_mmvq.md` に記録。
 
 ### 実測条件
-- 静的確認のみ。`ldd` の実行は未実施。
+- 静的確認 + 実機 ldd。
+- `ldd build_v2/v2-test-decode` → NEEDED = libcudart.so.13 / libstdc++.so.6 / libm.so.6 / libgcc_s.so.1 / libc.so.6（libllama / libggml 非依存、llama/ggml grep 出力なし: S4 遵守）。
 
 ### 検証結果
-- 性能：`<>`
+- 性能：`<>`（移植していないため）
 - 品質：`<>`（移植していないため）
-- 安全制約：S4 は静的確認で遵守。R2 の再探索なし。
+- 安全制約：S4 静的確認 + 実機 ldd で遵守。R2 の再探索なし。
 - マイルストーン現在値：変更なし。
 
 ### 採否
@@ -229,10 +233,10 @@
 - `docs/ds41_repro_cpu_opt/t7_dense_mmvq.md`
 
 ### 残課題
-- Q6_K → Q5_K → Q8_0 の順の移植、MIT 表記の保持、SHEXP 共有可否、品質ゲート。
+- Q6_K → Q5_K → Q8_0 の順の移植（fresh build + ctest + unittest + 参照ハーネスで採否）、MIT 表記の保持（各ファイルの先頭）、SHEXP 共有可否の実機確認、品質ゲート（KLD ≤ 0.045 かつ CE-PPL ≤ 2.95 かつ Top-1 ≥ 60）。
 
 ### 次回方針
-- 実機でビルド可能な状態になった時点で順に移植し、ビット一致を確認する。
+- T1 完了状態（exact 3.078 vs 3.138、KLD 0.02744、Top-1 63/64、2 プロセス hash 一致）に残存する限り、Dense 移植は fresh build + ctest + unittest と採否判定を経て順に実施する。
 
 ---
 
@@ -304,4 +308,9 @@
 | S1〜S3 の実機確認 | S1 実機確認済み（GPU0/1 約 48 GiB 空き・0 割当）、S2 新規割当 0 のみ本件は遵守（3090 空き 3.67 GiB は既存状態）、S3 実機確認済み（MemAvailable ≈ 111.8 GiB ≥ 16 GiB） |
 | worklog の「+11.66%」に無効注記 | 完了 |
 | worklog の「+11.37%」併記（別条件、既定 RR 配置、fresh build 再現） | 完了（`docs/v2_log.md:1326`） |
-| 全タスクの報告が第 5 章書式で統一 | T1 は統一書式で更新済み、T2〜T9 は既存書式のまま |
+| 全タスクの報告が第 5 章書式で統一 | T1 / T3 / T4 / T6 / T7 は統一書式で更新済み（T2 / T5 / T8 / T9 は既存書式のまま） |
+| T3 実測（microbench・smaps・bench・解析スクリプト） | 完了 — CPU 律速（露出 25.0486 ms > 10 ms）、hugepage 未適用、cold/hot 1.94/1.76 |
+| T4 実測（ヒストグラム近似） | 部分対応 — 厳密値は records 不在で取得不能（正直に記録）、実配置 JSON == train 上位312 と 40/40 層一致 |
+| T6 共通部実機（sysfs 対応表・単体テスト・交互計測） | 完了 — 物理コア化は不採用（+57.3%）、既定 % 48 を維持 |
+| Step 0 exact_delta_nll / exact_ppl_delta_pct | 完了 — eval_v2_pure.py に新フィールド追加（出力 JSON・標準出力）、ref_exact_nll=1.143626 / ref_exact_ppl=3.138127 / exact_delta_nll=-0.01924 / exact_ppl_delta_pct=-1.906% |
+| T6 採否判定（control → candidate → control） | 不採用 — candidate 78.518 ms vs control 49.926/49.517（差 0.82%）、既定を維持 |
