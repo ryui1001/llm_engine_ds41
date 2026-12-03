@@ -1125,6 +1125,7 @@ __global__ void gemv_q8k_iq2_warp(const uint8_t * weight, size_t row_bytes,
     }
 }
 
+template <bool Aligned8>
 __device__ __forceinline__ float dot_q6k_lane(const uint8_t * row_data,
                                               const quant::block_q8_1 * q8,
                                               size_t blocks, size_t n_input, size_t lane,
@@ -1139,7 +1140,6 @@ __device__ __forceinline__ float dot_q6k_lane(const uint8_t * row_data,
     const size_t qh_off = group * 32 + sub * 8;
     // 末尾パディングで 8 バイト境界に揃った後なので、8 バイトロードで 8 バイトを 1 回で得る。
     // 非パディング（テスト等）では 8 バイト境界に揃わないことがあるため、フォールバックを残す。
-    const bool aligned8 = (block_stride % 8u) == 0u && (reinterpret_cast<uintptr_t>(row_data) & 7u) == 0u;
 #pragma unroll 2
     for (size_t b = 0; b < blocks; ++b) {
         const auto * w = reinterpret_cast<const quant::block_q6_K *>(row_data + b * block_stride);
@@ -1150,7 +1150,7 @@ __device__ __forceinline__ float dot_q6k_lane(const uint8_t * row_data,
         const int qb = load_i32(qsb + 4);
         uint8_t ql_bytes[8];
         uint8_t qh_bytes[8];
-        if (aligned8) {
+        if (Aligned8) {
             const uint2 qv = *reinterpret_cast<const uint2 *>(&w->ql[ql_off]);
             const uint2 hv = *reinterpret_cast<const uint2 *>(&w->qh[qh_off]);
             ql_bytes[0] = (uint8_t)(qv.x & 0xffu); ql_bytes[1] = (uint8_t)(qv.x >> 8);
@@ -1214,11 +1214,22 @@ __global__ void gemv_q81_q6k_warp(const uint8_t * weight, size_t row_bytes,
     const size_t row = static_cast<size_t>(blockIdx.x) * warps + (threadIdx.x >> 5);
     if (row >= n_output) return;
     const uint8_t * row_data = weight + row * row_bytes;
-    for (uint32_t t = 0; t < nt; ++t) {
-        const float lane_sum = dot_q6k_lane(row_data,
-            input_s + static_cast<size_t>(t) * (n_input / 32), blocks, n_input, lane, block_stride);
-        const float total = static_cast<float>(warp_sum_f(lane_sum));
-        if (lane == 0) output[static_cast<size_t>(t) * n_output + row] = total;
+    const bool aligned8 = (block_stride % 8u) == 0u &&
+                          (reinterpret_cast<uintptr_t>(row_data) & 7u) == 0u;
+    if (aligned8) {
+        for (uint32_t t = 0; t < nt; ++t) {
+            const float lane_sum = dot_q6k_lane<true>(row_data,
+                input_s + static_cast<size_t>(t) * (n_input / 32), blocks, n_input, lane, block_stride);
+            const float total = static_cast<float>(warp_sum_f(lane_sum));
+            if (lane == 0) output[static_cast<size_t>(t) * n_output + row] = total;
+        }
+    } else {
+        for (uint32_t t = 0; t < nt; ++t) {
+            const float lane_sum = dot_q6k_lane<false>(row_data,
+                input_s + static_cast<size_t>(t) * (n_input / 32), blocks, n_input, lane, block_stride);
+            const float total = static_cast<float>(warp_sum_f(lane_sum));
+            if (lane == 0) output[static_cast<size_t>(t) * n_output + row] = total;
+        }
     }
 }
 
