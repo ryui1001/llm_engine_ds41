@@ -1,0 +1,40 @@
+ M engine_v2/model_weights.cu
+ M engine_v2/model_weights.hpp
+ M engine_v2/placement.cpp
+ M engine_v2/placement.hpp
+ M engine_v2/tests/test_decode.cu
+ M scripts/eval_v2_pure.py
+?? Testing/
+?? benchmarks/results/v2_pure_eval_baseline_check.json
+?? benchmarks/results/v2_pure_eval_bisect_no-rope.json
+?? benchmarks/results/v2_pure_eval_bisect_orig.json
+?? benchmarks/results/v2_pure_eval_checkinfo.json
+?? benchmarks/results/v2_pure_eval_f4_real.json
+?? benchmarks/results/v2_pure_eval_id001002003.json
+?? benchmarks/results/v2_pure_eval_id001002003_r2.json
+?? benchmarks/results/v2_pure_eval_m2e_chunk3264.json
+?? benchmarks/results/v2_pure_eval_m2e_fa_smem.json
+?? benchmarks/results/v2_pure_eval_m2e_fawarp.json
+?? benchmarks/results/v2_pure_eval_m2e_final.json
+?? benchmarks/results/v2_pure_eval_m2e_final2.json
+?? benchmarks/results/v2_pure_eval_m2e_final3.json
+?? benchmarks/results/v2_pure_eval_m2e_final4.json
+?? benchmarks/results/v2_pure_eval_m2e_gatesmol.json
+?? benchmarks/results/v2_pure_eval_m2e_hcsplit.json
+?? benchmarks/results/v2_pure_eval_m2e_rmsf4.json
+?? benchmarks/results/v2_pure_eval_m2f3.json
+?? benchmarks/results/v2_pure_eval_m2f_baseline.json
+?? benchmarks/results/v2_pure_eval_m2f_fa512.json
+?? benchmarks/results/v2_pure_eval_m2f_fa_norm.json
+?? benchmarks/results/v2_pure_eval_m2f_final.json
+?? benchmarks/results/v2_pure_eval_m2f_moe32.json
+?? benchmarks/results/v2_pure_eval_m2f_rmsf4_faw.json
+?? benchmarks/results/v2_pure_eval_m2f_step1.json
+?? benchmarks/results/v2_pure_eval_m2f_step1b.json
+?? benchmarks/results/v2_pure_eval_runA.json
+?? benchmarks/results/v2_pure_eval_runB.json
+?? benchmarks/results/v2_pure_eval_stash_m2d.json
+?? build_f4/
+?? build_ptxas/
+?? docs/m2f_step2_plan.md
+?? logs/baseline_2026-12-03_full.log

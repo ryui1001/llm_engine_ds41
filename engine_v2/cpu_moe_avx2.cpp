@@ -1,4 +1,5 @@
 #include "cpu_moe_avx2.hpp"
+#include "cpu_topology.hpp"
 
 #include <immintrin.h>
 
@@ -891,6 +892,9 @@ struct CpuMoePool::Impl {
 
     // アイドルスレッドを 1 物理コア 1 スレッドで固定する（V2_CPU_PIN 時のみ）。
     bool pinned = false;
+    // sysfs トポロジから選んだ物理コア（SMT 兄弟を二重に使わない）。
+    // DS41_PHYSICAL_CORE_PIN=1 のときだけ設定し、既定は従来の % 48 を維持する。
+    std::vector<int> physical_cpus;
     // 計時（既定無効）。run_full_gate_task/run_full_down_task が累積し、
     // engine が timing() で取得する。
     bool timing_enabled = false;
@@ -1139,9 +1143,12 @@ struct CpuMoePool::Impl {
 
     void worker_main(size_t worker_index) {
         if (pinned) {
+            const size_t logical = physical_cpus.empty()
+                ? worker_index % 48
+                : physical_cpus[worker_index % physical_cpus.size()];
             cpu_set_t set;
             CPU_ZERO(&set);
-            CPU_SET(static_cast<size_t>(worker_index) % 48, &set);
+            CPU_SET(logical, &set);
             pthread_setaffinity_np(pthread_self(), sizeof(set), &set);
         }
         Scratch & scratch_buffer = scratch[worker_index];
@@ -1329,6 +1336,10 @@ bool CpuMoePool::start(uint32_t threads) {
     // V2_CPU_PIN=0 で無効化。
     const char * pin_env = std::getenv("V2_CPU_PIN");
     impl_->pinned = pin_env == nullptr || std::strcmp(pin_env, "0") != 0;
+    const char * physical_pin_env = std::getenv("DS41_PHYSICAL_CORE_PIN");
+    if (impl_->pinned && physical_pin_env != nullptr && std::strcmp(physical_pin_env, "1") == 0) {
+        impl_->physical_cpus = ds41::select_physical_cpus(ds41::read_cpu_topology(), count);
+    }
     impl_->scratch.resize(count);
     impl_->workers.reserve(count);
     for (size_t i = 0; i < count; ++i) {

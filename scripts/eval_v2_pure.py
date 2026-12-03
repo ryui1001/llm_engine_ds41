@@ -13,6 +13,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import eval_harness_strict as strict  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 MODEL = ROOT / "models/UD-IQ1_M/DeepSeek-V4.1-Flash-1017-UD-IQ1_M-00001-of-00005.gguf"
 TOKENIZE = ROOT / "third_party/llama.cpp/build/bin/llama-tokenize"
@@ -134,6 +137,11 @@ def main() -> int:
     ref = json.loads(REF_JSON.read_text())
     ref_results = ref["tf_results"]
     ref_ppl = float(ref["ppl"])
+    try:
+        strict.validate_reference(ref_results)
+    except strict.HarnessError as error:
+        print(f"ERROR: {error}", file=sys.stderr)
+        return 1
 
     sequences = []
     schedule = []  # (global index, sequence index, step index, target token)
@@ -163,10 +171,25 @@ def main() -> int:
     input_path = Path(f"/tmp/v2_eval_seq{suffix}.txt")
     input_path.write_text("\n".join(",".join(map(str, s)) for s in sequences) + "\n")
     output_path = Path(f"/tmp/v2_eval_seq{suffix}.json")
-    subprocess.run([str(V2_BIN), "--eval-seq", str(input_path), str(output_path)], check=True)
+    output_prefix = str(output_path)[: -len(".json")] if str(output_path).endswith(".json") else str(output_path)
+    try:
+        cand, _second_run = strict.run_binary_twice(
+            str(V2_BIN), str(input_path), output_prefix, suffix.lstrip("_")
+        )
+        strict.validate_build_options(
+            cand.get("build_options", {}),
+            (Path(os.environ.get("V2_BUILD_DIR", str(ROOT / "build_v2"))) / "CMakeCache.txt").read_text(),
+        )
+    except (strict.HarnessError, OSError, subprocess.CalledProcessError) as error:
+        print(f"ERROR: {error}", file=sys.stderr)
+        return 1
 
-    cand = json.loads(output_path.read_text())
     cand_sequences = cand["sequences"]
+    try:
+        strict.validate_candidate([step for _, _, step in strict.flatten_steps(cand_sequences)])
+    except strict.HarnessError as error:
+        print(f"ERROR: {error}", file=sys.stderr)
+        return 1
     vocab = load_vocab_strings()
 
     klds = []
@@ -183,8 +206,9 @@ def main() -> int:
             print(f"ERROR: schedule target {target} (seq {seq_index} step {step}) "
                   f"!= candidate target {step_target}", file=sys.stderr)
             return 1
-        exact_nll = float(step_entry.get("target_nll", 0.0))
-        target_rank = int(step_entry.get("target_rank", -1))
+        # 欠落時は上流の validate_candidate ですでにエラー終了している。
+        exact_nll = float(step_entry["target_nll"])
+        target_rank = int(step_entry["target_rank"])
         nlls.append(exact_nll)
         target_ranks.append(target_rank)
         probs20 = [(int(tid), float(p)) for tid, p in
@@ -268,6 +292,10 @@ def main() -> int:
 
     result = {
         "passed": passed,
+        "build_options": cand.get("build_options", {}),
+        "logits_hash_algo": cand.get("logits_hash_algo"),
+        "logits_hash_all": cand.get("logits_hash_all"),
+        "outside_top20_details": strict.outside_top20_details(ref_results, cand_sequences),
         "avg_top10_kld": avg_kld,
         "top1_match": top1_matches / len(klds) if klds else 0.0,
         "top1_count": top1_count,

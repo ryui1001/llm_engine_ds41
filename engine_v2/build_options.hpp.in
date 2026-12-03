@@ -1,0 +1,18 @@
+#pragma once
+
+// configure_file により生成される。eval-seq の JSON へ埋め込み、
+// Python 側でビルドディレクトリの CMakeCache.txt と照合する。
+// 数値に影響するオプションだけをここに列挙する（S6: fast_math は使わない）。
+#define DS41_BUILD_OPTIONS_JSON R"json({
+  "ds41_rms_f4": "@DS41_RMS_F4@",
+  "ds41_fa_warp": "@DS41_FA_WARP@",
+  "ds41_cuda_fmad": "@DS41_CUDA_FMAD@",
+  "ds41_ptxas_verbose": "@DS41_PTXAS_VERBOSE@",
+  "build_type": "@CMAKE_BUILD_TYPE@",
+  "cxx_standard": "@CMAKE_CXX_STANDARD@",
+  "cuda_standard": "@CMAKE_CUDA_STANDARD@",
+  "cuda_architectures": "@CMAKE_CUDA_ARCHITECTURES@",
+  "cxx_flags": "@CMAKE_CXX_FLAGS@",
+  "cuda_flags": "@CMAKE_CUDA_FLAGS@",
+  "git_commit": "@DS41_GIT_COMMIT@"
+})json"

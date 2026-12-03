@@ -1,3 +1,4 @@
+#include "build_options.hpp"
 #include "cpu_moe_avx2.hpp"
 #include "decode_engine.hpp"
 #include "decode_kernels.cuh"
@@ -2383,6 +2384,27 @@ void test_bench_entry(bool profile) {
     }
 }
 
+// logits の決定性確認用ハッシュ。外部ライブラリへ依存せず、バイト列に対して
+// FNV-1a 64 bit を適用する。参照ハーネス側と同じアルゴリズムで再計算できる。
+constexpr uint64_t kFnv1a64Offset = 14695981039346656037ULL;
+constexpr uint64_t kFnv1a64Prime = 1099511628211ULL;
+
+uint64_t fnv1a64_update(uint64_t hash, const void * data, size_t bytes) {
+    const auto * bytes_ptr = static_cast<const uint8_t *>(data);
+    for (size_t i = 0; i < bytes; ++i) {
+        hash ^= bytes_ptr[i];
+        hash *= kFnv1a64Prime;
+    }
+    return hash;
+}
+
+std::string fnv1a64_hex(uint64_t hash) {
+    char buffer[17] = {};
+    std::snprintf(buffer, sizeof(buffer), "%016llx",
+                  static_cast<unsigned long long>(hash));
+    return std::string(buffer);
+}
+
 void test_eval_seq_entry(const char * input_path, const char * output_path) {
     ds41::GgufLoader loader;
     require(loader.open(decode_model_paths("models/UD-IQ1_M")), "eval-seq model open failed");
@@ -2401,7 +2423,9 @@ void test_eval_seq_entry(const char * input_path, const char * output_path) {
     std::ofstream output(output_path);
     require(static_cast<bool>(output), std::string("cannot write ") + output_path);
     output << std::setprecision(10);
-    output << "{\"sequences\":[";
+    output << "{\"build_options\":" << DS41_BUILD_OPTIONS_JSON
+           << ",\"logits_hash_algo\":\"fnv1a64-bytes\",\"sequences\":[";
+    uint64_t sequence_hash = kFnv1a64Offset;
     bool first_sequence = true;
     std::string line;
     while (std::getline(input, line)) {
@@ -2452,11 +2476,15 @@ void test_eval_seq_entry(const char * input_path, const char * output_path) {
                 }
                 target_rank = greater + 1;
             }
+            const uint64_t logits_hash = fnv1a64_update(
+                kFnv1a64Offset, logits, n * sizeof(float));
+            sequence_hash = fnv1a64_update(sequence_hash, &logits_hash, sizeof(logits_hash));
             output << (i == 0 ? "" : ",") << "{\"position\":" << i
                    << ",\"token\":" << tokens[i] << ",\"target\":" << target
                    << ",\"target_logprob\":" << target_logprob
                    << ",\"target_nll\":" << target_nll
                    << ",\"target_rank\":" << target_rank
+                   << ",\"logits_hash\":\"" << fnv1a64_hex(logits_hash) << "\""
                    << ",\"top20\":[";
             for (size_t k = 0; k < 20; ++k) {
                 const size_t id = ranking[k];
@@ -2468,7 +2496,7 @@ void test_eval_seq_entry(const char * input_path, const char * output_path) {
         }
         output << "]}";
     }
-    output << "]}\n";
+    output << "],\"logits_hash_all\":\"" << fnv1a64_hex(sequence_hash) << "\"}\n";
 }
 
 } // namespace

@@ -1,3 +1,4 @@
+#include "cpu_topology.hpp"
 #include "gguf_loader.hpp"
 #include "model_weights.hpp"
 #include "placement.hpp"
@@ -14,6 +15,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -556,6 +558,48 @@ void test_real_load(const std::string & directory) {
     std::puts("v2-test-loader load PASS");
 }
 
+void write_topology_file(const std::filesystem::path & path, const std::string & value) {
+    std::ofstream stream(path);
+    require(static_cast<bool>(stream), "cannot write synthetic topology file");
+    stream << value << '\n';
+}
+
+void test_cpu_topology() {
+    const auto root = std::filesystem::temp_directory_path() / "ds41_cpu_topology_unit";
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+    std::filesystem::create_directories(root / "cpu", ec);
+    std::filesystem::create_directories(root / "node" / "node0", ec);
+    std::filesystem::create_directories(root / "node" / "node1", ec);
+    for (int cpu = 0; cpu < 4; ++cpu) {
+        const auto topo = root / "cpu" / ("cpu" + std::to_string(cpu)) / "topology";
+        std::filesystem::create_directories(topo, ec);
+        const int core = cpu % 2;
+        const int sibling = cpu < 2 ? cpu + 2 : cpu - 2;
+        write_topology_file(topo / "core_id", std::to_string(core));
+        write_topology_file(topo / "physical_package_id", "0");
+        write_topology_file(topo / "thread_siblings_list",
+                            std::to_string(cpu) + "," + std::to_string(sibling));
+    }
+    write_topology_file(root / "node" / "node0" / "cpulist", "0-1");
+    write_topology_file(root / "node" / "node1" / "cpulist", "2-3");
+
+    const auto topology = ds41::read_cpu_topology(
+        (root / "cpu").string(), (root / "node").string());
+    require(topology.size() == 4, "synthetic topology has wrong CPU count");
+    require(topology[0].numa_node == 0 && topology[2].numa_node == 1,
+            "synthetic NUMA mapping is wrong");
+
+    const auto selected = ds41::select_physical_cpus(topology, 4);
+    require(selected.size() == 2, "SMT siblings were selected twice");
+    require(selected[0] == 0 && selected[1] == 1,
+            "physical core selection must prefer NUMA node 0");
+    std::set<int> unique_cpus(selected.begin(), selected.end());
+    require(unique_cpus.size() == selected.size(), "duplicate logical CPU selected");
+    std::filesystem::remove_all(root, ec);
+    std::puts("v2-test-loader cpu topology PASS");
+}
+
 } // namespace
 
 int main(int argc, char ** argv) {
@@ -571,6 +615,7 @@ int main(int argc, char ** argv) {
             test_malformed_gguf();
             test_placement_and_capacities();
             test_invalid_placement();
+            test_cpu_topology();
             std::puts("v2-test-loader unit PASS");
             return 0;
         }

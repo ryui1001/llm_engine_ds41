@@ -65,13 +65,29 @@ endif()
 # Do not enable -use_fast_math: the reference relies on precise expf/rsqrtf/RoPE
 # rounding, and fast intrinsics move intermediate values by more than 1e-4.
 
+# 数値に影響するオプションをバイナリへ埋め込み、eval JSON の build_options と
+# CMakeCache.txt を照合できるようにする（T1）。
+execute_process(
+    COMMAND git rev-parse HEAD
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/.."
+    OUTPUT_VARIABLE DS41_GIT_COMMIT
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET)
+if(NOT DS41_GIT_COMMIT)
+    set(DS41_GIT_COMMIT "unknown")
+endif()
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/build_options.hpp.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/build_options.hpp"
+    @ONLY)
+
 find_program(CCACHE_PROGRAM ccache)
 if(CCACHE_PROGRAM)
     set_property(GLOBAL PROPERTY RULE_LAUNCH_COMPILE "${CCACHE_PROGRAM}")
     set_property(GLOBAL PROPERTY RULE_LAUNCH_LINK "${CCACHE_PROGRAM}")
 endif()
 
-add_library(ds41_v2_core gguf_loader.cpp placement.cpp)
+add_library(ds41_v2_core gguf_loader.cpp placement.cpp cpu_topology.cpp)
 target_include_directories(ds41_v2_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 
 add_library(ds41_v2_weights model_weights.cu)
@@ -92,6 +108,7 @@ target_link_libraries(v2-test-loader PRIVATE ds41_v2_core ds41_v2_weights)
 set_target_properties(v2-test-loader PROPERTIES BUILD_RPATH "${CUDAToolkit_LIBRARY_DIR}")
 
 add_executable(v2-test-decode tests/test_decode.cu)
+target_include_directories(v2-test-decode PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(v2-test-decode PRIVATE ds41_v2_core ds41_v2_weights ds41_v2_decode)
 set_target_properties(v2-test-decode PROPERTIES BUILD_RPATH "${CUDAToolkit_LIBRARY_DIR}")
 

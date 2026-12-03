@@ -1143,7 +1143,7 @@ Hybrid nt=1、`V2_Q8K_EXPERTS=1`）。
 | ref_ppl（参照） | 2.7641474591594624 |
 | cand_ppl（近似 CE-PPL） | 2.9826583101087816（+7.91%） |
 | exact_mean_nll | 1.126998753569986 |
-| exact_ppl | 3.0863796002000092（+11.66%） |
+| exact_ppl | 3.0863796002000092（+11.66%）— **無効（ハーネス不備により比較不能）**。参照侧に厳密 `target_nll` / `target_rank` が無く、欠落値を 0.0 で補完した比較のため、以後の比較基準に使用しない（T1-9） |
 | target_rank_mean | 13.484375 |
 | outside_top20 | 4 トークン |
 | n_evaluated | 64 / sequences 3 |
