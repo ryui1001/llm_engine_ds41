@@ -1027,3 +1027,150 @@ HIDEQ 4.48 ms、露出 CPU 遅延 46.26 ms/tok。合計 ms/tok は候補が改�
   中央値 52.10 を参照値とする。
 - 天井（ceiling）は今回算出せず（実測データの未取得による）。example の Ornith 天井は
   本機・本モデルのものではないため採用しない。
+
+## 8. 2026-12-03 V2-M2f-3（CPU MoE 露出遅延対策 + 厳密 NLL 導入）
+
+M2f-2 判定（Hybrid 51.34 ms/tok、露出 CPU 遅延 27.24 ms/tok＝全体の 53%）を踏まえ、
+V2-M2f-3 として Step 1–3 と最終ゲートを行った。
+
+### 8.1 Step 1: CPU MoE 6 区間内訳計時
+
+`V2_CPU_TIMING=1` で従来OFFの新規計時を有効化し、pool 内計時（gate/mid/down ns +
+first_claim CAS）と engine 側の host 累積（s1/s2/s3/wall/experts/bytes/batches/tokens）を
+合成して `[cpu-moe-breakdown]` を出力（HEAD 285736f）。計測時点は Hybrid nt=1、
+基準 Hybrid 48.56 ms/tok 前後。
+
+| 区間 | ms/tok |
+| --- | --- |
+| (i) router_ready→D2H 完了 | 10.7132（後: 9.5112） |
+| (ii) CPU 入力準備（q8_k+タスク構築） | 0.2366 |
+| (iii) 投入→最初のワーカー開始 | 0.9787 |
+| (iv) gate+up+SwiGLU（全ワーカー合算） | 483.1072（後: 482.4863） |
+| (v) mid quantize_q8_k（合算） | 0.1912 |
+| (vi-a) down（合算） | 227.9153（後: 234.4177） |
+| (vi-b) 固定順合算→H2D（ホスト） | 0.4823（後: 0.4900） |
+| プール壁時計（submit→wait_idle） | 26.2076（後: 26.3613） |
+| 実効 DRAM 帯域 | 24.33 GB/s（後: 24.19 GB/s、目安 EPYC 67.5） |
+| experts/tok / bytes/tok | 77.00（924 experts / 12 tokens）/ 608.1 MB |
+
+支配区間は (i) router_ready→D2H（ホスト待機側、GPU 側 GEMV 待ち寄り）と
+(iv)+(vi-a)（CPU 側 gate+up / down の累算）。(ii)(iii)(v)(vi-b) は微小。
+実効 DRAM 帯域は EPYC 目安（67.5 GB/s）の約 36% に留まる。
+
+### 8.2 Step 2: 候補 A / B / C / D の交互計測
+
+いずれも `control → candidate → control`、各 8 サンプル中央値（`numactl --interleave=all`、
+Hybrid nt=1、`V2_Q8K_EXPERTS=1`）。
+
+- **候補 A（GPU Q8_K 入力直接 D2H）** — 不採用。
+  計測: control 52.758 / candidate 139.264 / control 51.523 ms/tok。GPU 側
+  `quantize_q8_K_kernel` 結果の直接 D2H は列配置（cache line 衝突）とタスク
+  構築側の非同期化で悪化し、両隣 control（52.758 / 51.523）を大幅に上回る。
+  実装は巻き戻し（git checkout decode_engine.cu、未コミット）。低リスク化の検討も
+  全滅する判定。
+- **候補 B（スレッドピン留め）** — 採用（commit 96c1319）。
+  32 threads + `V2_CPU_PIN=1`（既定 ON、`V2_CPU_PIN=0` 無効化）、worker i → CPU
+  `i % 48` に `pthread_setaffinity_np` 固定。
+  計測: control 51.523 / candidate pinned 32 thr 48.961 / control 50.347
+  （vals 51.824/50.035/49.993/50.326/55.213/50.359/50.334/50.965）。24 threads
+  pinned 50.441（悪化）は不採用。採用後デフォルト 48.983 ms/tok
+  （vals 50.537/48.490/48.508/49.486/49.122/48.661/48.845/49.135）。
+- **候補 C（AVX2 ループ展開）** — 不採用。
+  デフォルトループ（inner `ib` 2 重展開の `#pragma GCC unroll 2` 適用、4 デュアルカーネル
+  + 4 単独カーネルの 8 ループ）。計測: control 49.073 / candidate 49.291 /
+  revert→control 49.073 ms/tok。差 +0.22 ms は計時ノイズ（±5%）内に収まり、両隣
+  control に勝たない。巻き戻し済み（未コミット、`git checkout`）。
+  V1（ds41-hybrid-moe.cpp）の `ib += 2` アンロールと同形であるが、ベンチ上の改善は
+  測れず、この候補は閉じる。
+- **候補 D（`dot_q6k_lane` テンプレート整列分岐）** — 採用（commit 8197d02）。
+  `bool Aligned8` テンプレート引数 + 行ごとの `aligned8` 分岐（`row_bytes % 8 == 0`）。
+  非整列フォールバックも残し単体テスト両立。計測: control 49.020 / candidate
+  47.960 / control 49.020 ms/tok（vals
+  47.862/48.083/48.057/48.146/47.533/47.533/47.572/48.185 → 採用）。
+  `--unit` PASS、`--verify-nt4` max_abs=0。
+
+採用構成（pin + template 整列）: Hybrid nt=1 再測定中央値 48.021 ms/tok。
+
+### 8.3 Step 3: 厳密 NLL 評価導入
+
+`--eval-seq` 拡張:
+- 全語彙（129,280）から `target_nll = logsumexp(logits) - logits[target_id]`
+- `target_rank`（logit が target より厳密に大きい個数 + 1, 1-based）
+- 既存の `top20` / `target_logprob` 出力は後方互換で維持（既存スクリプトとの互換）。
+
+`scripts/eval_v2_pure.py` 拡張:
+- 参照と候補の件数・対象 token ID 不一致: 警告で続行せず即失敗（return 1）。
+- 近似 CE-PPL / Top-10 KLD に加えて:
+  `exact_mean_nll` / `exact_ppl = exp(exact_mean_nll)` / `exact_ppl_degradation_pct`
+  / `target_rank_mean` / `outside_top20`（圏外トークン数）。
+
+実行結果（`EVAL_TAG=_m2f3`）: `benchmarks/results/v2_pure_eval_m2f3.json`
+（未追跡）。
+
+| 指標 | 値 |
+| --- | --- |
+| passed（V2-M2f 品質ガード: KLD ≤ 0.045 かつ CE-PPL ≤ 2.95 かつ Top-1 ≥ 60） | False |
+| avg_top10_kld | 0.0450849684223306 |
+| Top-1 | 61/64（0.953125） |
+| ref_ppl（参照） | 2.7641474591594624 |
+| cand_ppl（近似 CE-PPL） | 2.9826583101087816（+7.91%） |
+| exact_mean_nll | 1.126998753569986 |
+| exact_ppl | 3.0863796002000092（+11.66%） |
+| target_rank_mean | 13.484375 |
+| outside_top20 | 4 トークン |
+| n_evaluated | 64 / sequences 3 |
+
+近似 CE-PPL（2.98266）と厳密 PPL（3.08638）の乖離は約 3.5%。PPL とは別にガードは未達
+であり（KLD 0.045085 が 0.045 を初めて上回る、CE-PPL 2.98 > 2.95）、採用構成の合格宣言は
+しない。
+
+### 8.4 検証スイート（最終 HEAD d72858a）
+
+- `ctest`: 3/3 PASS（loader-smoke / unit / verify-nt4）
+- `--unit`: PASS（Q8_K quantizer parity test 含む）
+- `--verify-nt4`: gpu-only / hybrid elements=517120, mismatches=0, max_abs=0
+- `--verify-nt4-strict`: logits 517120 elements mismatches=0 + 選択 KV ID 152/152（38 layers × 4 positions）
+- `--verify-graph`: 12 ステップ max_abs=0
+- `readelf -d`: libcudart.so.13 / libstdc++.so.6 / libm.so.6 / libgcc_s.so.1 / libc.so.6 のみ
+  （libllama / libggml 非依存）
+
+### 8.5 最終計測（Hybrid, nt=1 / nt=4、8 サンプル中央値）
+
+- GPU-only nt=1 Graph OFF（as-is）: 29.473 ms/tok（vals 29.773/29.487/29.831/29.459/29.362/29.236/29.563/29.427）
+- GPU-only nt=1 Graph ON: 27.489 ms/tok（vals 27.668/27.385/27.433/27.671/27.546/27.689/27.248/27.372）
+- Hybrid nt=1: 48.021 ms/tok（vals 48.401/48.668/48.042/48.353/48.000/47.261/47.825/47.447）
+- Hybrid nt=4: 47.395 ms/tok（vals 47.127/46.921/47.680/48.030/47.787/46.970/47.058/47.663）
+
+### 8.6 MOE_CPU_EXPOSURE（profile、Hybrid nt=1）
+
+- MOE_GPU 6 区間（GEMV/TOP6/HIDEQ/GATE_UP/MID_Q/DOWN）: GPU0 6.7101 + GPU1 5.4057
+  = 12.116 ms/tok
+- MOE_CPU_EXPOSURE: 22.5073 ms/tok（GPU1 は CPU スロット無しのため 0。
+  GPU1 の AR2 25.5553 ms/tok は GPU0 側の CPU 待ちを含む）
+- 壁時計 48.021 ms/tok に対し GPU 側セクション総合計は約 51.5 ms/tok（GPU0 側、
+  overlap を含む複数イベント計測のため厳密には1次合計と一致しない）。
+- 露出 CPU 遅延（GPU から CPU MoE 完了までの待機）は 22.5073 ms/tok で、
+  M2f-2 の 27.24 ms/tok から約 4.7 ms/tok 減（-17%）。
+
+### 8.7 環境（計測前後）
+
+- GPU0 67℃ / 24 MiB、GPU1 67℃ / 18 MiB、GPU2（RTX 3090, maya-ik2 占有）46℃ / 20305 MiB
+  （本セッションの新規割当は 0）、MemAvailable 113.0 GiB（ガード 16 GiB 維持）
+- GPU 0 のピーク温度 67℃（85℃ 以下）
+- 残留プロセス: maya-ik2 のみ（継続・未停止）
+- 計測方式: 上述の交互計測・中央値のみ、`--bench`（実測経路）
+
+### 8.8 判定（正直な記載）
+
+- Step 1: 計時実装 — 採用（V2_CPU_TIMING）。
+- Step 2: 候補 B（pin）と候補 D（q6k 整列テンプレート）を採用、候補 A（GPU 量子化直接 D2H）
+  と候補 C（unroll）は不採用（失敗理由を上記に記録）。
+  - Hybrid nt=1: 51.34 (M2f-2) → 48.02 ms/tok（約 -6.4%）
+  - MOE_CPU_EXPOSURE: 27.24 → 22.51 ms/tok（約 -17%）
+  - GPU-only Graph OFF: 30.543 → 29.473、ON: 27.489
+- Step 3: 厳密 NLL/PPL 導入 — 採用（eval_v2_pure.py + --eval-seq 拡張）。
+  近似 CE-PPL（2.98266）と厳密 PPL（3.08638）の乖離（約 3.5%）を確認。
+- **露出遅延 ≤10 ms/tok の目標は達成していない**（22.51 ms/tok）。Hybrid 全体（48.02 ms/tok）
+  と CPU 増分（22.5 ms/tok）は M2f-2 計画目標（≤28.0 / ≤8.0）を上回る。品質ガード
+  （KLD ≤ 0.045 / CE-PPL ≤ 2.95 / Top-1 ≥ 60）も未達のため、採用構成の合格宣言はしない。
+  単体の Hybrid nt=1 48.02 と厳密評価の件数一致（passed=False）が最終状態。
