@@ -124,10 +124,15 @@ class HarnessStrictTest(unittest.TestCase):
             {"target_nll": 0.7, "target_rank": 1, "top20": [[0, 0.5]]},
             {"target_nll": 2.1, "target_rank": 33, "top20": [[1, 0.4]]},
         ]}]}
-        out = strict.merge_exact_fields(ref, ref_eval)
+        out = strict.merge_exact_fields(ref, ref_eval, vocab=["a", "b", "c"])
         self.assertEqual(out[0]["target_nll"], 0.7)
         self.assertEqual(out[0]["target_rank"], 1)
-        self.assertEqual(out[1]["top_probs"], {"1": 0.4})
+        self.assertEqual(out[1]["top_probs"], {"b": 0.4})
+        # 語彙表なしでは既存の top_probs キーを保持する。
+        kept = strict.merge_exact_fields(ref[:1], {"sequences": [{"steps": [
+            {"target_nll": 0.7, "target_rank": 1, "top20": [[0, 0.5]]},
+        ]}]})
+        self.assertEqual(kept[0]["top_probs"], {"a": 0.5})
 
         bad_eval = {"sequences": [{"steps": [{"target_rank": 1, "top20": []}]}]}
         with self.assertRaises(strict.HarnessError) as ctx:

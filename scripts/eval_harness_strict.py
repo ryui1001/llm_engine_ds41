@@ -200,11 +200,13 @@ def merge_exact_fields(
             else:
                 missing.append(index)
         top20 = step.get("top20")
-        if top20:
+        # 既存 ref の top_probs はトークン文字列をキーにしているため、語彙表が
+        # 指定されたときだけ上書きする。指定がない場合は既存キーを保持する。
+        if top20 and vocab is not None:
             probs: Dict[str, float] = {}
             for item in top20:
                 token_id = int(item[0])
-                token = vocab[token_id] if vocab is not None and token_id < len(vocab) else str(token_id)
+                token = vocab[token_id] if token_id < len(vocab) else str(token_id)
                 probs[token] = float(item[1])
             entry["top_probs"] = probs
         out.append(entry)

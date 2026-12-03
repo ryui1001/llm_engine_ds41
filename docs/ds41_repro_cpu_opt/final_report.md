@@ -2,6 +2,7 @@
 
 - worktree：`/home/inui/.local/share/opencode/worktree/1f9a54/ds41-repro-cpu-opt`
 - 起点コミット：`67d505a3e7499bb0208522e53cb1337542505be5`
+- 成果ブランチ：`ds41-repro-cpu-opt`
 - 実機検証（fresh build・モデルロード・GPU ベンチ）は未実施。数値はすべて既存記録の引用で、本 worktree での実測値はない。
 - マイルストーン現在値（引用：`docs/v2_log.md:1165-1186`）：Hybrid nt=1 48.021 ms/tok（目標 ≤35）、GPU-only nt=1 Graph ON 27.489 ms/tok（目標 ≤25）、露出 CPU 22.5073 ms/tok（目標 ≤10）。いずれも未達。
 

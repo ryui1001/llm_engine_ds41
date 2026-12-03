@@ -1,7 +1,7 @@
 # 指示書作業 ↔ 実施内容 対応表
 
 - 作成日：2026-12-03（Asia/Tokyo）
-- worktree：`/home/inui/.local/share/opencode/worktree/1f9a54/ds41-repro-cpu-opt`（起点 `67d505a`）
+- worktree：`/home/inui/.local/share/opencode/worktree/1f9a54/ds41-repro-cpu-opt`（ブランチ `ds41-repro-cpu-opt`、起点 `67d505a`）
 - 目的：実機検証中の作業を侵害せずに完了できる範囲を明示する。
 - 実行したものは純粋 Python の単体テストのみ（22 件、すべて成功）。fresh build、
   モデルロード、GPU アクセス、ベンチマーク、`nvidia-smi` の状態変更は行っていない。
