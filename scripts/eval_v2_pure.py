@@ -157,7 +157,8 @@ def main() -> int:
             total += 1
 
     if total != len(ref_results):
-        print(f"warning: schedule {total} entries but reference has {len(ref_results)}")
+        print(f"ERROR: schedule {total} entries but reference has {len(ref_results)}", file=sys.stderr)
+        return 1
 
     input_path = Path(f"/tmp/v2_eval_seq{suffix}.txt")
     input_path.write_text("\n".join(",".join(map(str, s)) for s in sequences) + "\n")
@@ -170,9 +171,21 @@ def main() -> int:
 
     klds = []
     logprobs = []
+    nlls = []
+    target_ranks = []
+    outside_top20 = 0
     top1_matches = 0
     for (index, seq_index, step, target, domain), ref_entry in zip(schedule, ref_results):
         step_entry = cand_sequences[seq_index]["steps"][step]
+        step_target = step_entry.get("target")
+        if step_target is None or int(step_target) != int(target):
+            print(f"ERROR: schedule target {target} (seq {seq_index} step {step}) "
+                  f"!= candidate target {step_target}", file=sys.stderr)
+            return 1
+        exact_nll = float(step_entry.get("target_nll", 0.0))
+        target_rank = int(step_entry.get("target_rank", -1))
+        nlls.append(exact_nll)
+        target_ranks.append(target_rank)
         probs20 = [(int(tid), float(p)) for tid, p in
                    step_entry.get("top20", step_entry.get("top10", []))]
         c_sum = sum(prob for _, prob in probs20)
@@ -190,6 +203,8 @@ def main() -> int:
             cand_top[text] = cand_top.get(text, 0.0) + float(prob)
             if rank == 0:
                 top1_text = text
+        if target not in {tid for tid, _ in probs20}:
+            outside_top20 += 1
         if top1_text == ref_entry.get("chosen", ""):
             top1_matches += 1
         ref_top = {str(k): float(v) for k, v in ref_entry.get("top_probs", {}).items()}
@@ -198,6 +213,10 @@ def main() -> int:
     avg_kld = sum(klds) / len(klds) if klds else 0.0
     cand_ppl = math.exp(-sum(logprobs) / len(logprobs)) if logprobs else 0.0
     ppl_deg = (cand_ppl - ref_ppl) / ref_ppl * 100.0
+    exact_mean_nll = sum(nlls) / len(nlls) if nlls else 0.0
+    exact_ppl = math.exp(exact_mean_nll) if nlls else 0.0
+    exact_ppl_deg_pct = (exact_ppl - ref_ppl) / ref_ppl * 100.0 if ref_ppl else 0.0
+    mean_rank = sum(r for r in target_ranks if r > 0) / max(1, len(target_ranks))
     top1_count = round((top1_matches / len(klds) if klds else 0.0) * 64)
     # V2-M2f 品質ガード: V1 水準（KLD 0.0417〜0.064 / CE-PPL ≤ 2.95 / Top-1 60/64）と同等以上
     passed = avg_kld <= 0.045 and cand_ppl <= 2.95 and top1_count >= 60
@@ -210,6 +229,11 @@ def main() -> int:
         "ref_ppl": ref_ppl,
         "cand_ppl": cand_ppl,
         "ppl_degradation_pct": ppl_deg,
+        "exact_mean_nll": exact_mean_nll,
+        "exact_ppl": exact_ppl,
+        "exact_ppl_degradation_pct": exact_ppl_deg_pct,
+        "target_rank_mean": mean_rank,
+        "outside_top20": outside_top20,
         "n_evaluated": len(klds),
         "sequences": len(sequences),
         "per_step_kld": klds,

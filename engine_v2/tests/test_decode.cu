@@ -612,6 +612,70 @@ private:
     size_t count_ = 0;
 };
 
+void test_q8_k_quantizer_parity() {
+    struct Case { std::vector<float> values; const char * name; };
+    std::vector<Case> test_cases;
+    {
+        std::vector<float> values(256);
+        for (size_t i = 0; i < values.size(); ++i)
+            values[i] = std::sin(static_cast<float>(i) * 0.17f) * 3.25f;
+        test_cases.push_back({values, "random-like"});
+    }
+    {
+        std::vector<float> values(256, 0.0f);
+        test_cases.push_back({values, "all-zero"});
+    }
+    {
+        std::vector<float> values(256, 0.0f);
+        for (size_t i = 0; i < values.size(); ++i) values[i] = (i % 2 == 0) ? 2.5f : -2.5f;
+        test_cases.push_back({values, "duplicate-magnitude"});
+    }
+    {
+        std::vector<float> values(256, 1.0f);
+        values[5] = 4.0f; values[9] = -4.0f; values[200] = 4.0f;
+        test_cases.push_back({values, "duplicate-max-with-first"});
+    }
+    {
+        std::vector<float> values(256, 0.1f);
+        for (size_t i = 0; i < values.size(); ++i) values[i] += static_cast<float>(i % 3) * 0.001f;
+        test_cases.push_back({values, "small-uniform"});
+    }
+    require_cuda(cudaSetDevice(0), "GPU 0 select failed");
+    for (const auto & test_case : test_cases) {
+        const size_t n = test_case.values.size();
+        DeviceBuffer<float> d_input(n);
+        d_input.upload(test_case.values.data());
+        DeviceBuffer<ds41::quant::block_q8_K> d_output(1);
+        cudaStream_t stream = nullptr;
+        require_cuda(cudaStreamCreate(&stream), "stream create failed");
+        require(ds41::launch_quantize_q8_K(d_input.data(), d_output.data(), n, 1, stream),
+                std::string("parity quantize launch failed: ") + test_case.name);
+        require_cuda(cudaStreamSynchronize(stream), "parity quantize sync failed");
+        require_cuda(cudaStreamDestroy(stream), "stream destroy failed");
+        ds41::quant::block_q8_K gpu_block{};
+        d_output.download(&gpu_block);
+        ds41::quant::block_q8_K cpu_block{};
+        ds41::cpu::quantize_q8_k(test_case.values.data(), &cpu_block, 1);
+        if (std::memcmp(&gpu_block, &cpu_block, sizeof(ds41::quant::block_q8_K)) != 0) {
+            std::fprintf(stderr, "Q8_K parity mismatch (%s): gpu d=%.9g cpu d=%.9g\n",
+                         test_case.name, gpu_block.d, cpu_block.d);
+            for (int i = 0; i < 256; ++i) {
+                if (gpu_block.qs[i] != cpu_block.qs[i]) {
+                    std::fprintf(stderr, "  q[%d]: gpu=%d cpu=%d\n", i, gpu_block.qs[i], cpu_block.qs[i]);
+                    break;
+                }
+            }
+            for (int i = 0; i < 16; ++i) {
+                if (gpu_block.bsums[i] != cpu_block.bsums[i]) {
+                    std::fprintf(stderr, "  bsum[%d]: gpu=%d cpu=%d\n", i, gpu_block.bsums[i], cpu_block.bsums[i]);
+                    break;
+                }
+            }
+            require(false, std::string("Q8_K parity mismatch: ") + test_case.name);
+        }
+    }
+}
+
 void test_rms_norm() {
     constexpr size_t n = 5120;
     constexpr uint32_t nt = 2;
@@ -2318,11 +2382,28 @@ void test_eval_seq_entry(const char * input_path, const char * output_path) {
                               [&](size_t a, size_t b) { return logits[a] > logits[b]; });
             const int64_t target = i + 1 < tokens.size()
                 ? static_cast<int64_t>(tokens[i + 1]) : -1;
+            const double logsumexp = maximum + std::log(denominator);
             const double target_logprob = target >= 0
                 ? double(logits[target] - maximum) - std::log(denominator) : 0.0;
+            // 厳密 target_nll = logsumexp(logits) - logits[target_id]。
+            const double target_nll = target >= 0
+                ? logsumexp - double(logits[target]) : 0.0;
+            // target_rank: logit が target より厳密に大きい個数 + 1（1-based、最大値を rank 1）。
+            int64_t target_rank = -1;
+            if (target >= 0) {
+                int64_t greater = 0;
+                const float target_logit = logits[target];
+                for (size_t v = 0; v < n; ++v) {
+                    if (logits[v] > target_logit) ++greater;
+                }
+                target_rank = greater + 1;
+            }
             output << (i == 0 ? "" : ",") << "{\"position\":" << i
                    << ",\"token\":" << tokens[i] << ",\"target\":" << target
-                   << ",\"target_logprob\":" << target_logprob << ",\"top20\":[";
+                   << ",\"target_logprob\":" << target_logprob
+                   << ",\"target_nll\":" << target_nll
+                   << ",\"target_rank\":" << target_rank
+                   << ",\"top20\":[";
             for (size_t k = 0; k < 20; ++k) {
                 const size_t id = ranking[k];
                 const double prob = std::exp(double(logits[id] - maximum)) / denominator;
@@ -2344,6 +2425,7 @@ int main(int argc, char ** argv) {
             test_quant_types();
             test_p2p_allreduce();
             test_q8_k_quantizer();
+            test_q8_k_quantizer_parity();
             test_typed_gemv_parity();
             test_gemv_f32_warp();
             test_cpu_moe_dots();
